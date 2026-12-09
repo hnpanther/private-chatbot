@@ -1,0 +1,25 @@
+{
+  // The text lane (tika-text): documents with embedded text — Word, Excel, PowerPoint,
+  // OpenDocument, RTF, and text-layer PDFs. OCR is strictly disabled here so plain document
+  // extraction stays fast and predictable.
+
+  "text-recognizers": [],
+
+  "parse-context": {
+    "pages": { "text": "EXTRACT" },
+    "timeout-limits": {
+      "totalTaskTimeoutMillis": 300000,
+      "progressTimeoutMillis": 120000
+    }
+  },
+
+  // One forked parsing JVM for a 2-CPU container (numClients * 2 + 2 <= cores).
+  "pipes": {
+    "numClients": 1
+  },
+
+  // Required server block in Tika 4.1+; allowPipes and allowPerRequestConfig remain disabled.
+  "server": {
+    "port": 9998
+  }
+}

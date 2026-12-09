@@ -309,7 +309,9 @@ src/test/java/com/hnp/privatechatbot/
 
 Deployment manifests live under `deploy/docker/`:
 - `deploy/docker/db/` — `docker-compose.yml`, `.env.example`, and `init-pgvector.sql` for PostgreSQL 18.7 + pgVector (`pgvector/pgvector:0.8.7-pg18-trixie`, volume mounted at `/var/lib/postgresql`).
-- `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, and `.env.example`.
+- `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (`--target prebuilt` and full source build, Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, and `.env.example`.
+- `deploy/docker/tools/vllm/` — Sample GPU `vLLM` OpenAI-compatible inference Compose stack and `.env.example`.
+- `deploy/docker/tools/tika/` — Hardened two-lane Apache Tika 4.1 (`tika-text` on 9998 + `tika-ocr` Persian/English `fas+eng` & JPEG 2000 support on 9999), matching the `file-management` platform architecture.
 
 ## Logging
 

@@ -37,12 +37,11 @@ Those files define the architectural context and the mandatory project rules:
 
 ### 1. Start the database (PostgreSQL 18.7 + pgVector)
 
-Using Docker Compose from `deploy/docker/db`:
+Run directly from the **project root** (no `cd` required):
 
 ```bash
-cd deploy/docker/db
-cp .env.example .env
-docker compose up -d
+cp deploy/docker/db/.env.example deploy/docker/db/.env
+docker compose -f deploy/docker/db/docker-compose.yml --env-file deploy/docker/db/.env up -d
 ```
 
 *(Alternatively, run a standalone container directly:)*
@@ -761,7 +760,10 @@ private-chatbot/
 ├── deploy/
 │   └── docker/
 │       ├── db/             — PostgreSQL 18.7 + pgVector Docker Compose, init SQL, and .env.example
-│       └── app/            — Multi-stage Java 25 Dockerfile, application Compose, and .env.example
+│       ├── app/            — Multi-stage Java 25 Dockerfile, application Compose, and .env.example
+│       └── tools/
+│           ├── vllm/       — Sample GPU vLLM OpenAI-compatible inference stack (.env.example + Compose)
+│           └── tika/       — Two-lane Apache Tika 4.1 stack (text + Persian/English OCR, matching file-management)
 ├── ProdLogs/               — runtime logs (git-ignored)
 │   └── ArchiveLog/         — daily compressed log archives
 ├── .dockerignore
@@ -815,28 +817,20 @@ private-chatbot/
 - App-level logging at DEBUG (includes stacktraces on errors); root at INFO
 - `ProdLogs/` is listed in `.gitignore` and will not be committed
 
-## Building the Project & Docker Image
+## Building the Project & Docker Images (From Repository Root)
 
-All commands below should be executed from the **project root directory** (`private-chatbot/`).
+Every command below is designed to run **directly from the project root directory** (`private-chatbot/`) — **no `cd` into subdirectories is required**.
 
-### 1. Build the Application JAR with Maven
+### 1. Build the Application JAR (`mvn clean package`)
 
-Run the automated test suite and build the executable Spring Boot JAR (`target/private-chatbot-0.0.1-SNAPSHOT.jar`):
+Compile the project and produce the executable Spring Boot JAR (`target/private-chatbot-0.0.1-SNAPSHOT.jar`):
 
 ```bash
-# Linux / macOS
-./mvnw clean package
+# Using installed Maven (or ./mvnw on Linux/macOS, .\mvnw.cmd on Windows)
+mvn clean package
 
-# Skip tests for a faster packaging build
-./mvnw clean package -DskipTests
-```
-
-```powershell
-# Windows (PowerShell / CMD)
-.\mvnw.cmd clean package
-
-# Skip tests for a faster packaging build
-.\mvnw.cmd clean package -DskipTests
+# Or skip tests for a faster packaging build
+mvn clean package -DskipTests
 ```
 
 To run the compiled JAR directly without Docker (requires Java 25+):
@@ -847,114 +841,79 @@ java -jar target/private-chatbot-0.0.1-SNAPSHOT.jar
 
 ---
 
-### 2. Build the Docker Image (`docker build`)
+### 2. Build the Application Docker Image (`docker build`)
 
-The Dockerfile is located at `deploy/docker/app/Dockerfile`, while the Docker build context is the **repository root** (`.`). It supports **two build modes**:
-
-#### Option A — Build JAR First, Then Build Docker Image (Recommended / Offline-Friendly)
-
-Use this workflow when you have already built `target/private-chatbot-*.jar` on your machine (using your local `~/.m2` cache or internal Nexus/Artifactory) and want Docker to package the pre-built JAR into layered Spring Boot runtime directories without running Maven or accessing the internet inside the container:
+Once `mvn clean package` has created `target/private-chatbot-*.jar`, build the application image directly from the **repository root** using `--target prebuilt` (this extracts Spring Boot layers from your pre-built `target/*.jar` into a minimal non-root Java 25 JRE image without running Maven or needing internet access inside Docker):
 
 ```bash
-# 1. Build the JAR locally
-./mvnw clean package -DskipTests
-
-# 2. Package the pre-built JAR into the Docker image (--target prebuilt)
-docker build \
-  --target prebuilt \
-  -f deploy/docker/app/Dockerfile \
-  -t private-chatbot:latest .
+# Single-line command from project root (works in Bash, CMD, and PowerShell)
+docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
 ```
 
-On **Windows PowerShell**:
-
-```powershell
-.\mvnw.cmd clean package -DskipTests
-
-docker build `
-  --target prebuilt `
-  -f deploy/docker/app/Dockerfile `
-  -t private-chatbot:latest .
-```
-
-#### Option B — Full Multi-Stage Build Inside Docker (No Local JDK/Maven Required)
-
-Omitting `--target` runs the full multi-stage build inside Docker (`eclipse-temurin:25-jdk-noble` compiles the source code with `./mvnw`, extracts Spring Boot layers via `jarmode=tools`, and copies them into a minimal non-root `eclipse-temurin:25-jre-noble` runtime image):
+If using an internal / air-gapped registry mirror for the JRE base image:
 
 ```bash
-# Linux / macOS
-docker build \
-  -f deploy/docker/app/Dockerfile \
-  -t private-chatbot:latest .
+docker build --target prebuilt --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
 ```
 
-```powershell
-# Windows PowerShell
-docker build `
-  -f deploy/docker/app/Dockerfile `
-  -t private-chatbot:latest .
-```
-
-#### Option C — Building with an Internal / Air-Gapped Registry Mirror (`--build-arg`)
-
-In offline enterprise networks where base images are hosted on an internal registry (e.g. Harbor or Nexus), override `RUNTIME_IMAGE` (and `BUILD_IMAGE` for Option B):
+*(Optional — Full source build inside Docker when you have NOT run `mvn clean package` beforehand:)*
 
 ```bash
-# With pre-built JAR (only JRE base image is needed)
-docker build \
-  --target prebuilt \
-  --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
-  -f deploy/docker/app/Dockerfile \
-  -t private-chatbot:1.0.0 .
-
-# Or for a full in-Docker Maven build
-docker build \
-  --build-arg BUILD_IMAGE=registry.local/library/eclipse-temurin:25-jdk-noble \
-  --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
-  -f deploy/docker/app/Dockerfile \
-  -t private-chatbot:1.0.0 .
+docker build -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
 ```
 
-#### Exporting & Loading the Image on an Air-Gapped Server
+---
 
-To transfer the built image to an isolated server with zero internet connectivity:
+### 3. Build the Apache Tika (Persian OCR + JPEG 2000) Docker Image (`docker build`)
+
+Build the custom Apache Tika 4.1 image (bundling `tesseract-ocr-fas` Persian OCR and `jai-imageio-jpeg2000` for scanned PDFs) directly from the **repository root** without changing directories:
 
 ```bash
-# On the build machine — export image to a tar archive
-docker save -o private-chatbot-image.tar private-chatbot:latest
+# Single-line command from project root (works in Bash, CMD, and PowerShell)
+docker build -f deploy/docker/tools/tika/Dockerfile -t private-chatbot/tika:4.1.0-1-fas deploy/docker/tools/tika
+```
 
-# On the offline target server — load image into local Docker daemon
-docker load -i private-chatbot-image.tar
+Verify that both Persian (`fas`) and English (`eng`) OCR languages are installed in the built image:
+
+```bash
+docker run --rm --entrypoint tesseract private-chatbot/tika:4.1.0-1-fas --list-langs
+```
+
+---
+
+### 4. Export & Load Images for Air-Gapped Servers (`docker save` / `docker load`)
+
+To move both built images to an isolated offline server:
+
+```bash
+# On the build machine (from project root)
+docker save -o private-chatbot-app.tar private-chatbot:latest
+docker save -o private-chatbot-tika.tar private-chatbot/tika:4.1.0-1-fas
+
+# On the air-gapped target server
+docker load -i private-chatbot-app.tar
+docker load -i private-chatbot-tika.tar
 ```
 
 ---
 
 ## Docker Deployment (`deploy/docker`)
 
-Ready-to-use Docker Compose stacks are organized under `deploy/docker/`:
+All Compose stacks under `deploy/docker/` can also be started **directly from the project root** without `cd`:
 
-1. **Database (`deploy/docker/db/`):**
-   - `docker-compose.yml` & `.env.example` for **PostgreSQL 18.7 + pgVector** (`pgvector/pgvector:0.8.7-pg18-trixie`), configured with PostgreSQL 18's `/var/lib/postgresql` volume layout, healthcheck, `init-pgvector.sql`, and shared bridge network (`private-chatbot-net`).
+1. **Database — PostgreSQL 18.7 + pgVector (`deploy/docker/db/`):**
    ```bash
-   cd deploy/docker/db
-   cp .env.example .env
-   docker compose up -d
+   cp deploy/docker/db/.env.example deploy/docker/db/.env
+   docker compose -f deploy/docker/db/docker-compose.yml --env-file deploy/docker/db/.env up -d
    ```
 
 2. **Application (`deploy/docker/app/`):**
-   - Start using an image you already built with `docker build` (or loaded via `docker load`):
+   - Start using the `private-chatbot:latest` image you built above with `docker build` (or loaded via `docker load`):
    ```bash
-   cd deploy/docker/app
-   cp .env.example .env
-   docker compose up -d --no-build
+   cp deploy/docker/app/.env.example deploy/docker/app/.env
+   docker compose -f deploy/docker/app/docker-compose.yml --env-file deploy/docker/app/.env up -d --no-build
    ```
-   - Or build from source and start in a single command:
-   ```bash
-   cd deploy/docker/app
-   cp .env.example .env
-   docker compose up -d --build
-   ```
-   - Or run directly with `docker run` without Compose:
+   - Or run directly with `docker run`:
    ```bash
    docker run -d \
      --name private-chatbot-app \
@@ -970,6 +929,18 @@ Ready-to-use Docker Compose stacks are organized under `deploy/docker/`:
      --add-host=host.docker.internal:host-gateway \
      private-chatbot:latest
    ```
+
+3. **Companion AI & Extraction Tools (`deploy/docker/tools/`):**
+   - **Apache Tika 4.1 Text & Persian/English OCR (`deploy/docker/tools/tika/`):** Uses the `private-chatbot/tika:4.1.0-1-fas` image built in Step 3 (`tika-text` on `:9998`, `tika-ocr` on `:9999`). See [`deploy/docker/tools/tika/README.md`](./deploy/docker/tools/tika/README.md) for details.
+     ```bash
+     cp deploy/docker/tools/tika/.env.example deploy/docker/tools/tika/.env
+     docker compose -f deploy/docker/tools/tika/docker-compose.yml --env-file deploy/docker/tools/tika/.env up -d --no-build
+     ```
+   - **Local vLLM GPU Inference Server (`deploy/docker/tools/vllm/`):**
+     ```bash
+     cp deploy/docker/tools/vllm/.env.example deploy/docker/tools/vllm/.env
+     docker compose -f deploy/docker/tools/vllm/docker-compose.yml --env-file deploy/docker/tools/vllm/.env up -d
+     ```
 
 ## Offline Deployment
 

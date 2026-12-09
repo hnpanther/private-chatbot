@@ -1,0 +1,67 @@
+# =============================================================================
+# Private Chatbot Companion Tool — vLLM OpenAI-Compatible Server (NVIDIA GPU)
+#
+# Quick Start:
+#   cp .env.example .env
+#   docker compose up -d
+#   docker logs -f private-chatbot-vllm
+#
+# Once running, verify readiness:
+#   curl http://localhost:8000/v1/models
+# =============================================================================
+
+name: private-chatbot-vllm
+
+services:
+  vllm:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai:v0.35.0}
+    container_name: ${VLLM_CONTAINER_NAME:-private-chatbot-vllm}
+    shm_size: ${VLLM_SHM_SIZE:-4gb}
+    restart: unless-stopped
+    ports:
+      - "${VLLM_PORT:-8000}:8000"
+    environment:
+      VLLM_WORKER_MULTIPROC_METHOD: spawn
+      VLLM_USE_FLASHINFER_SAMPLER: "0"
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+    volumes:
+      - ${VLLM_CACHE_DIR:-./storage}:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command:
+      - "${VLLM_MODEL:-Qwen/Qwen3-4B-AWQ}"
+      - "--quantization"
+      - "${VLLM_QUANTIZATION:-awq_marlin}"
+      - "--dtype"
+      - "${VLLM_DTYPE:-half}"
+      - "--gpu-memory-utilization"
+      - "${VLLM_GPU_MEMORY_UTILIZATION:-0.95}"
+      - "--max-model-len"
+      - "${VLLM_MAX_MODEL_LEN:-1536}"
+      - "--max-num-seqs"
+      - "${VLLM_MAX_NUM_SEQS:-1}"
+      - "--max-num-batched-tokens"
+      - "${VLLM_MAX_NUM_BATCHED_TOKENS:-1536}"
+      - "--cpu-offload-gb"
+      - "${VLLM_CPU_OFFLOAD_GB:-0}"
+      - "--enforce-eager"
+      - "--reasoning-parser"
+      - "${VLLM_REASONING_PARSER:-qwen3}"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    networks:
+      - chatbot_net
+
+networks:
+  chatbot_net:
+    name: ${DOCKER_NETWORK_NAME:-private-chatbot-net}
+    driver: bridge

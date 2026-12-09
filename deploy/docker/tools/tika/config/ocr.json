@@ -1,0 +1,47 @@
+{
+  // The OCR lane (tika-ocr): images and scanned PDFs in Persian and English (Tika 4.1 JSON format).
+
+  "engines": {
+    "tesseract": {
+      "tesseract-ocr-parser": {
+        // Persian primary, English secondary for mixed technical identifiers/codes.
+        "language": "fas+eng",
+        // 1 = automatic page segmentation with orientation and script detection.
+        "pageSegMode": "1",
+        "timeoutMillis": 600000
+      }
+    }
+  },
+  "text-recognizers": [
+    { "engine": "tesseract" }
+  ],
+
+  "parse-context": {
+    // AUTO extracts usable text layers directly and renders pages lacking text at 300 DPI for OCR.
+    "pages": {
+      "text": "AUTO",
+      "render": { "dpi": 300 }
+    },
+    "timeout-limits": {
+      "totalTaskTimeoutMillis": 1800000,
+      "progressTimeoutMillis": 120000
+    }
+  },
+
+  // One forked parsing JVM for a 2-CPU container (raise together with container CPUs if needed).
+  "pipes": {
+    "numClients": 1
+  },
+
+  // Required server block in Tika 4.1+; allowPipes and allowPerRequestConfig remain disabled.
+  "server": {
+    "port": 9998
+  },
+
+  // Named presets selectable via /tika/preset/{name}/text
+  "presets": {
+    "every-page": { "pages": { "text": "EXTRACT_AND_OCR", "render": { "dpi": 300 } } },
+    "text-layer-only": { "pages": { "text": "EXTRACT" } },
+    "ocr-only": { "pages": { "text": "OCR", "render": { "dpi": 300 } } }
+  }
+}

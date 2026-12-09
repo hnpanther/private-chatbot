@@ -1,0 +1,85 @@
+# =============================================================================
+# Private Chatbot Companion Tool — Apache Tika 4.1 (Text + Persian/English OCR)
+#
+# Mirrors the two-lane hardened Tika deployment from file-management:
+#   - tika-text (port 9998): Office documents, spreadsheets, and text PDFs (OCR off)
+#   - tika-ocr  (port 9999): Images and scanned PDFs via Tesseract (fas+eng)
+#
+# Quick Start:
+#   cp .env.example .env
+#   docker compose build
+#   docker compose up -d
+# =============================================================================
+
+name: private-chatbot-tika
+
+x-tika: &tika
+  build:
+    context: .
+    args:
+      TIKA_VERSION: ${TIKA_VERSION:-4.1.0-1}
+  image: ${TIKA_IMAGE:-private-chatbot/tika:4.1.0-1-fas}
+  restart: unless-stopped
+  networks:
+    - tika_net
+  # Hardened parser sandbox: read-only root filesystem with only disk-backed /tmp writable,
+  # all Linux capabilities dropped, and privilege escalation disabled.
+  read_only: true
+  security_opt:
+    - "no-new-privileges:true"
+  cap_drop:
+    - ALL
+  environment: &tika-env
+    HOME: /tmp
+  healthcheck:
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9998"]
+    interval: 30s
+    timeout: 5s
+    retries: 5
+    start_period: 60s
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "5"
+
+services:
+  tika-text:
+    <<: *tika
+    container_name: private-chatbot-tika-text
+    command: ["-c", "/tika-config/tika-config.json"]
+    volumes:
+      - ./config/text.json:/tika-config/tika-config.json:ro
+      - text-tmp:/tmp
+    ports:
+      - "${TIKA_BIND:-127.0.0.1}:${TIKA_TEXT_PORT:-9998}:9998"
+    cpus: ${TIKA_TEXT_CPUS:-2}
+    mem_limit: ${TIKA_TEXT_MEMORY:-4g}
+
+  tika-ocr:
+    <<: *tika
+    container_name: private-chatbot-tika-ocr
+    command: ["-c", "/tika-config/tika-config.json"]
+    environment:
+      <<: *tika-env
+      # One OpenMP thread per Tesseract process so cores are shared cleanly across pages
+      OMP_THREAD_LIMIT: "1"
+    volumes:
+      - ./config/ocr.json:/tika-config/tika-config.json:ro
+      - ocr-tmp:/tmp
+      # Optional higher-accuracy Persian model from tessdata_best:
+      # - ./tessdata/fas.traineddata:/usr/share/tesseract-ocr/5/tessdata/fas.traineddata:ro
+    ports:
+      - "${TIKA_BIND:-127.0.0.1}:${TIKA_OCR_PORT:-9999}:9998"
+    cpus: ${TIKA_OCR_CPUS:-2}
+    mem_limit: ${TIKA_OCR_MEMORY:-6g}
+
+volumes:
+  text-tmp: {}
+  ocr-tmp: {}
+
+networks:
+  # Isolated network so untrusted document parsers cannot reach database or internal containers
+  tika_net:
+    name: private-chatbot-tika-net
+    driver: bridge

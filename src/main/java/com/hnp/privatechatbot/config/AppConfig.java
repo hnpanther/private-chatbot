@@ -18,10 +18,14 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.client.RestClient;
 
+import java.net.http.HttpClient;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.ZoneId;
 
 /**
@@ -84,6 +88,12 @@ public class AppConfig {
 
     @Value("${spring.ai.vectorstore.pgvector.dimensions:1024}")
     private int embeddingDimensions;
+
+    @Value("${app.llm.connect-timeout-seconds:15}")
+    private int llmConnectTimeoutSeconds = 15;
+
+    @Value("${app.llm.read-timeout-seconds:300}")
+    private int llmReadTimeoutSeconds = 300;
 
     @PostConstruct
     public void logStartupConfig() {
@@ -185,6 +195,7 @@ public class AppConfig {
         }
 
         SpringAiOpenAiHttpClient httpClient = SpringAiOpenAiHttpClient.builder()
+                .timeout(Duration.ofSeconds(llmReadTimeoutSeconds))
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
                             .header("Authorization", authHeaderValue)
@@ -214,8 +225,15 @@ public class AppConfig {
     private EmbeddingModel buildOllamaEmbeddingModel() {
         String baseUrl = nonBlank(embeddingBaseUrl, globalOllamaBaseUrl);
 
+        HttpClient jdkHttpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(llmConnectTimeoutSeconds))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(jdkHttpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(llmReadTimeoutSeconds));
+
         OllamaApi ollamaApi = OllamaApi.builder()
                 .baseUrl(baseUrl)
+                .restClientBuilder(RestClient.builder().requestFactory(requestFactory))
                 .build();
 
         return OllamaEmbeddingModel.builder()

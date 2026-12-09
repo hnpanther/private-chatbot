@@ -19,8 +19,12 @@ import org.springframework.ai.openai.http.okhttp.SpringAiOpenAiHttpClient;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -75,6 +79,19 @@ public class LlmService {
 
     @Value("${app.log.chat-details:false}")
     private boolean logChatDetails;
+
+    /** TCP connection timeout in seconds for per-chatbot Ollama and OpenAI-compatible HTTP calls. */
+    @Value("${app.llm.connect-timeout-seconds:15}")
+    private int connectTimeoutSeconds = 15;
+
+    /**
+     * Response read timeout in seconds for LLM generation calls.
+     * Local Ollama / vLLM reasoning models (e.g. Qwen3, DeepSeek-R1) cold-load weights on the first
+     * request and emit full responses only after completing their reasoning phase, which easily
+     * exceeds Reactor Netty's default 10-second read timeout.
+     */
+    @Value("${app.llm.read-timeout-seconds:300}")
+    private int readTimeoutSeconds = 300;
 
     /** Lazily-built, thread-safe cache of dedicated ChatClient instances per chatbot ID. */
     private final ConcurrentHashMap<Long, ChatClient> clientCache = new ConcurrentHashMap<>();
@@ -188,6 +205,7 @@ public class LlmService {
         // SpringAiOpenAiHttpClient implements com.openai.core.http.HttpClient,
         // which is mandatory since openai-java-core 4.x (ClientOptions.build() requires it).
         SpringAiOpenAiHttpClient springHttpClient = SpringAiOpenAiHttpClient.builder()
+                .timeout(Duration.ofSeconds(readTimeoutSeconds))
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
                             .header("Authorization", authHeaderValue)
@@ -219,16 +237,30 @@ public class LlmService {
         return ChatClient.builder(chatModel).build();
     }
 
-    /** Constructs a per-chatbot Ollama client pointing at the configured server URL. */
+    /**
+     * Constructs a per-chatbot Ollama client pointing at the configured server URL
+     * with an explicit {@link JdkClientHttpRequestFactory} so cold model loads and
+     * long reasoning generations do not hit Reactor Netty's 10-second read timeout.
+     */
     private ChatClient buildOllamaClient(ChatBot chatBot) {
         String baseUrl = nonBlank(chatBot.getLlmBaseUrl(), globalOllamaBaseUrl);
         String model   = nonBlank(chatBot.getLlmModel(),   globalOllamaModel);
 
-        log.debug("Building Ollama client: chatbotId={}, baseUrl={}, model={}",
-                chatBot.getId(), baseUrl, model);
+        log.debug("Building Ollama client: chatbotId={}, baseUrl={}, model={}, readTimeout={}s",
+                chatBot.getId(), baseUrl, model, readTimeoutSeconds);
+
+        HttpClient jdkHttpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(connectTimeoutSeconds))
+                .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(jdkHttpClient);
+        requestFactory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
+
+        RestClient.Builder restClientBuilder = RestClient.builder()
+                .requestFactory(requestFactory);
 
         OllamaApi ollamaApi = OllamaApi.builder()
                 .baseUrl(baseUrl)
+                .restClientBuilder(restClientBuilder)
                 .build();
 
         OllamaChatModel chatModel = OllamaChatModel.builder()
