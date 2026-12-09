@@ -179,15 +179,14 @@
 <!-- ==================== Chatbot Create / Edit Modal ==================== -->
 <div class="modal fade" id="botModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content">
+        <form class="modal-content" th:action="@{/admin/chatbots/save}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" id="botId">
             <div class="modal-header">
                 <h5 class="modal-title fw-bold" id="botModalTitle">ساخت چت‌بات جدید</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="بستن"></button>
             </div>
-            <form th:action="@{/admin/chatbots/save}" method="post">
-                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                <input type="hidden" name="id" id="botId">
-                <div class="modal-body">
+            <div class="modal-body">
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label class="form-label small fw-semibold" for="botName">نام چت‌بات *</label>
@@ -281,12 +280,11 @@
                         </div>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">انصراف</button>
-                    <button type="submit" class="btn btn-primary rounded-3 px-4">ذخیره تنظیمات</button>
-                </div>
-            </form>
-        </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">انصراف</button>
+                <button type="submit" class="btn btn-primary rounded-3 px-4">ذخیره تنظیمات</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -309,6 +307,11 @@
         const isOllama = select.value === 'OLLAMA';
         customFields.classList.toggle('d-none', isGlobal);
         apiKeyGroup.classList.toggle('d-none', isOllama);
+        if (!isGlobal) {
+            requestAnimationFrame(() => {
+                customFields.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        }
     }
 
     /** Clears all modal fields back to defaults. */

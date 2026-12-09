@@ -908,6 +908,20 @@ body {
     box-shadow: var(--pcb-shadow-lg);
 }
 
+/* Safeguard for Bootstrap 5 scrollable modals when <form> wraps .modal-body and .modal-footer */
+.modal-dialog-scrollable .modal-content > form {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.modal-dialog-scrollable .modal-content > form > .modal-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+}
+
 .modal-header,
 .modal-footer {
     border-color: var(--pcb-border);
