@@ -34,3 +34,8 @@ build/
 
 ### Application logs ###
 ProdLogs/
+
+### Environment secrets (keep .env.example tracked) ###
+.env
+**/.env
+!**/.env.example

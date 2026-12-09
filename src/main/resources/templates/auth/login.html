@@ -1,59 +1,110 @@
 <!DOCTYPE html>
+<!--
+  Authentication Login View
+  100% offline-ready using bundled Bootstrap 5.3.9 RTL & Bootstrap Icons 1.13.2 WebJars.
+-->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ورود به سیستم</title>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.3/dist/css/bootstrap.rtl.min.css}">
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.11.3/font/bootstrap-icons.css}">
+    <title>ورود به سامانه | دستیار هوشمند سازمانی</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
     <link rel="stylesheet" th:href="@{/css/style.css}">
 </head>
-<body class="login-page d-flex align-items-center justify-content-center min-vh-100">
+<body class="login-page d-flex align-items-center justify-content-center min-vh-100 p-3">
 
-<div class="login-card card shadow-lg p-4" style="width: 100%; max-width: 420px;">
-    <div class="text-center mb-4">
-        <div class="login-logo mb-3">
-            <i class="bi bi-robot text-primary" style="font-size: 3rem;"></i>
-        </div>
-        <h4 class="fw-bold">چت‌بات هوشمند</h4>
-        <p class="text-muted small">برای ورود اطلاعات خود را وارد کنید</p>
-    </div>
+<!-- Pure CSS decorative ambient background orbs -->
+<div class="login-orb login-orb-1"></div>
+<div class="login-orb login-orb-2"></div>
 
-    <div th:if="${errorMsg}" class="alert alert-danger alert-dismissible fade show py-2" role="alert">
-        <i class="bi bi-exclamation-circle me-1"></i>
-        <span th:text="${errorMsg}"></span>
-        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-    </div>
-    <div th:if="${logoutMsg}" class="alert alert-success alert-dismissible fade show py-2" role="alert">
-        <i class="bi bi-check-circle me-1"></i>
-        <span th:text="${logoutMsg}"></span>
-        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-    </div>
-
-    <form th:action="@{/login}" method="post">
-        <div class="mb-3">
-            <label for="username" class="form-label fw-medium">نام کاربری</label>
-            <div class="input-group">
-                <span class="input-group-text"><i class="bi bi-person"></i></span>
-                <input type="text" class="form-control" id="username" name="username"
-                       placeholder="نام کاربری" autofocus required>
-            </div>
-        </div>
-        <div class="mb-4">
-            <label for="password" class="form-label fw-medium">رمز عبور</label>
-            <div class="input-group">
-                <span class="input-group-text"><i class="bi bi-lock"></i></span>
-                <input type="password" class="form-control" id="password" name="password"
-                       placeholder="رمز عبور" required>
-            </div>
-        </div>
-        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-        <button type="submit" class="btn btn-primary w-100 py-2 fw-medium">
-            <i class="bi bi-box-arrow-in-right me-1"></i> ورود
-        </button>
-    </form>
+<!-- Corner theme toggle button -->
+<div class="position-fixed top-0 start-0 p-3" style="z-index: 10;">
+    <button type="button" class="theme-toggle-btn shadow-sm" data-action="toggle-theme"
+            title="تغییر حالت نمایش (تاریک / روشن)">
+        <i data-theme-toggle-icon class="bi bi-moon-stars"></i>
+    </button>
 </div>
 
-<script th:src="@{/webjars/bootstrap/5.3.3/dist/js/bootstrap.bundle.min.js}"></script>
+<!-- Main Login Card -->
+<div class="login-card p-4 p-sm-5" style="width: 100%; max-width: 440px;">
+    <div class="text-center mb-4">
+        <div class="login-brand-badge mb-3">
+            <i class="bi bi-stars"></i>
+        </div>
+        <h4 class="fw-bold mb-1">دستیار هوشمند سازمانی</h4>
+        <p class="text-muted small mb-0">جهت دسترسی به چت‌بات‌های واحد خود وارد شوید</p>
+    </div>
+
+    <!-- Authentication Lockout / Error / Logout Feedback Alerts -->
+    <div th:if="${lockedMsg}" class="alert alert-warning alert-dismissible fade show py-2 small d-flex align-items-center gap-2" role="alert">
+        <i class="bi bi-shield-exclamation flex-shrink-0"></i>
+        <span th:text="${lockedMsg}"></span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="بستن"></button>
+    </div>
+    <div th:if="${errorMsg}" class="alert alert-danger alert-dismissible fade show py-2 small d-flex align-items-center gap-2" role="alert">
+        <i class="bi bi-exclamation-triangle-fill flex-shrink-0"></i>
+        <span th:text="${errorMsg}"></span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="بستن"></button>
+    </div>
+    <div th:if="${logoutMsg}" class="alert alert-success alert-dismissible fade show py-2 small d-flex align-items-center gap-2" role="alert">
+        <i class="bi bi-check-circle-fill flex-shrink-0"></i>
+        <span th:text="${logoutMsg}"></span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="بستن"></button>
+    </div>
+
+    <!-- Spring Security Form-Login Submission -->
+    <form th:action="@{/login}" method="post">
+        <div class="mb-3">
+            <label for="username" class="form-label small fw-semibold">نام کاربری</label>
+            <div class="input-group login-input-group">
+                <span class="input-group-text"><i class="bi bi-person"></i></span>
+                <input type="text" class="form-control py-2" id="username" name="username"
+                       placeholder="نام کاربری خود را وارد کنید" autocomplete="username" autofocus required>
+            </div>
+        </div>
+
+        <div class="mb-4">
+            <label for="password" class="form-label small fw-semibold">رمز عبور</label>
+            <div class="input-group login-input-group">
+                <span class="input-group-text"><i class="bi bi-shield-lock"></i></span>
+                <input type="password" class="form-control py-2" id="password" name="password"
+                       placeholder="••••••••" autocomplete="current-password" required>
+                <button class="btn btn-outline-secondary border-start-0" type="button"
+                        id="togglePasswordBtn" title="نمایش / مخفی‌سازی رمز عبور"
+                        style="border-color: var(--pcb-border);">
+                    <i class="bi bi-eye" id="togglePasswordIcon"></i>
+                </button>
+            </div>
+        </div>
+
+        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold rounded-3">
+            <i class="bi bi-box-arrow-in-left me-1"></i> ورود به سامانه
+        </button>
+    </form>
+
+    <div class="text-center mt-4 pt-3 border-top">
+        <span class="text-muted" style="font-size: 0.75rem;">
+            <i class="bi bi-shield-check text-success me-1"></i>
+            محیط امن و کاملاً خصوصی درون‌سازمانی
+        </span>
+    </div>
+</div>
+
+<script th:src="@{/webjars/bootstrap/5.3.9/dist/js/bootstrap.bundle.min.js}"></script>
+<script th:src="@{/js/app.js}"></script>
+<script>
+    // Toggle password field visibility without external dependencies
+    document.getElementById('togglePasswordBtn')?.addEventListener('click', function () {
+        const pwdInput = document.getElementById('password');
+        const icon = document.getElementById('togglePasswordIcon');
+        if (!pwdInput || !icon) return;
+        const isPassword = pwdInput.type === 'password';
+        pwdInput.type = isPassword ? 'text' : 'password';
+        icon.className = isPassword ? 'bi bi-eye-slash' : 'bi bi-eye';
+    });
+</script>
 </body>
 </html>

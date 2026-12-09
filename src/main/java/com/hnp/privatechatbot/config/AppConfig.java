@@ -14,11 +14,15 @@ import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import org.springframework.ai.openai.http.okhttp.SpringAiOpenAiHttpClient;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.time.Clock;
+import java.time.ZoneId;
 
 /**
  * General application beans.
@@ -35,8 +39,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
  * "apikey <key>" Authorization scheme used by ArvanCloud and similar providers.
  */
 @Configuration
+@EnableConfigurationProperties(AuthProperties.class)
 @Slf4j
 public class AppConfig {
+
+    private final AuthProperties authProperties;
+
+    public AppConfig(AuthProperties authProperties) {
+        this.authProperties = authProperties;
+    }
 
     @Value("${spring.ai.openai.base-url}")
     private String globalBaseUrl;
@@ -53,10 +64,10 @@ public class AppConfig {
     @Value("${spring.ai.openai.chat.temperature:0.7}")
     private double globalTemperature;
 
-    @Value("${spring.ai.ollama.base-url}")
+    @Value("${spring.ai.ollama.base-url:http://localhost:11434}")
     private String globalOllamaBaseUrl;
 
-    @Value("${spring.ai.ollama.chat.model}")
+    @Value("${spring.ai.ollama.chat.model:llama3}")
     private String globalOllamaModel;
 
     @Value("${spring.ai.openai.embedding.model}")
@@ -100,6 +111,16 @@ public class AppConfig {
             log.info("  Model           : {}", embeddingModelName);
         }
         log.info("  Vector dimensions: {}", embeddingDimensions);
+
+        log.info("=== Authentication configuration ===");
+        log.info("  AD enabled      : {}", authProperties.ldap().activedirectory().enabled());
+        if (authProperties.ldap().activedirectory().enabled()) {
+            log.info("  AD domain       : {}", authProperties.ldap().activedirectory().domain());
+            log.info("  AD servers      : {}", authProperties.ldap().activedirectory().url());
+        }
+        log.info("  Lockout policy  : {} failed attempts -> {} min lock",
+                authProperties.lockout().maxFailedAttempts(),
+                authProperties.lockout().lockMinutes());
     }
 
     /** Shows only the prefix and first 6 chars of the key — enough to identify it, not enough to leak it. */
@@ -114,6 +135,12 @@ public class AppConfig {
             return "Bearer " + (bare.length() > 6 ? bare.substring(0, 6) + "***" : "***");
         }
         return key.length() > 6 ? key.substring(0, 6) + "***" : "***";
+    }
+
+    /** Application wall-clock bean used for deterministic lockout timing and tests. */
+    @Bean
+    public Clock clock(@Value("${app.time-zone:Asia/Tehran}") String timeZone) {
+        return Clock.system(ZoneId.of(timeZone));
     }
 
     @Bean

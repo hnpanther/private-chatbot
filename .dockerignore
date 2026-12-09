@@ -1,0 +1,31 @@
+# =============================================================================
+# Root .dockerignore — keeps Docker build context small, fast, and clean
+# =============================================================================
+.git
+.gitignore
+.github
+.claude
+.idea
+.vscode
+.settings
+.classpath
+.project
+
+# Exclude Maven build intermediates while allowing a pre-built executable JAR
+# for `docker build --target prebuilt` workflows
+target/*
+!target/*.jar
+target/*.jar.original
+build/
+ProdLogs/
+deploy/
+
+*.iml
+*.log
+*.gz
+.env
+**/.env
+README.md
+CLAUDE.md
+AGENTS.md
+HELP.md

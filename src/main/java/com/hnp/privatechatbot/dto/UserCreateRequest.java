@@ -1,14 +1,24 @@
 package com.hnp.privatechatbot.dto;
 
+import com.hnp.privatechatbot.entity.User;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
+import lombok.ToString;
 
 import java.util.Set;
 
 /**
  * Form DTO for creating or updating a user from the admin panel.
- * When used for an update, a blank {@code password} is treated as "no change".
+ *
+ * <p>Password rules:
+ * <ul>
+ *   <li>On creation of a local/any user ({@code loginType} 0 or 1): required, minimum 6 characters.</li>
+ *   <li>On creation of an Active Directory-only user ({@code loginType} 2): optional (if left blank,
+ *       a random unguessable BCrypt hash is stored so the database column remains non-null).</li>
+ *   <li>On update: blank means "retain current stored password".</li>
+ * </ul>
  */
 @Data
 public class UserCreateRequest {
@@ -17,9 +27,8 @@ public class UserCreateRequest {
     @Size(min = 3, max = 100)
     private String username;
 
-    /** Plain-text password — will be BCrypt-encoded before persistence. */
-    @NotBlank
-    @Size(min = 6)
+    /** Plain-text password — BCrypt-encoded before persistence and excluded from {@code toString()}. */
+    @ToString.Exclude
     private String password;
 
     @NotBlank
@@ -27,9 +36,37 @@ public class UserCreateRequest {
 
     private String email;
 
+    /**
+     * Allowed authentication backend:
+     * 0 = either local or Active Directory (default), 1 = local only, 2 = Active Directory only.
+     */
+    private Integer loginType = User.LOGIN_TYPE_ANY;
+
     /** IDs of {@link com.hnp.privatechatbot.entity.Role} records to assign. */
     private Set<Long> roleIds;
 
     /** IDs of {@link com.hnp.privatechatbot.entity.Department} records to assign. */
     private Set<Long> departmentIds;
+
+    /**
+     * Enforces password presence and minimum length during user creation ({@code @Valid}).
+     * Active Directory-only accounts ({@code loginType == 2}) may omit a local password.
+     */
+    @AssertTrue(message = "Password must be at least 6 characters for local authentication")
+    public boolean isPasswordValidForLoginType() {
+        int type = loginType != null ? loginType : User.LOGIN_TYPE_ANY;
+        if (type == User.LOGIN_TYPE_AD_ONLY && (password == null || password.isBlank())) {
+            return true;
+        }
+        return password != null && password.trim().length() >= 6;
+    }
+
+    /** Validates that {@code loginType} is one of the three supported values (0, 1, or 2). */
+    @AssertTrue(message = "Invalid loginType value")
+    public boolean isLoginTypeSupported() {
+        int type = loginType != null ? loginType : User.LOGIN_TYPE_ANY;
+        return type == User.LOGIN_TYPE_ANY
+                || type == User.LOGIN_TYPE_LOCAL_ONLY
+                || type == User.LOGIN_TYPE_AD_ONLY;
+    }
 }

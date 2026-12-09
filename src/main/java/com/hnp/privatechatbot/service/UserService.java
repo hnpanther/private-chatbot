@@ -7,6 +7,7 @@ import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.repository.DepartmentRepository;
 import com.hnp.privatechatbot.repository.RoleRepository;
 import com.hnp.privatechatbot.repository.UserRepository;
+import com.hnp.privatechatbot.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -17,18 +18,28 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
  * Manages application users and implements Spring Security's {@link UserDetailsService}
- * so that authentication can resolve a username to a set of granted authorities.
+ * for the local database password authentication path.
+ *
+ * <p>{@link #createUserDetailsFromUser(String)} is the single shared principal factory used by both
+ * {@link #loadUserByUsername(String)} (local {@code DaoAuthenticationProvider}) and
+ * {@link com.hnp.privatechatbot.security.ActiveDirectoryCustomAuthenticationProvider}, guaranteeing
+ * identical authority resolution regardless of which backend authenticated the user.
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class UserService implements UserDetailsService {
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -36,16 +47,38 @@ public class UserService implements UserDetailsService {
     private final PasswordEncoder passwordEncoder;
 
     /**
-     * Called by Spring Security during authentication.
-     * Loads the user record and maps its roles to Spring Security authority objects.
+     * Local-password half of authentication called by {@code DaoAuthenticationProvider}.
+     *
+     * <p>Enforces the local {@code loginType} gate: accounts restricted to Active Directory only
+     * ({@link User#LOGIN_TYPE_AD_ONLY}) are rejected with {@link UsernameNotFoundException} so
+     * callers receive the standard generic bad-credentials response without leaking account type.
      */
     @Override
     @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        log.debug("Loading user for authentication: username={}", username);
-        User user = userRepository.findByUsername(username)
+        log.debug("Loading user for local password authentication: username={}", username);
+        UserPrincipal details = createUserDetailsFromUser(username);
+
+        if (details.getLoginType() != User.LOGIN_TYPE_ANY
+                && details.getLoginType() != User.LOGIN_TYPE_LOCAL_ONLY) {
+            log.info("Local password sign-in rejected for Active Directory-only account: username={}", username);
+            throw new UsernameNotFoundException("User not found: " + username);
+        }
+
+        return details;
+    }
+
+    /**
+     * Builds the shared {@link UserPrincipal} for a username from the database.
+     * Used by both local password login and Active Directory post-bind authorization.
+     *
+     * @throws UsernameNotFoundException if no local user record matches the username
+     */
+    @Transactional(readOnly = true)
+    public UserPrincipal createUserDetailsFromUser(String username) throws UsernameNotFoundException {
+        User user = lookupByUsername(username)
                 .orElseThrow(() -> {
-                    log.warn("Authentication failed — user not found: username={}", username);
+                    log.warn("User lookup failed — account not found: username={}", username);
                     return new UsernameNotFoundException("User not found: " + username);
                 });
 
@@ -53,38 +86,60 @@ public class UserService implements UserDetailsService {
                 .map(role -> new SimpleGrantedAuthority(role.getName()))
                 .collect(Collectors.toList());
 
-        log.debug("User loaded: username={}, enabled={}, roles={}", username, user.isEnabled(), authorities);
-        return new org.springframework.security.core.userdetails.User(
-                user.getUsername(), user.getPassword(), user.isEnabled(),
-                true, true, true, authorities
+        log.debug("Principal built: username={}, enabled={}, loginType={}, roles={}",
+                user.getUsername(), user.isEnabled(), user.getLoginType(), authorities);
+
+        return new UserPrincipal(
+                user.getId(),
+                user.getUsername(),
+                user.getPassword(),
+                user.isEnabled(),
+                user.getLoginType(),
+                authorities
         );
     }
 
     /**
-     * Retrieves the full {@link User} entity by username (not a UserDetails object).
-     * Used by controllers after authentication to access department/role data.
+     * Retrieves the full {@link User} entity by username for controllers after authentication.
      */
     @Transactional(readOnly = true)
     public User findByUsername(String username) {
         log.debug("Finding user entity: username={}", username);
-        return userRepository.findByUsername(username)
+        return lookupByUsername(username)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found: " + username));
     }
 
-    /** Creates a new user from the admin form data. Throws if the username is already taken. */
+    /**
+     * Creates a new user from admin form data.
+     * For Active Directory-only users ({@code loginType == 2}) without a supplied password,
+     * generates a random 256-bit placeholder secret before BCrypt hashing.
+     */
     @Transactional
     public User createUser(UserCreateRequest req) {
-        log.info("Creating user: username={}, fullName={}", req.getUsername(), req.getFullName());
-        if (userRepository.existsByUsername(req.getUsername())) {
+        int loginType = normalizeLoginType(req.getLoginType());
+        log.info("Creating user: username={}, fullName={}, loginType={}",
+                req.getUsername(), req.getFullName(), loginType);
+
+        if (userRepository.existsByUsername(req.getUsername())
+                || userRepository.existsByUsernameIgnoreCase(req.getUsername())) {
             log.warn("Create user failed — username already exists: {}", req.getUsername());
             throw new IllegalArgumentException("Username already in use: " + req.getUsername());
         }
 
+        String rawPassword = req.getPassword();
+        if (rawPassword == null || rawPassword.isBlank()) {
+            if (loginType != User.LOGIN_TYPE_AD_ONLY) {
+                throw new IllegalArgumentException("Password is required for local authentication accounts");
+            }
+            rawPassword = generateRandomPlaceholderSecret();
+        }
+
         User user = new User();
-        user.setUsername(req.getUsername());
-        user.setPassword(passwordEncoder.encode(req.getPassword()));
+        user.setUsername(req.getUsername().trim());
+        user.setPassword(passwordEncoder.encode(rawPassword));
         user.setFullName(req.getFullName());
         user.setEmail(req.getEmail());
+        user.setLoginType(loginType);
 
         if (req.getRoleIds() != null && !req.getRoleIds().isEmpty()) {
             Set<Role> roles = req.getRoleIds().stream()
@@ -103,11 +158,14 @@ public class UserService implements UserDetailsService {
         }
 
         User saved = userRepository.save(user);
-        log.info("User created successfully: id={}, username={}", saved.getId(), saved.getUsername());
+        log.info("User created successfully: id={}, username={}, loginType={}",
+                saved.getId(), saved.getUsername(), saved.getLoginType());
         return saved;
     }
 
-    /** Updates display name, email, password (optional), roles and departments of an existing user. */
+    /**
+     * Updates display name, email, loginType, optional password, roles, and departments of an existing user.
+     */
     @Transactional
     public User updateUser(Long userId, UserCreateRequest req) {
         log.info("Updating user: id={}", userId);
@@ -116,6 +174,10 @@ public class UserService implements UserDetailsService {
 
         user.setFullName(req.getFullName());
         user.setEmail(req.getEmail());
+
+        if (req.getLoginType() != null) {
+            user.setLoginType(normalizeLoginType(req.getLoginType()));
+        }
 
         if (req.getPassword() != null && !req.getPassword().isBlank()) {
             user.setPassword(passwordEncoder.encode(req.getPassword()));
@@ -136,8 +198,22 @@ public class UserService implements UserDetailsService {
         log.debug("Departments updated for user id={}: {}", userId, deptIds);
 
         User saved = userRepository.save(user);
-        log.info("User updated: id={}, username={}", saved.getId(), saved.getUsername());
+        log.info("User updated: id={}, username={}, loginType={}",
+                saved.getId(), saved.getUsername(), saved.getLoginType());
         return saved;
+    }
+
+    /** Updates only the allowed authentication mechanism ({@code loginType}) of an existing user. */
+    @Transactional
+    public void changeLoginType(Long userId, int loginType) {
+        int normalized = normalizeLoginType(loginType);
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
+        int previous = user.getLoginType();
+        user.setLoginType(normalized);
+        userRepository.save(user);
+        log.info("Changed loginType for user id={} ({}) from {} to {}",
+                userId, user.getUsername(), previous, normalized);
     }
 
     /** Toggles the enabled/disabled state of a user account. */
@@ -155,5 +231,33 @@ public class UserService implements UserDetailsService {
     public List<User> findAll() {
         log.debug("Fetching all users");
         return userRepository.findAll();
+    }
+
+    // ── Private Helpers ──────────────────────────────────────────────────────
+
+    private Optional<User> lookupByUsername(String username) {
+        if (username == null || username.isBlank()) {
+            return Optional.empty();
+        }
+        return userRepository.findByUsername(username)
+                .or(() -> userRepository.findByUsernameIgnoreCase(username.trim()));
+    }
+
+    private int normalizeLoginType(Integer candidate) {
+        if (candidate == null) {
+            return User.LOGIN_TYPE_ANY;
+        }
+        if (candidate != User.LOGIN_TYPE_ANY
+                && candidate != User.LOGIN_TYPE_LOCAL_ONLY
+                && candidate != User.LOGIN_TYPE_AD_ONLY) {
+            throw new IllegalArgumentException("Invalid loginType: " + candidate);
+        }
+        return candidate;
+    }
+
+    private String generateRandomPlaceholderSecret() {
+        byte[] bytes = new byte[32];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

@@ -1,8 +1,16 @@
 # CLAUDE.md — Private Chatbot Project
 
+> **AI Agent Notice:** Always read both this file and [AGENTS.md](./AGENTS.md) before modifying the codebase during AI-assisted / vibe-coding development.
+
+## Mandatory Engineering Standards (Non-Negotiable)
+
+1. **100% Offline / Air-Gapped Ready:** The application MUST work in completely offline environments with zero internet access. All UI frameworks, icons, stylesheets, scripts, fonts, and dependencies must be bundled inside the application (Maven WebJars or `src/main/resources/static/**`). **Never** use external CDNs, Google Fonts, or remote assets.
+2. **Clean Code, Standard Structure & Thorough Commenting:** Follow clean-code best practices and standard Spring Boot layered architecture (`config`, `controller`, `service`, `repository`, `entity`, `dto`, `util`). Write transparent, easily extensible code and add clear comments/Javadocs across all classes, methods, templates, stylesheets, and scripts.
+3. **Strictly English Documentation & Comments:** All `.md` documentation files, Javadocs, inline comments (Java, HTML, CSS, JS, properties, XML), and log messages MUST be written strictly in **English**. (Only end-user UI copy inside Thymeleaf views is in Persian/RTL.)
+
 ## Project Summary
 
-A private, multi-department chatbot web application built with Spring Boot 4.1.0 and Spring AI 2.0.0.
+A private, multi-department chatbot web application built with Spring Boot 4.2.0 and Spring AI 2.1.0.
 Users see only the chatbots assigned to their department. Admins can manage users, departments, and chatbots.
 Each chatbot can connect to a global OpenAI-compatible endpoint, its own custom endpoint, or an Ollama instance.
 
@@ -10,13 +18,13 @@ Each chatbot can connect to a global OpenAI-compatible endpoint, its own custom 
 
 | Layer         | Technology                                      |
 |---------------|-------------------------------------------------|
-| Backend       | Spring Boot 4.1.0, Java 25, Lombok 1.18.38      |
-| AI            | Spring AI 2.0.0 (openai-java-core SDK)          |
+| Backend       | Spring Boot 4.2.0, Java 25, Lombok 1.18.48      |
+| AI            | Spring AI 2.1.0 (openai-java-core SDK)          |
 | DB            | PostgreSQL (Docker: pgvector/pgvector:pg18-trixie) |
 | Vector store  | pgVector via Spring AI PgVectorStore            |
-| Security      | Spring Security 7                               |
-| Frontend      | Thymeleaf 3.1, Bootstrap 5.3.3 RTL (WebJar), Persian/RTL |
-| Icons         | Bootstrap Icons 1.11.3 (WebJar)                 |
+| Security      | Spring Security 7 + Spring Security LDAP (Active Directory / LDAPS + Brute-Force Lockout) |
+| Frontend      | Thymeleaf 3.1, Bootstrap 5.3.9 RTL (WebJar), Persian/RTL |
+| Icons         | Bootstrap Icons 1.13.2 (WebJar)                 |
 | LLM backends  | OpenAI-compatible APIs, Ollama                  |
 | Tests         | JUnit 5, Mockito, H2 (in-memory for repo tests) |
 
@@ -26,9 +34,16 @@ Each chatbot can connect to a global OpenAI-compatible endpoint, its own custom 
 `PasswordEncoder` is defined in `AppConfig`, NOT `SecurityConfig`.
 Without this, `SecurityConfig → UserService → PasswordEncoder → SecurityConfig` causes a circular bean error.
 
-### Spring Security 7 — DaoAuthenticationProvider
-Constructor changed: `new DaoAuthenticationProvider(userService)` (not the no-arg constructor).
-`PasswordEncoder` is then set via `provider.setPasswordEncoder(passwordEncoder)`.
+### Spring Security 7 — Active Directory, Local Auth & Brute-Force Lockout
+Authentication mirrors the `file-management` enterprise security architecture:
+- **Provider Order:** When `app.auth.ldap.activedirectory.enabled=true` (`AD_ENABLED=true`), `ActiveDirectoryCustomAuthenticationProvider` runs first and `DaoAuthenticationProvider(userService)` runs second.
+- **Graceful AD Outage Fallback:** An unreachable AD server is translated from `InternalAuthenticationServiceException` into `AuthenticationServiceException` so `ProviderManager` still falls through to `DaoAuthenticationProvider`, ensuring local accounts (e.g. `admin`) are never locked out during AD outages.
+- **Per-User `loginType` Gate (`users.login_type`):**
+  - `0` (`LOGIN_TYPE_ANY`): account may authenticate via either Active Directory or local BCrypt password.
+  - `1` (`LOGIN_TYPE_LOCAL_ONLY`): local database password only (AD rejects with `BadCredentialsException` so `DaoAuthenticationProvider` handles it).
+  - `2` (`LOGIN_TYPE_AD_ONLY`): Active Directory only (`UserService.loadUserByUsername` rejects local sign-in with `UsernameNotFoundException`).
+- **LDAPS Truststore & Multi-Controller Failover:** `url` accepts multiple space- or comma-separated controllers (`ldaps://dc01:636 ldaps://dc02:636`). `LdapTrustStoreSocketFactory` pins self-signed DC or private CA certificates from a PKCS12/JKS file without altering JVM `cacerts`. Setting `verify-hostname=false` requires a truststore pin.
+- **Brute-Force Lockout:** `LockoutAuthenticationManager` + `LoginAttempts` lock a username for `lock-minutes` (default 15) after `max-failed-attempts` (default 5) consecutive wrong passwords and redirect to `/login?locked=true`. Admins can unlock locked users early from `/admin/users`.
 
 ### Spring AI 2.0 — OpenAI Client
 `OpenAiApi` class was removed. Use `OpenAIClientImpl(ClientOptions)` from `com.openai.client`.
@@ -176,7 +191,9 @@ src/main/java/com/hnp/privatechatbot/
 src/main/resources/
 ├── application.properties
 ├── logback-spring.xml          — file + console logging, daily rotation, 90 days / 2 GB retention
-├── static/css/style.css        — RTL chat layout, session delete button hover effect
+├── static/
+│   ├── css/style.css           — Light/Dark RTL design system, chat layout, code blocks, drawers
+│   └── js/app.js               — Offline theme manager, XSS-safe Markdown/<think> renderer, table search
 └── templates/
     ├── fragments/navbar.html
     ├── auth/login.html
@@ -220,6 +237,18 @@ src/test/java/com/hnp/privatechatbot/
 | `RAG_TOP_K`            | `5`                                              | Max docs returned from pgVector (Mode 2 fetches `topK × 5` before Java post-filtering) |
 | `LOG_PATH`             | `ProdLogs`                                       | Directory for app.log and daily archives |
 | `SERVER_PORT`          | `8081`                                           | HTTP server port |
+| `AUTH_MAX_FAILED_ATTEMPTS` | `5`                                          | Consecutive wrong passwords per username before temporary lockout |
+| `AUTH_LOCK_MINUTES`    | `15`                                             | Lockout duration in minutes (blocks sign-in even with right password) |
+| `AD_ENABLED`           | `false`                                          | Enable Active Directory authentication (`app.auth.ldap.activedirectory.enabled`) |
+| `AD_DOMAIN`            | *(empty)*                                        | Active Directory UPN suffix (e.g. `corp.example.com`) |
+| `AD_URL`               | *(empty)*                                        | One or more LDAP/LDAPS URLs separated by spaces or commas |
+| `AD_CONNECT_TIMEOUT_MS`| `5000`                                           | Per-controller connection timeout in ms before failing over to next DC |
+| `AD_READ_TIMEOUT_MS`   | `10000`                                          | LDAP bind/read timeout in ms |
+| `AD_TRUSTSTORE`        | *(empty — JVM default trust)*                    | Path to PKCS12/JKS truststore pinning DC or internal CA certificates |
+| `AD_TRUSTSTORE_PASSWORD` | *(empty)*                                      | Truststore password |
+| `AD_TRUSTSTORE_TYPE`   | `PKCS12`                                         | Truststore format (`PKCS12` or `JKS`) |
+| `AD_VERIFY_HOSTNAME`   | `true`                                           | Verify LDAPS certificate SAN/CN against URL host (`false` requires `AD_TRUSTSTORE`) |
+| `AD_VERIFY_CERTIFICATE`| `true`                                           | `false` disables all TLS certificate checks (`CERT_NONE`, logs warning) |
 
 ## Roles (seeded on startup, idempotent)
 
@@ -276,17 +305,11 @@ src/test/java/com/hnp/privatechatbot/
 - Password: `admin123`
 - **Change immediately in production.**
 
-## Docker PostgreSQL+pgVector
+## Docker PostgreSQL 18.7 + pgVector & App Deployment
 
-```bash
-docker run -d \
-  --name chatbot-db \
-  -e POSTGRES_DB=chatbot_db \
-  -e POSTGRES_USER=postgres \
-  -e POSTGRES_PASSWORD=postgres \
-  -p 5432:5432 \
-  pgvector/pgvector:pg18-trixie
-```
+Deployment manifests live under `deploy/docker/`:
+- `deploy/docker/db/` — `docker-compose.yml`, `.env.example`, and `init-pgvector.sql` for PostgreSQL 18.7 + pgVector (`pgvector/pgvector:0.8.7-pg18-trixie`, volume mounted at `/var/lib/postgresql`).
+- `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, and `.env.example`.
 
 ## Logging
 

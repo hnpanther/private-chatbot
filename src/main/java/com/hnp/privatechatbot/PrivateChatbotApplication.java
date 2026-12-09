@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * Entry point for the Private Chatbot application.
  *
- * Tech stack: Spring Boot 4.1.0, Spring AI 2.0.0, Spring Security 7,
+ * Tech stack: Spring Boot 4.2.0, Spring AI 2.1.0, Spring Security 7,
  * PostgreSQL + pgVector, Thymeleaf, OpenAI-compatible LLM backends, Ollama.
  */
 @SpringBootApplication

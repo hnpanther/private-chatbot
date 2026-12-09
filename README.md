@@ -1,20 +1,30 @@
 # Private Chatbot
 
-A private, multi-department chatbot web application built with Spring Boot 4.1.0 and Spring AI 2.0.0.
+A private, multi-department chatbot web application built with Spring Boot 4.2.0 and Spring AI 2.1.0.
 Access is role- and department-based: users can only interact with chatbots assigned to their department.
 Admins manage users, departments, and chatbots through a dedicated panel.
 
 ## Features
 
+- **Enterprise authentication (Local + Active Directory / LDAPS)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), and brute-force account lockout
 - **Department-scoped access** — each chatbot is assigned to one department; only users in that department can use it
 - **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides, or Ollama
 - **ArvanCloud support** — custom `apikey <key>` Authorization header handled transparently
 - **RAG (Retrieval-Augmented Generation)** — optional vector search via pgVector; tag-based filtering per chatbot
-- **Persian/RTL UI** — fully right-to-left Bootstrap 5.3 interface in Farsi
+- **Persian/RTL UI** — modern, responsive right-to-left Bootstrap 5.3 interface in Farsi
 - **Conversation history** — chat sessions are persisted; users can switch and delete sessions
 - **Admin panel** — create/edit/toggle users, departments, and chatbots without restarting
-- **Offline-ready** — Bootstrap and Bootstrap Icons are bundled as WebJars; no CDN required
+- **100% Offline-ready** — all UI assets, styles, scripts, and icons are bundled locally via WebJars and static resources; zero CDN or internet access required
 - **Daily log rotation** — Logback writes to `ProdLogs/app.log`, archives to `ProdLogs/ArchiveLog/`
+
+## AI-Assisted Development (Vibe Coding)
+
+If you are developing or extending this project using an AI coding agent (Claude Code, Cursor, Antigravity, Copilot, Codex, Windsurf, etc.), **instruct the agent to read [`AGENTS.md`](./AGENTS.md) and [`CLAUDE.md`](./CLAUDE.md) first**.
+
+Those files define the architectural context and the mandatory project rules:
+1. **Strict Offline Capability:** Every UI asset and runtime dependency must remain self-contained (zero external CDNs, remote fonts, or internet calls).
+2. **Clean, Commented, Standard Code:** Maintain standard layered Spring Boot structure with clean, transparent code and comprehensive comments across all layers.
+3. **English-Only Documentation & Comments:** All `.md` documentation files, Javadocs, inline comments, and logs must be written strictly in English.
 
 ## Prerequisites
 
@@ -25,16 +35,26 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 
 ## Quick Start
 
-### 1. Start the database
+### 1. Start the database (PostgreSQL 18.7 + pgVector)
+
+Using Docker Compose from `deploy/docker/db`:
+
+```bash
+cd deploy/docker/db
+cp .env.example .env
+docker compose up -d
+```
+
+*(Alternatively, run a standalone container directly:)*
 
 ```bash
 docker run -d \
-  --name chatbot-db \
+  --name private-chatbot-db \
   -e POSTGRES_DB=chatbot_db \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
   -p 5432:5432 \
-  pgvector/pgvector:pg18-trixie
+  pgvector/pgvector:0.8.7-pg18-trixie
 ```
 
 ### 2. Configure environment variables
@@ -94,6 +114,18 @@ Default credentials (change immediately in production):
 | `RAG_TOP_K`             | `5`                                              | Maximum number of documents retrieved from pgVector per query |
 | `LOG_PATH`              | `ProdLogs`                                       | Directory for the active log file and daily archives |
 | `SERVER_PORT`           | `8081`                                           | HTTP server port |
+| `AUTH_MAX_FAILED_ATTEMPTS` | `5`                                           | Consecutive failed password attempts before locking a username |
+| `AUTH_LOCK_MINUTES`     | `15`                                             | Minutes a locked username remains blocked |
+| `AD_ENABLED`            | `false`                                          | Enable Active Directory authentication (`app.auth.ldap.activedirectory.enabled`) |
+| `AD_DOMAIN`             | *(empty)*                                        | Active Directory UPN domain (e.g. `corp.example.com`) |
+| `AD_URL`                | *(empty)*                                        | Space- or comma-separated Domain Controller URLs (e.g. `ldaps://dc01.corp.example.com:636 ldaps://dc02.corp.example.com:636`) |
+| `AD_CONNECT_TIMEOUT_MS` | `5000`                                           | Per-controller TCP/TLS connect timeout in milliseconds |
+| `AD_READ_TIMEOUT_MS`    | `10000`                                          | LDAP bind/read timeout in milliseconds |
+| `AD_TRUSTSTORE`         | *(empty)*                                        | Path to a PKCS12/JKS truststore holding internal CA or DC certificates |
+| `AD_TRUSTSTORE_PASSWORD`| *(empty)*                                        | Truststore password |
+| `AD_TRUSTSTORE_TYPE`    | `PKCS12`                                         | Truststore type (`PKCS12` or `JKS`) |
+| `AD_VERIFY_HOSTNAME`    | `true`                                           | Verify certificate hostname (`false` is allowed behind load balancers only when `AD_TRUSTSTORE` is set) |
+| `AD_VERIFY_CERTIFICATE` | `true`                                           | `false` accepts any LDAPS certificate without verification (logs a startup warning) |
 
 ### URL format — important
 
@@ -711,7 +743,9 @@ private-chatbot/
 │   │   └── resources/
 │   │       ├── application.properties
 │   │       ├── logback-spring.xml
-│   │       ├── static/css/style.css
+│   │       ├── static/
+│   │       │   ├── css/style.css
+│   │       │   └── js/app.js
 │   │       └── templates/
 │   │           ├── fragments/navbar.html
 │   │           ├── auth/login.html
@@ -724,10 +758,16 @@ private-chatbot/
 │   └── test/
 │       └── java/com/hnp/privatechatbot/
 │           └── PrivateChatbotApplicationTests.java
+├── deploy/
+│   └── docker/
+│       ├── db/             — PostgreSQL 18.7 + pgVector Docker Compose, init SQL, and .env.example
+│       └── app/            — Multi-stage Java 25 Dockerfile, application Compose, and .env.example
 ├── ProdLogs/               — runtime logs (git-ignored)
 │   └── ArchiveLog/         — daily compressed log archives
+├── .dockerignore
 ├── pom.xml
-├── CLAUDE.md
+├── AGENTS.md               — mandatory guidelines for AI coding agents / vibe coding
+├── CLAUDE.md               — architecture reference & developer conventions
 └── README.md
 ```
 
@@ -775,6 +815,162 @@ private-chatbot/
 - App-level logging at DEBUG (includes stacktraces on errors); root at INFO
 - `ProdLogs/` is listed in `.gitignore` and will not be committed
 
+## Building the Project & Docker Image
+
+All commands below should be executed from the **project root directory** (`private-chatbot/`).
+
+### 1. Build the Application JAR with Maven
+
+Run the automated test suite and build the executable Spring Boot JAR (`target/private-chatbot-0.0.1-SNAPSHOT.jar`):
+
+```bash
+# Linux / macOS
+./mvnw clean package
+
+# Skip tests for a faster packaging build
+./mvnw clean package -DskipTests
+```
+
+```powershell
+# Windows (PowerShell / CMD)
+.\mvnw.cmd clean package
+
+# Skip tests for a faster packaging build
+.\mvnw.cmd clean package -DskipTests
+```
+
+To run the compiled JAR directly without Docker (requires Java 25+):
+
+```bash
+java -jar target/private-chatbot-0.0.1-SNAPSHOT.jar
+```
+
+---
+
+### 2. Build the Docker Image (`docker build`)
+
+The Dockerfile is located at `deploy/docker/app/Dockerfile`, while the Docker build context is the **repository root** (`.`). It supports **two build modes**:
+
+#### Option A — Build JAR First, Then Build Docker Image (Recommended / Offline-Friendly)
+
+Use this workflow when you have already built `target/private-chatbot-*.jar` on your machine (using your local `~/.m2` cache or internal Nexus/Artifactory) and want Docker to package the pre-built JAR into layered Spring Boot runtime directories without running Maven or accessing the internet inside the container:
+
+```bash
+# 1. Build the JAR locally
+./mvnw clean package -DskipTests
+
+# 2. Package the pre-built JAR into the Docker image (--target prebuilt)
+docker build \
+  --target prebuilt \
+  -f deploy/docker/app/Dockerfile \
+  -t private-chatbot:latest .
+```
+
+On **Windows PowerShell**:
+
+```powershell
+.\mvnw.cmd clean package -DskipTests
+
+docker build `
+  --target prebuilt `
+  -f deploy/docker/app/Dockerfile `
+  -t private-chatbot:latest .
+```
+
+#### Option B — Full Multi-Stage Build Inside Docker (No Local JDK/Maven Required)
+
+Omitting `--target` runs the full multi-stage build inside Docker (`eclipse-temurin:25-jdk-noble` compiles the source code with `./mvnw`, extracts Spring Boot layers via `jarmode=tools`, and copies them into a minimal non-root `eclipse-temurin:25-jre-noble` runtime image):
+
+```bash
+# Linux / macOS
+docker build \
+  -f deploy/docker/app/Dockerfile \
+  -t private-chatbot:latest .
+```
+
+```powershell
+# Windows PowerShell
+docker build `
+  -f deploy/docker/app/Dockerfile `
+  -t private-chatbot:latest .
+```
+
+#### Option C — Building with an Internal / Air-Gapped Registry Mirror (`--build-arg`)
+
+In offline enterprise networks where base images are hosted on an internal registry (e.g. Harbor or Nexus), override `RUNTIME_IMAGE` (and `BUILD_IMAGE` for Option B):
+
+```bash
+# With pre-built JAR (only JRE base image is needed)
+docker build \
+  --target prebuilt \
+  --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
+  -f deploy/docker/app/Dockerfile \
+  -t private-chatbot:1.0.0 .
+
+# Or for a full in-Docker Maven build
+docker build \
+  --build-arg BUILD_IMAGE=registry.local/library/eclipse-temurin:25-jdk-noble \
+  --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
+  -f deploy/docker/app/Dockerfile \
+  -t private-chatbot:1.0.0 .
+```
+
+#### Exporting & Loading the Image on an Air-Gapped Server
+
+To transfer the built image to an isolated server with zero internet connectivity:
+
+```bash
+# On the build machine — export image to a tar archive
+docker save -o private-chatbot-image.tar private-chatbot:latest
+
+# On the offline target server — load image into local Docker daemon
+docker load -i private-chatbot-image.tar
+```
+
+---
+
+## Docker Deployment (`deploy/docker`)
+
+Ready-to-use Docker Compose stacks are organized under `deploy/docker/`:
+
+1. **Database (`deploy/docker/db/`):**
+   - `docker-compose.yml` & `.env.example` for **PostgreSQL 18.7 + pgVector** (`pgvector/pgvector:0.8.7-pg18-trixie`), configured with PostgreSQL 18's `/var/lib/postgresql` volume layout, healthcheck, `init-pgvector.sql`, and shared bridge network (`private-chatbot-net`).
+   ```bash
+   cd deploy/docker/db
+   cp .env.example .env
+   docker compose up -d
+   ```
+
+2. **Application (`deploy/docker/app/`):**
+   - Start using an image you already built with `docker build` (or loaded via `docker load`):
+   ```bash
+   cd deploy/docker/app
+   cp .env.example .env
+   docker compose up -d --no-build
+   ```
+   - Or build from source and start in a single command:
+   ```bash
+   cd deploy/docker/app
+   cp .env.example .env
+   docker compose up -d --build
+   ```
+   - Or run directly with `docker run` without Compose:
+   ```bash
+   docker run -d \
+     --name private-chatbot-app \
+     --network private-chatbot-net \
+     -p 8081:8081 \
+     -v "$(pwd)/ProdLogs:/app/ProdLogs" \
+     -e DB_URL=jdbc:postgresql://private-chatbot-db:5432/chatbot_db \
+     -e DB_USERNAME=postgres \
+     -e DB_PASSWORD=change_me_strong_password \
+     -e AI_BASE_URL=http://host.docker.internal:8001/v1 \
+     -e AI_API_KEY=changeme \
+     -e AI_CHAT_MODEL=Llama-4-Maverick-17B-128E-Instruct-FP8 \
+     --add-host=host.docker.internal:host-gateway \
+     private-chatbot:latest
+   ```
+
 ## Offline Deployment
 
 Bootstrap CSS/JS and Bootstrap Icons are bundled as Maven WebJars — no internet connection is needed at runtime. WebJar resources are served at `/webjars/**` by Spring Boot automatically.
@@ -784,6 +980,32 @@ The Vazirmatn font is loaded from the system font stack (`Tahoma`, `Segoe UI`, `
 1. Download the Vazirmatn woff2 files from the Vazirmatn GitHub releases.
 2. Place them in `src/main/resources/static/fonts/`.
 3. Add a `@font-face` rule to `static/css/style.css` pointing to `/fonts/Vazirmatn.woff2`.
+
+## Active Directory & Authentication
+
+Authentication supports both local database BCrypt passwords and Enterprise Active Directory (`ldap://` or `ldaps://`), configured via `app.auth.*` properties (or `AD_*` / `AUTH_*` environment variables):
+
+```bash
+AD_ENABLED=true
+AD_DOMAIN=corp.example.com
+AD_URL="ldaps://dc01.corp.example.com:636 ldaps://dc02.corp.example.com:636"
+AD_TRUSTSTORE=/path/to/ad-truststore.p12
+AD_TRUSTSTORE_PASSWORD=changeit
+AD_TRUSTSTORE_TYPE=PKCS12
+AD_VERIFY_HOSTNAME=true
+AD_VERIFY_CERTIFICATE=true
+
+AUTH_MAX_FAILED_ATTEMPTS=5
+AUTH_LOCK_MINUTES=15
+```
+
+How authentication works when Active Directory is enabled:
+1. **Provider chain:** `ActiveDirectoryCustomAuthenticationProvider` runs first, `DaoAuthenticationProvider` second. If Active Directory is unreachable, local accounts (such as `admin`) can still sign in seamlessly.
+2. **Pre-provisioned accounts & `loginType`:** Active Directory verifies the user's password, while roles and department memberships come from the local `users` table. Each user has a **Login Type** configurable in the Admin Panel (`/admin/users`):
+   - `0` — **Unrestricted (Any):** either Active Directory or local password.
+   - `1` — **Local Only:** local database password only.
+   - `2` — **Active Directory Only:** AD bind only (no local password required when creating the account).
+3. **Brute-force lockout:** After `AUTH_MAX_FAILED_ATTEMPTS` consecutive wrong passwords for a username, sign-in is blocked for `AUTH_LOCK_MINUTES` minutes (admins can unlock locked users early from `/admin/users`).
 
 ## Security Notes
 

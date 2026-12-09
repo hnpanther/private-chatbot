@@ -92,6 +92,41 @@ class UserServiceTest {
                 .hasMessageContaining("ghost");
     }
 
+    @Test
+    void loadUserByUsername_adOnlyUser_rejectsLocalPasswordLogin() {
+        existingUser.setLoginType(User.LOGIN_TYPE_AD_ONLY);
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(existingUser));
+
+        assertThatThrownBy(() -> userService.loadUserByUsername("alice"))
+                .isInstanceOf(UsernameNotFoundException.class);
+    }
+
+    @Test
+    void createUserDetailsFromUser_adOnlyUser_returnsPrincipalForAdProvider() {
+        existingUser.setLoginType(User.LOGIN_TYPE_AD_ONLY);
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(existingUser));
+
+        var principal = userService.createUserDetailsFromUser("alice");
+
+        assertThat(principal.getUsername()).isEqualTo("alice");
+        assertThat(principal.getLoginType()).isEqualTo(User.LOGIN_TYPE_AD_ONLY);
+    }
+
+    @Test
+    void createUser_adOnlyWithoutPassword_generatesRandomEncodedPassword() {
+        UserCreateRequest req = buildCreateRequest("ad.user", "", "AD User");
+        req.setLoginType(User.LOGIN_TYPE_AD_ONLY);
+        when(userRepository.existsByUsername("ad.user")).thenReturn(false);
+        when(userRepository.existsByUsernameIgnoreCase("ad.user")).thenReturn(false);
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$randomPlaceholder");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        User created = userService.createUser(req);
+
+        assertThat(created.getLoginType()).isEqualTo(User.LOGIN_TYPE_AD_ONLY);
+        assertThat(created.getPassword()).isEqualTo("$2a$randomPlaceholder");
+    }
+
     // ── createUser ─────────────────────────────────────────────────────────────
 
     @Test

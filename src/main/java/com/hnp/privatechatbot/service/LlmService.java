@@ -61,17 +61,17 @@ public class LlmService {
     @Value("${spring.ai.openai.chat.model}")
     private String globalModel;
 
-    @Value("${spring.ai.ollama.base-url}")
+    @Value("${spring.ai.ollama.base-url:http://localhost:11434}")
     private String globalOllamaBaseUrl;
 
-    @Value("${spring.ai.ollama.chat.model}")
+    @Value("${spring.ai.ollama.chat.model:llama3}")
     private String globalOllamaModel;
 
     @Value("${app.rag.top-k:5}")
-    private int ragTopK;
+    private int ragTopK = 5;
 
     @Value("${app.rag.query-history-turns:3}")
-    private int ragQueryHistoryTurns;
+    private int ragQueryHistoryTurns = 3;
 
     @Value("${app.log.chat-details:false}")
     private boolean logChatDetails;

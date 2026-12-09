@@ -45,8 +45,9 @@ class LlmServiceTest {
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(llmService, "ragTopK",            RAG_TOP_K);
-        ReflectionTestUtils.setField(llmService, "globalBaseUrl",      "http://localhost:8001");
+        ReflectionTestUtils.setField(llmService, "ragTopK",              RAG_TOP_K);
+        ReflectionTestUtils.setField(llmService, "ragQueryHistoryTurns", 3);
+        ReflectionTestUtils.setField(llmService, "globalBaseUrl",        "http://localhost:8001");
         ReflectionTestUtils.setField(llmService, "globalApiKey",       "test-key");
         ReflectionTestUtils.setField(llmService, "globalModel",        "test-model");
         ReflectionTestUtils.setField(llmService, "globalOllamaBaseUrl","http://localhost:11434");

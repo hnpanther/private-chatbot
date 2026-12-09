@@ -1,0 +1,87 @@
+# =============================================================================
+# Private Chatbot — Application Docker Compose
+#
+# Prerequisite:
+#   Start the PostgreSQL 18.7 + pgVector stack in ../db first so the shared
+#   Docker network (${DOCKER_NETWORK_NAME:-private-chatbot-net}) exists:
+#     cd ../db && cp .env.example .env && docker compose up -d
+#
+# Run Application:
+#     cd ../app && cp .env.example .env && docker compose up -d --build
+# =============================================================================
+
+name: private-chatbot-app
+
+services:
+  app:
+    image: ${APP_IMAGE:-private-chatbot:latest}
+    build:
+      context: ../../..
+      dockerfile: deploy/docker/app/Dockerfile
+    container_name: ${APP_CONTAINER_NAME:-private-chatbot-app}
+    restart: unless-stopped
+    ports:
+      - "${SERVER_PORT:-8081}:8081"
+    environment:
+      TZ: ${TZ:-Asia/Tehran}
+      SERVER_PORT: 8081
+      LOG_PATH: /app/ProdLogs
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -Dfile.encoding=UTF-8}
+
+      # Database
+      DB_URL: ${DB_URL:-jdbc:postgresql://private-chatbot-db:5432/chatbot_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+
+      # Global OpenAI-Compatible Chat Model
+      AI_BASE_URL: ${AI_BASE_URL:-http://host.docker.internal:8001/v1}
+      AI_API_KEY: ${AI_API_KEY:-changeme}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-Llama-4-Maverick-17B-128E-Instruct-FP8}
+      AI_MAX_TOKENS: ${AI_MAX_TOKENS:-3000}
+      AI_TEMPERATURE: ${AI_TEMPERATURE:-0.7}
+
+      # Ollama Defaults
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3}
+
+      # Embedding & pgVector Settings
+      AI_EMBEDDING_PROVIDER: ${AI_EMBEDDING_PROVIDER:-OPENAI_COMPATIBLE}
+      AI_EMBEDDING_BASE_URL: ${AI_EMBEDDING_BASE_URL:-}
+      AI_EMBEDDING_API_KEY: ${AI_EMBEDDING_API_KEY:-}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-text-embedding-ada-002}
+      PGVECTOR_DIMENSIONS: ${PGVECTOR_DIMENSIONS:-1024}
+
+      # Chat & RAG Behavior
+      CHAT_HISTORY_LIMIT: ${CHAT_HISTORY_LIMIT:-20}
+      RAG_TOP_K: ${RAG_TOP_K:-5}
+      RAG_QUERY_HISTORY_TURNS: ${RAG_QUERY_HISTORY_TURNS:-3}
+      LOG_CHAT_DETAILS: ${LOG_CHAT_DETAILS:-false}
+
+      # Authentication Lockout & Active Directory
+      AUTH_MAX_FAILED_ATTEMPTS: ${AUTH_MAX_FAILED_ATTEMPTS:-5}
+      AUTH_LOCK_MINUTES: ${AUTH_LOCK_MINUTES:-15}
+      AD_ENABLED: ${AD_ENABLED:-false}
+      AD_DOMAIN: ${AD_DOMAIN:-}
+      AD_URL: ${AD_URL:-}
+      AD_CONNECT_TIMEOUT_MS: ${AD_CONNECT_TIMEOUT_MS:-5000}
+      AD_READ_TIMEOUT_MS: ${AD_READ_TIMEOUT_MS:-10000}
+      AD_TRUSTSTORE: ${AD_TRUSTSTORE:-}
+      AD_TRUSTSTORE_PASSWORD: ${AD_TRUSTSTORE_PASSWORD:-}
+      AD_TRUSTSTORE_TYPE: ${AD_TRUSTSTORE_TYPE:-PKCS12}
+      AD_VERIFY_HOSTNAME: ${AD_VERIFY_HOSTNAME:-true}
+      AD_VERIFY_CERTIFICATE: ${AD_VERIFY_CERTIFICATE:-true}
+    volumes:
+      # Persist daily rolling application logs on the host
+      - ../../../ProdLogs:/app/ProdLogs
+      # Uncomment below to mount an internal AD/LDAPS PKCS12 truststore into the container:
+      # - ./certs/ad-truststore.p12:/app/certs/ad-truststore.p12:ro
+    extra_hosts:
+      # Allows reaching local Ollama / LLM services running on the Linux or Windows host
+      - "host.docker.internal:host-gateway"
+    networks:
+      - chatbot_net
+
+networks:
+  chatbot_net:
+    name: ${DOCKER_NETWORK_NAME:-private-chatbot-net}
+    external: true

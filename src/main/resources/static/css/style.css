@@ -1,131 +1,679 @@
-/* ===== Global ===== */
+/* ==========================================================================
+   Private Chatbot — Enterprise Offline RTL Stylesheet
+   100% self-contained (zero external CDNs or remote font requests).
+   Supports Light and Dark themes via Bootstrap 5.3 [data-bs-theme].
+   ========================================================================== */
+
+/* ── 1. Design Tokens (Light Theme Default) ─────────────────────────────── */
+:root,
+[data-bs-theme="light"] {
+    --pcb-primary: #4f46e5;
+    --pcb-primary-hover: #4338ca;
+    --pcb-primary-soft: rgba(79, 70, 229, 0.1);
+    --pcb-primary-border: rgba(79, 70, 229, 0.24);
+    --pcb-gradient: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+    --pcb-bg-app: #f4f6fb;
+    --pcb-bg-surface: #ffffff;
+    --pcb-bg-subtle: #f8fafc;
+    --pcb-bg-chat: #f6f8fc;
+    --pcb-border: #e2e8f0;
+    --pcb-border-strong: #cbd5e1;
+    --pcb-text-main: #0f172a;
+    --pcb-text-secondary: #475569;
+    --pcb-text-muted: #64748b;
+    --pcb-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+    --pcb-shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+    --pcb-shadow-lg: 0 20px 40px -12px rgba(15, 23, 42, 0.16);
+    --pcb-navbar-bg: rgba(255, 255, 255, 0.92);
+    --pcb-ai-bubble-bg: #ffffff;
+    --pcb-ai-bubble-border: #e2e8f0;
+    --pcb-code-bg: #0f172a;
+    --pcb-code-header: #1e293b;
+    --pcb-inline-code-bg: rgba(79, 70, 229, 0.09);
+    --pcb-inline-code-color: #4338ca;
+    --pcb-navbar-height: 62px;
+}
+
+/* ── 2. Design Tokens (Dark Theme) ──────────────────────────────────────── */
+[data-bs-theme="dark"] {
+    --pcb-primary: #6366f1;
+    --pcb-primary-hover: #818cf8;
+    --pcb-primary-soft: rgba(99, 102, 241, 0.16);
+    --pcb-primary-border: rgba(99, 102, 241, 0.35);
+    --pcb-gradient: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+    --pcb-bg-app: #0b1120;
+    --pcb-bg-surface: #131c31;
+    --pcb-bg-subtle: #19243d;
+    --pcb-bg-chat: #0e1628;
+    --pcb-border: #23304d;
+    --pcb-border-strong: #334155;
+    --pcb-text-main: #f1f5f9;
+    --pcb-text-secondary: #cbd5e1;
+    --pcb-text-muted: #94a3b8;
+    --pcb-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --pcb-shadow-md: 0 10px 26px -4px rgba(0, 0, 0, 0.45);
+    --pcb-shadow-lg: 0 24px 48px -12px rgba(0, 0, 0, 0.65);
+    --pcb-navbar-bg: rgba(19, 28, 49, 0.92);
+    --pcb-ai-bubble-bg: #17223b;
+    --pcb-ai-bubble-border: #263554;
+    --pcb-code-bg: #090d16;
+    --pcb-code-header: #131b2e;
+    --pcb-inline-code-bg: rgba(129, 140, 248, 0.16);
+    --pcb-inline-code-color: #c7d2fe;
+}
+
+/* ── 3. Typography & Base Reset ─────────────────────────────────────────── */
+/* Optional local offline font hook: place Vazirmatn.woff2 in /static/fonts/ if desired */
+@font-face {
+    font-family: 'Vazirmatn';
+    src: local('Vazirmatn'), local('Vazir');
+    font-display: swap;
+}
+
 * {
-    font-family: 'Vazirmatn', Tahoma, 'Segoe UI', Arial, sans-serif;
+    font-family: 'Vazirmatn', 'Segoe UI', Tahoma, Arial, sans-serif;
+}
+
+code, pre, .font-monospace {
+    font-family: 'Cascadia Code', 'Consolas', 'Courier New', monospace !important;
 }
 
 body {
-    background-color: #f5f7fa;
-    color: #1a1a2e;
+    background-color: var(--pcb-bg-app);
+    color: var(--pcb-text-main);
+    min-height: 100vh;
+    transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* ===== Login Page ===== */
+/* Override Bootstrap primary button to match refined Indigo brand */
+.btn-primary {
+    background: var(--pcb-gradient);
+    border: none;
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-primary:hover,
+.btn-primary:focus {
+    background: linear-gradient(135deg, #4338ca 0%, #6d28d9 100%);
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.38);
+    transform: translateY(-1px);
+}
+
+.btn-primary:active {
+    transform: translateY(0);
+}
+
+.btn-primary:disabled {
+    opacity: 0.65;
+    transform: none;
+}
+
+.form-control,
+.form-select {
+    background-color: var(--pcb-bg-surface);
+    border-color: var(--pcb-border);
+    color: var(--pcb-text-main);
+    border-radius: 0.65rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.form-control:focus,
+.form-select:focus {
+    background-color: var(--pcb-bg-surface);
+    color: var(--pcb-text-main);
+    border-color: var(--pcb-primary);
+    box-shadow: 0 0 0 3px var(--pcb-primary-soft);
+}
+
+/* ── 4. Top Navigation Bar ──────────────────────────────────────────────── */
+.app-navbar {
+    height: var(--pcb-navbar-height);
+    background-color: var(--pcb-navbar-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--pcb-border);
+    box-shadow: var(--pcb-shadow-sm);
+    z-index: 1030;
+}
+
+.brand-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 0.75rem;
+    background: var(--pcb-gradient);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    box-shadow: 0 4px 10px rgba(79, 70, 229, 0.3);
+}
+
+.nav-pill-link {
+    color: var(--pcb-text-secondary);
+    padding: 0.45rem 0.9rem;
+    border-radius: 0.65rem;
+    font-weight: 500;
+    font-size: 0.9rem;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    transition: all 0.15s ease;
+}
+
+.nav-pill-link:hover {
+    background-color: var(--pcb-primary-soft);
+    color: var(--pcb-primary);
+}
+
+.nav-pill-link.active {
+    background-color: var(--pcb-primary-soft);
+    color: var(--pcb-primary);
+    font-weight: 600;
+}
+
+.theme-toggle-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 0.65rem;
+    border: 1px solid var(--pcb-border);
+    background-color: var(--pcb-bg-subtle);
+    color: var(--pcb-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.theme-toggle-btn:hover {
+    border-color: var(--pcb-primary);
+    color: var(--pcb-primary);
+    background-color: var(--pcb-primary-soft);
+}
+
+.user-menu-btn {
+    border: 1px solid var(--pcb-border);
+    background-color: var(--pcb-bg-subtle);
+    color: var(--pcb-text-main);
+    border-radius: 2rem;
+    padding: 0.3rem 0.85rem 0.3rem 0.45rem;
+    font-size: 0.88rem;
+    text-decoration: none;
+    transition: all 0.15s ease;
+}
+
+.user-menu-btn:hover {
+    border-color: var(--pcb-primary-border);
+    background-color: var(--pcb-primary-soft);
+}
+
+.user-avatar-sm {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--pcb-gradient);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+/* ── 5. Authentication / Login Page ─────────────────────────────────────── */
 .login-page {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    position: relative;
+    overflow: hidden;
+    background: radial-gradient(circle at 15% 20%, rgba(99, 102, 241, 0.22), transparent 45%),
+                radial-gradient(circle at 85% 80%, rgba(124, 58, 237, 0.22), transparent 45%),
+                var(--pcb-bg-app);
+}
+
+.login-orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(70px);
+    opacity: 0.45;
+    pointer-events: none;
+    z-index: 0;
+}
+
+.login-orb-1 {
+    width: 320px;
+    height: 320px;
+    background: #6366f1;
+    top: -90px;
+    right: -80px;
+}
+
+.login-orb-2 {
+    width: 280px;
+    height: 280px;
+    background: #8b5cf6;
+    bottom: -80px;
+    left: -70px;
 }
 
 .login-card {
-    border-radius: 1rem;
-    border: none;
+    position: relative;
+    z-index: 1;
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    border-radius: 1.25rem;
+    box-shadow: var(--pcb-shadow-lg);
 }
 
-/* ===== Navbar ===== */
-.navbar-brand {
-    font-size: 1.1rem;
+.login-brand-badge {
+    width: 64px;
+    height: 64px;
+    border-radius: 1.1rem;
+    background: var(--pcb-gradient);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2rem;
+    box-shadow: 0 10px 24px rgba(79, 70, 229, 0.35);
 }
 
-/* ===== Chat Layout ===== */
+.login-input-group .input-group-text {
+    background-color: var(--pcb-bg-subtle);
+    border-color: var(--pcb-border);
+    color: var(--pcb-text-muted);
+}
+
+/* ── 6. Chat Workspace Layout ───────────────────────────────────────────── */
 .chat-layout {
     overflow: hidden;
+    height: 100vh;
 }
 
-/* ===== Chatbot Sidebar ===== */
+.chat-container {
+    height: calc(100vh - var(--pcb-navbar-height));
+    background-color: var(--pcb-bg-chat);
+}
+
+/* Right Sidebar: Chatbots Directory */
+.chatbot-sidebar {
+    width: 290px;
+    min-width: 250px;
+    background-color: var(--pcb-bg-surface);
+    border-left: 1px solid var(--pcb-border);
+    transition: transform 0.25s ease;
+}
+
+.sidebar-search-wrap {
+    position: relative;
+}
+
+.sidebar-search-wrap .bi-search {
+    position: absolute;
+    top: 50%;
+    right: 0.8rem;
+    transform: translateY(-50%);
+    color: var(--pcb-text-muted);
+    font-size: 0.85rem;
+    pointer-events: none;
+}
+
+.sidebar-search-input {
+    padding-right: 2.2rem;
+    font-size: 0.85rem;
+    border-radius: 0.65rem;
+    background-color: var(--pcb-bg-subtle);
+}
+
 .chatbot-item {
-    color: #444;
-    transition: background 0.15s;
+    color: var(--pcb-text-main);
+    border: 1px solid transparent;
+    border-radius: 0.85rem;
+    padding: 0.65rem 0.75rem;
+    transition: all 0.16s ease;
     cursor: pointer;
 }
 
 .chatbot-item:hover {
-    background-color: #e8eaf6;
-    color: #3f51b5;
+    background-color: var(--pcb-primary-soft);
+    border-color: var(--pcb-primary-border);
+    color: var(--pcb-text-main);
+}
+
+.chatbot-item .chatbot-icon-box {
+    width: 40px;
+    height: 40px;
+    border-radius: 0.75rem;
+    background-color: var(--pcb-primary-soft);
+    color: var(--pcb-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.16s ease;
 }
 
 .chatbot-item.active {
-    background-color: #3f51b5;
+    background: var(--pcb-gradient);
     color: #fff !important;
+    box-shadow: 0 6px 16px rgba(79, 70, 229, 0.28);
 }
 
-.chatbot-item.active .text-muted {
-    color: rgba(255,255,255,0.75) !important;
+.chatbot-item.active .chatbot-icon-box {
+    background-color: rgba(255, 255, 255, 0.2);
+    color: #fff;
 }
 
-/* ===== Session Sidebar ===== */
+.chatbot-item.active .bot-dept-label {
+    color: rgba(255, 255, 255, 0.82) !important;
+}
+
+.bot-dept-label {
+    font-size: 0.73rem;
+    color: var(--pcb-text-muted);
+}
+
+/* Middle Sidebar: Conversation Sessions */
+.session-sidebar {
+    width: 255px;
+    min-width: 220px;
+    background-color: var(--pcb-bg-subtle);
+    border-left: 1px solid var(--pcb-border);
+}
+
+.session-item-row {
+    position: relative;
+}
+
 .session-item {
-    color: #555;
-    transition: background 0.15s;
-    cursor: pointer;
+    color: var(--pcb-text-secondary);
     border: 1px solid transparent;
+    border-radius: 0.75rem;
+    padding: 0.55rem 0.7rem;
+    transition: all 0.15s ease;
+    cursor: pointer;
 }
 
 .session-item:hover {
-    background-color: #f0f4ff;
-    color: #3f51b5;
-    border-color: #c5cae9;
+    background-color: var(--pcb-bg-surface);
+    color: var(--pcb-primary);
+    border-color: var(--pcb-border);
+    box-shadow: var(--pcb-shadow-sm);
 }
 
 .session-item.active {
-    background-color: #e8eaf6;
-    color: #3f51b5;
-    border-color: #9fa8da;
+    background-color: var(--pcb-bg-surface);
+    color: var(--pcb-primary);
+    border-color: var(--pcb-primary-border);
+    box-shadow: var(--pcb-shadow-sm);
 }
 
-/* ===== Session delete button ===== */
 .session-delete-btn {
     opacity: 0;
-    transition: opacity 0.15s;
-    line-height: 1;
-    width: 26px;
-    height: 26px;
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+    width: 28px;
+    height: 28px;
+    border-radius: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
-.session-item-row:hover .session-delete-btn {
+.session-item-row:hover .session-delete-btn,
+.session-delete-btn:focus {
     opacity: 1;
 }
 
-/* ===== Messages ===== */
+/* Chat Header */
+.chat-pane-header {
+    background-color: var(--pcb-bg-surface);
+    border-bottom: 1px solid var(--pcb-border);
+    padding: 0.85rem 1.25rem;
+}
+
+.status-dot-online {
+    width: 8px;
+    height: 8px;
+    background-color: #10b981;
+    border-radius: 50%;
+    display: inline-block;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+/* ── 7. Messages & Rich Offline Markdown ────────────────────────────────── */
 .messages-area {
-    background-color: #fafbff;
+    background-color: var(--pcb-bg-chat);
+    scroll-behavior: smooth;
+}
+
+.messages-inner {
+    max-width: 920px;
+    margin: 0 auto;
+}
+
+.message-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 0.75rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 0.95rem;
+}
+
+.message-avatar-user {
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    color: var(--pcb-text-secondary);
+}
+
+.message-avatar-ai {
+    background: var(--pcb-gradient);
+    color: #fff;
+    box-shadow: 0 3px 10px rgba(79, 70, 229, 0.25);
+}
+
+.message-content-col {
+    max-width: min(78%, 720px);
 }
 
 .message-bubble {
-    max-width: 70%;
-    padding: 0.6rem 1rem;
-    border-radius: 1rem;
-    line-height: 1.6;
-    white-space: pre-wrap;
+    position: relative;
+    padding: 0.8rem 1.1rem;
+    border-radius: 1.1rem;
+    line-height: 1.75;
     word-break: break-word;
-    font-size: 0.92rem;
+    font-size: 0.93rem;
 }
 
+/* User bubble (aligned visually left in RTL via justify-content-end) */
 .user-message .message-bubble {
-    background-color: #3f51b5;
+    background: var(--pcb-gradient);
     color: #fff;
-    border-bottom-right-radius: 0.25rem;
+    border-bottom-left-radius: 0.3rem;
+    white-space: pre-wrap;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.22);
 }
 
+/* AI bubble (aligned visually right in RTL via justify-content-start) */
 .ai-message .message-bubble {
-    background-color: #fff;
-    color: #222;
-    border: 1px solid #e0e3f0;
-    border-bottom-left-radius: 0.25rem;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    background-color: var(--pcb-ai-bubble-bg);
+    color: var(--pcb-text-main);
+    border: 1px solid var(--pcb-ai-bubble-border);
+    border-bottom-right-radius: 0.3rem;
+    box-shadow: var(--pcb-shadow-sm);
 }
 
-/* ===== Message timestamp ===== */
-.message-time {
-    font-size: 0.62rem;
-    color: #aab0cc;
-    margin-top: 0.2rem;
+/*Formatted Markdown inside AI bubbles */
+.ai-message .message-bubble p {
+    margin-bottom: 0.65rem;
+}
+
+.ai-message .message-bubble p:last-child {
+    margin-bottom: 0;
+}
+
+.ai-message .message-bubble ul,
+.ai-message .message-bubble ol {
+    margin: 0.5rem 0 0.75rem 0;
+    padding-right: 1.35rem;
+}
+
+.ai-message .message-bubble li {
+    margin-bottom: 0.28rem;
+}
+
+.ai-message .message-bubble h1,
+.ai-message .message-bubble h2,
+.ai-message .message-bubble h3,
+.ai-message .message-bubble h4 {
+    font-weight: 700;
+    margin-top: 0.85rem;
+    margin-bottom: 0.45rem;
+    line-height: 1.4;
+}
+
+.ai-message .message-bubble h1 { font-size: 1.2rem; }
+.ai-message .message-bubble h2 { font-size: 1.1rem; }
+.ai-message .message-bubble h3 { font-size: 1.02rem; }
+.ai-message .message-bubble h4 { font-size: 0.96rem; }
+
+.ai-message .message-bubble blockquote {
+    border-right: 3px solid var(--pcb-primary);
+    background-color: var(--pcb-primary-soft);
+    margin: 0.6rem 0;
+    padding: 0.5rem 0.85rem;
+    border-radius: 0.5rem;
+    color: var(--pcb-text-secondary);
+}
+
+.ai-message .message-bubble code.inline-code {
+    background-color: var(--pcb-inline-code-bg);
+    color: var(--pcb-inline-code-color);
+    padding: 0.12rem 0.42rem;
+    border-radius: 0.35rem;
+    font-size: 0.85em;
+    direction: ltr;
+    unicode-bidi: embed;
+}
+
+/* Fenced Code Block inside AI responses */
+.code-block-wrap {
+    direction: ltr;
+    text-align: left;
+    background-color: var(--pcb-code-bg);
+    border: 1px solid #1e293b;
+    border-radius: 0.75rem;
+    margin: 0.75rem 0;
+    overflow: hidden;
+}
+
+.code-block-header {
+    background-color: var(--pcb-code-header);
+    color: #94a3b8;
+    font-size: 0.75rem;
+    padding: 0.4rem 0.85rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.code-copy-btn {
+    background: transparent;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #cbd5e1;
+    border-radius: 0.4rem;
+    padding: 0.15rem 0.55rem;
+    font-size: 0.72rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.code-copy-btn:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+    color: #fff;
+}
+
+.code-block-wrap pre {
+    margin: 0;
+    padding: 0.85rem 1rem;
+    color: #e2e8f0;
+    font-size: 0.84rem;
+    line-height: 1.6;
+    overflow-x: auto;
+}
+
+/* Reasoning / <think> Collapsible Block (e.g., DeepSeek-R1) */
+.ai-think-box {
+    background-color: var(--pcb-bg-subtle);
+    border: 1px dashed var(--pcb-border-strong);
+    border-radius: 0.65rem;
+    padding: 0.45rem 0.75rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.84rem;
+    color: var(--pcb-text-muted);
+}
+
+.ai-think-box summary {
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+    color: var(--pcb-text-secondary);
+}
+
+.ai-think-content {
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--pcb-border);
+    white-space: pre-wrap;
+    line-height: 1.65;
+}
+
+/* Message Footer (Timestamp & Quick Copy Button) */
+.message-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
     padding: 0 0.25rem;
 }
 
-/* ===== Typing animation ===== */
+.message-time {
+    font-size: 0.68rem;
+    color: var(--pcb-text-muted);
+}
+
+.msg-action-btn {
+    opacity: 0;
+    background: none;
+    border: none;
+    color: var(--pcb-text-muted);
+    font-size: 0.75rem;
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.35rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.message:hover .msg-action-btn {
+    opacity: 1;
+}
+
+.msg-action-btn:hover {
+    color: var(--pcb-primary);
+    background-color: var(--pcb-primary-soft);
+}
+
+/* Typing Dots Indicator */
 .typing-dots span {
     display: inline-block;
     width: 7px;
     height: 7px;
     margin: 0 2px;
-    background-color: #9fa8da;
+    background-color: var(--pcb-primary);
     border-radius: 50%;
     animation: typing-bounce 1.2s infinite ease-in-out;
 }
@@ -135,53 +683,301 @@ body {
 .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
 
 @keyframes typing-bounce {
-    0%, 80%, 100% { transform: scale(0.7); opacity: 0.5; }
+    0%, 80%, 100% { transform: scale(0.65); opacity: 0.45; }
     40% { transform: scale(1); opacity: 1; }
 }
 
-/* ===== Input area ===== */
-.input-area textarea {
-    border-radius: 0.75rem 0 0 0.75rem;
+/* Empty State & Starter Prompt Chips */
+.empty-state-icon {
+    width: 76px;
+    height: 76px;
+    border-radius: 1.35rem;
+    background: var(--pcb-primary-soft);
+    color: var(--pcb-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2.1rem;
 }
 
-.input-area .btn {
-    border-radius: 0 0.75rem 0.75rem 0;
+.prompt-chip {
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    color: var(--pcb-text-secondary);
+    border-radius: 2rem;
+    padding: 0.45rem 0.95rem;
+    font-size: 0.83rem;
+    cursor: pointer;
+    transition: all 0.16s ease;
 }
 
-/* ===== Admin Stats ===== */
+.prompt-chip:hover {
+    border-color: var(--pcb-primary);
+    color: var(--pcb-primary);
+    background-color: var(--pcb-primary-soft);
+    transform: translateY(-1px);
+}
+
+/* ── 8. Floating Chat Composer (Input Area) ─────────────────────────────── */
+.input-area {
+    background-color: var(--pcb-bg-surface);
+    border-top: 1px solid var(--pcb-border);
+    padding: 0.9rem 1.25rem;
+}
+
+.composer-box {
+    max-width: 920px;
+    margin: 0 auto;
+}
+
+.composer-shell {
+    background-color: var(--pcb-bg-subtle);
+    border: 1px solid var(--pcb-border-strong);
+    border-radius: 1rem;
+    padding: 0.45rem 0.55rem 0.45rem 0.45rem;
+    display: flex;
+    align-items: flex-end;
+    gap: 0.5rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.composer-shell:focus-within {
+    background-color: var(--pcb-bg-surface);
+    border-color: var(--pcb-primary);
+    box-shadow: 0 0 0 3px var(--pcb-primary-soft);
+}
+
+.composer-textarea {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    resize: none;
+    padding: 0.45rem 0.65rem;
+    max-height: 150px;
+    font-size: 0.94rem;
+    line-height: 1.6;
+}
+
+.composer-send-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 0.75rem !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+/* ── 9. Admin Panel Components ──────────────────────────────────────────── */
+.admin-nav-card {
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    border-radius: 1rem;
+    padding: 0.6rem;
+    box-shadow: var(--pcb-shadow-sm);
+}
+
+.admin-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: 0.7rem;
+    color: var(--pcb-text-secondary);
+    text-decoration: none;
+    font-weight: 500;
+    font-size: 0.92rem;
+    margin-bottom: 0.2rem;
+    transition: all 0.15s ease;
+}
+
+.admin-nav-link:last-child {
+    margin-bottom: 0;
+}
+
+.admin-nav-link:hover {
+    background-color: var(--pcb-primary-soft);
+    color: var(--pcb-primary);
+}
+
+.admin-nav-link.active {
+    background: var(--pcb-gradient);
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+}
+
+.surface-card {
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    border-radius: 1rem;
+    box-shadow: var(--pcb-shadow-sm);
+}
+
 .stat-card {
-    border-radius: 0.75rem;
-    transition: transform 0.2s;
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    border-radius: 1rem;
+    box-shadow: var(--pcb-shadow-sm);
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .stat-card:hover {
-    transform: translateY(-2px);
+    transform: translateY(-3px);
+    box-shadow: var(--pcb-shadow-md);
 }
 
 .stat-icon {
-    width: 56px;
-    height: 56px;
+    width: 54px;
+    height: 54px;
+    border-radius: 0.9rem;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
 }
 
-/* ===== Scrollbar ===== */
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #c5cae9; border-radius: 10px; }
-::-webkit-scrollbar-thumb:hover { background: #9fa8da; }
-
-/* ===== Responsive ===== */
-@media (max-width: 768px) {
-    .chatbot-sidebar { width: 200px !important; min-width: 160px !important; }
-    .session-sidebar { display: none !important; }
-    .message-bubble { max-width: 85%; }
+.quick-action-card {
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    border-radius: 1rem;
+    transition: all 0.18s ease;
 }
 
-@media (max-width: 576px) {
-    .chatbot-sidebar { width: 56px !important; min-width: 56px !important; }
-    .chatbot-item .flex-grow-1 { display: none; }
-    .chatbot-icon { margin: 0 auto; }
+.quick-action-card:hover {
+    border-color: var(--pcb-primary-border);
+    box-shadow: var(--pcb-shadow-md);
+    transform: translateY(-2px);
+}
+
+/* Modern Tables */
+.pcb-table thead th {
+    background-color: var(--pcb-bg-subtle);
+    color: var(--pcb-text-muted);
+    font-weight: 600;
+    font-size: 0.8rem;
+    border-bottom: 1px solid var(--pcb-border);
+    padding: 0.85rem 1rem;
+    white-space: nowrap;
+}
+
+.pcb-table tbody td {
+    padding: 0.85rem 1rem;
+    border-bottom-color: var(--pcb-border);
+    vertical-align: middle;
+}
+
+.status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    padding: 0.28rem 0.7rem;
+    border-radius: 2rem;
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.status-pill-active {
+    background-color: rgba(16, 185, 129, 0.14);
+    color: #059669;
+}
+
+[data-bs-theme="dark"] .status-pill-active {
+    color: #34d399;
+}
+
+.status-pill-inactive {
+    background-color: rgba(239, 68, 68, 0.13);
+    color: #dc2626;
+}
+
+[data-bs-theme="dark"] .status-pill-inactive {
+    color: #f87171;
+}
+
+.status-pill-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: currentColor;
+}
+
+.modal-content {
+    background-color: var(--pcb-bg-surface);
+    border: 1px solid var(--pcb-border);
+    border-radius: 1.1rem;
+    box-shadow: var(--pcb-shadow-lg);
+}
+
+.modal-header,
+.modal-footer {
+    border-color: var(--pcb-border);
+}
+
+/* ── 10. Custom Scrollbars ──────────────────────────────────────────────── */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--pcb-border-strong);
+    border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--pcb-text-muted);
+}
+
+/* ── 11. Responsive Mobile / Tablet Drawers ─────────────────────────────── */
+.mobile-backdrop {
+    display: none;
+    position: fixed;
+    inset: var(--pcb-navbar-height) 0 0 0;
+    background: rgba(15, 23, 42, 0.45);
+    z-index: 1020;
+}
+
+.mobile-backdrop.show {
+    display: block;
+}
+
+@media (max-width: 991.98px) {
+    .session-sidebar {
+        position: fixed;
+        top: var(--pcb-navbar-height);
+        bottom: 0;
+        right: 0;
+        z-index: 1025;
+        transform: translateX(105%);
+        transition: transform 0.25s ease;
+        box-shadow: var(--pcb-shadow-lg);
+    }
+
+    .session-sidebar.drawer-open {
+        transform: translateX(0);
+    }
+}
+
+@media (max-width: 767.98px) {
+    .chatbot-sidebar {
+        position: fixed;
+        top: var(--pcb-navbar-height);
+        bottom: 0;
+        right: 0;
+        z-index: 1026;
+        transform: translateX(105%);
+        box-shadow: var(--pcb-shadow-lg);
+    }
+
+    .chatbot-sidebar.drawer-open {
+        transform: translateX(0);
+    }
+
+    .message-content-col {
+        max-width: 88%;
+    }
 }

@@ -3,21 +3,39 @@ package com.hnp.privatechatbot.entity;
 import jakarta.persistence.*;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Application user.  A user may belong to multiple roles and departments.
- * Department membership controls which chatbots the user can access.
- * ROLE_ADMIN users bypass department checks and see every chatbot.
+ * Application user — local database or Active Directory authenticated alike.
+ *
+ * <p>A user may belong to multiple roles and departments. Department membership controls
+ * which chatbots the user can access; {@code ROLE_ADMIN} users bypass department checks.
+ *
+ * <p>{@code loginType} restricts which authentication mechanism may sign this user in:
+ * <ul>
+ *   <li>{@code 0} ({@link #LOGIN_TYPE_ANY}) — either local password or Active Directory</li>
+ *   <li>{@code 1} ({@link #LOGIN_TYPE_LOCAL_ONLY}) — local database password only</li>
+ *   <li>{@code 2} ({@link #LOGIN_TYPE_AD_ONLY}) — Active Directory only</li>
+ * </ul>
  */
 @Entity
 @Table(name = "users")
 @Data
 @NoArgsConstructor
 public class User {
+
+    /** Account may sign in via either Active Directory or local BCrypt password. */
+    public static final int LOGIN_TYPE_ANY = 0;
+
+    /** Account is restricted strictly to local database password authentication. */
+    public static final int LOGIN_TYPE_LOCAL_ONLY = 1;
+
+    /** Account is restricted strictly to Active Directory authentication. */
+    public static final int LOGIN_TYPE_AD_ONLY = 2;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -26,7 +44,8 @@ public class User {
     @Column(unique = true, nullable = false, length = 100)
     private String username;
 
-    /** BCrypt-encoded password. */
+    /** BCrypt-encoded password hash. Never printed by {@code toString()}. */
+    @ToString.Exclude
     @Column(nullable = false)
     private String password;
 
@@ -35,6 +54,13 @@ public class User {
 
     @Column(length = 200)
     private String email;
+
+    /**
+     * Restricts which authentication provider may accept this account:
+     * 0 = either, 1 = local database only, 2 = Active Directory only.
+     */
+    @Column(name = "login_type", nullable = false, columnDefinition = "integer default 0")
+    private int loginType = LOGIN_TYPE_ANY;
 
     @Column(nullable = false)
     private boolean enabled = true;
