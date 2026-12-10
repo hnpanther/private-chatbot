@@ -5,9 +5,11 @@ import com.hnp.privatechatbot.dto.ChatResponse;
 import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
+import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
+import com.hnp.privatechatbot.service.QuotaExceededException;
 import com.hnp.privatechatbot.service.UserService;
 import com.hnp.privatechatbot.util.ShamsiDateUtil;
 import jakarta.annotation.PreDestroy;
@@ -103,6 +105,9 @@ public class ChatApiController {
                     principal.getUsername(), result.sessionId(), result.answer().length());
             return ResponseEntity.ok(ChatResponse.success(
                     result.sessionId(), result.sessionTitle(), result.answer(), result.citations()));
+        } catch (QuotaExceededException e) {
+            log.info("Token quota exceeded in chat send: user={}, message={}", principal.getUsername(), e.getMessage());
+            return ResponseEntity.status(429).body(ChatResponse.error(e.getMessage()));
         } catch (SecurityException e) {
             log.warn("Access denied in chat send: user={}, error={}", principal.getUsername(), e.getMessage());
             return ResponseEntity.status(403).body(ChatResponse.error(e.getMessage()));
@@ -137,11 +142,21 @@ public class ChatApiController {
         try {
             turn = chatService.prepareStreamingTurn(
                     user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate);
+        } catch (QuotaExceededException e) {
+            log.info("Token quota exceeded in chat send: user={}, message={}", principal.getUsername(), e.getMessage());
+            return ResponseEntity.status(429).body(ChatResponse.error(e.getMessage()));
         } catch (SecurityException e) {
             return ResponseEntity.status(403).body(ChatResponse.error(e.getMessage()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(ChatResponse.error(e.getMessage()));
         }
+
+        boolean allowCitations = user != null
+                && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_VIEW_CITATIONS));
+        Boolean effectiveThinkingOverride = (user != null
+                && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_THINKING_TOGGLE)))
+                ? request.getThinkingEnabled()
+                : null;
 
         long emitterTimeoutMs = Math.max(60_000L, (readTimeoutSeconds + 30L) * 1000L);
         SseEmitter emitter = new SseEmitter(emitterTimeoutMs);
@@ -195,13 +210,13 @@ public class ChatApiController {
                 citationsRef.set(citations);
                 promptTokensRef.set(ChatService.estimatePromptTokens(turn.history(), turn.userMessage(), rag));
 
-                if (!citations.isEmpty() && !clientDisconnected.get()) {
+                if (allowCitations && !citations.isEmpty() && !clientDisconnected.get()) {
                     sendSseEvent(emitter, "citations", Map.of("citations", citations));
                 }
 
                 // 3. Subscribe to reactive LLM token stream
                 Disposable disposable = llmService.streamChat(
-                                turn.chatBot(), turn.history(), turn.userMessage(), rag, request.getThinkingEnabled())
+                                turn.chatBot(), turn.history(), turn.userMessage(), rag, effectiveThinkingOverride)
                         .subscribe(
                                 delta -> {
                                     if (clientDisconnected.get()) {

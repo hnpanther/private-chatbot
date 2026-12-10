@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<!--
+  Admin Access Groups & Permissions Management View (/admin/roles)
+  Manages the 3 built-in FixedRole templates (Admin, Dept Admin, Regular User),
+  supports 1-click cloning into editable custom groups, granular Permission selection,
+  and per-group daily/monthly token limits.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>گروه‌ها و سطوح دسترسی | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
+    <link rel="stylesheet" th:href="@{/css/style.css}">
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('roles')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-shield-lock" style="color:var(--brand);"></i>
+                    <span>گروه‌ها، نقش‌ها و سطوح دسترسی</span>
+                </h1>
+                <p class="page-subtitle">
+                    مدیریت ۳ گروه پیش‌فرض سامانه، کپی کردن گروه‌ها برای ساخت گروه‌های سفارشی جدید و تعیین سقف مصرف توکن هر گروه
+                </p>
+            </div>
+            <button type="button" class="pcb-btn pcb-btn-primary" onclick="openNewRoleDialog()">
+                <i class="bi bi-plus-lg"></i>
+                <span>ساخت گروه سفارشی جدید</span>
+            </button>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>عنوان گروه</th>
+                            <th>نوع</th>
+                            <th>مجوزهای فعال</th>
+                            <th>سقف توکن (روزانه / ماهانه)</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="r : ${roles}">
+                            <td>
+                                <div style="font-weight:700;" th:text="${r.label}"></div>
+                                <div class="mono" style="font-size:0.72rem;color:var(--text-muted);" dir="ltr" th:text="${r.name}"></div>
+                                <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.15rem;"
+                                     th:if="${r.description != null and !r.description.isBlank()}"
+                                     th:text="${r.description}"></div>
+                            </td>
+                            <td>
+                                <span th:if="${r.systemRole}" class="pcb-badge pcb-badge-info">
+                                    <i class="bi bi-lock-fill"></i> گروه پیش‌فرض اصلی
+                                </span>
+                                <span th:unless="${r.systemRole}" class="pcb-badge pcb-badge-brand">
+                                    گروه سفارشی
+                                </span>
+                            </td>
+                            <td>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.25rem;max-width:440px;">
+                                    <span th:if="${r.name == 'ROLE_ADMIN'}" class="pcb-badge pcb-badge-success">
+                                        دسترسی کامل به تمام امکانات سامانه
+                                    </span>
+                                    <span th:unless="${r.name == 'ROLE_ADMIN'}"
+                                          th:each="p : ${r.effectivePermissions}"
+                                          class="pcb-badge pcb-badge-neutral"
+                                          th:text="${p.titleFa}"></span>
+                                </div>
+                            </td>
+                            <td>
+                                <span th:if="${r.name == 'ROLE_ADMIN'}" class="pcb-badge pcb-badge-success">نامحدود</span>
+                                <div th:unless="${r.name == 'ROLE_ADMIN'}">
+                                    <span th:if="${r.dailyTokenLimit == null and r.monthlyTokenLimit == null}"
+                                          class="pcb-badge pcb-badge-neutral">پیروی از سقف سراسری</span>
+                                    <span th:if="${(r.dailyTokenLimit != null and r.dailyTokenLimit < 0) or (r.monthlyTokenLimit != null and r.monthlyTokenLimit < 0)}"
+                                          class="pcb-badge pcb-badge-success">نامحدود</span>
+                                    <span th:if="${(r.dailyTokenLimit != null and r.dailyTokenLimit > 0) or (r.monthlyTokenLimit != null and r.monthlyTokenLimit > 0)}"
+                                          class="pcb-badge pcb-badge-warning mono"
+                                          th:text="${(r.dailyTokenLimit != null and r.dailyTokenLimit > 0 ? r.dailyTokenLimit + ' / روز ' : '') + (r.monthlyTokenLimit != null and r.monthlyTokenLimit > 0 ? r.monthlyTokenLimit + ' / ماه' : '')}"></span>
+                                </div>
+                            </td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.35rem;">
+                                    <!-- Clone / Copy Group Button -->
+                                    <button type="button" class="pcb-btn pcb-btn-sm"
+                                            title="کپی این گروه و ساخت گروه جدید بر پایه آن"
+                                            th:data-id="${r.id}"
+                                            th:data-label="${r.label}"
+                                            onclick="openCloneRoleDialog(this)">
+                                        <i class="bi bi-copy"></i>
+                                        <span>کپی</span>
+                                    </button>
+
+                                    <!-- Edit Permissions / Token Limit Button -->
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm"
+                                            title="ویرایش مجوزها یا سقف توکن گروه"
+                                            th:data-id="${r.id}"
+                                            th:data-name="${r.name}"
+                                            th:data-displayname="${r.label}"
+                                            th:data-desc="${r.description ?: ''}"
+                                            th:data-system="${r.systemRole}"
+                                            th:data-dailylimit="${r.dailyTokenLimit ?: ''}"
+                                            th:data-monthlylimit="${r.monthlyTokenLimit ?: ''}"
+                                            th:data-perms="${r.effectivePermissions.![name()]}"
+                                            onclick="openEditRoleDialog(this)">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+
+                                    <!-- Delete Custom Group Button -->
+                                    <form th:unless="${r.systemRole}"
+                                          th:action="@{/admin/roles/{id}/delete(id=${r.id})}"
+                                          method="post" style="margin:0;"
+                                          onsubmit="return confirm('آیا از حذف این گروه سفارشی اطمینان دارید؟')">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف گروه">
+                                            <i class="bi bi-trash3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- ==================== Clone / Copy Group Dialog ==================== -->
+<div class="pcb-dialog-backdrop" id="cloneRoleModal">
+    <div class="pcb-dialog">
+        <form th:action="@{/admin/roles/clone}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="sourceRoleId" id="cloneSourceRoleId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">کپی گروه و ساخت گروه جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div style="padding:0.65rem 0.85rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);margin-bottom:0.95rem;">
+                    <span style="font-size:0.74rem;color:var(--text-muted);display:block;">کپی مجوزها و سهمیه از گروه پایه:</span>
+                    <strong id="cloneSourceLabel"></strong>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="cloneDisplayName">عنوان فارسی گروه جدید *</label>
+                    <input type="text" class="pcb-input" name="displayName" id="cloneDisplayName"
+                           placeholder="مثال: کارشناسان ارشد (با مشاهده منابع)" required>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="cloneCustomCode">کد انگلیسی گروه (اختیاری)</label>
+                    <input type="text" class="pcb-input mono" dir="ltr" name="customCode" id="cloneCustomCode"
+                           placeholder="SENIOR_EXPERT">
+                </div>
+                <div class="pcb-field" style="margin-bottom:0;">
+                    <label class="pcb-label" for="cloneDescription">توضیحات</label>
+                    <input type="text" class="pcb-input" name="description" id="cloneDescription"
+                           placeholder="توضیح کوتاه درباره سطح دسترسی این گروه...">
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ایجاد کپی گروه</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- ==================== Create / Edit Custom Group Dialog ==================== -->
+<div class="pcb-dialog-backdrop" id="editRoleModal">
+    <div class="pcb-dialog lg">
+        <form th:action="@{/admin/roles/save}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" id="roleId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="roleModalTitle">ساخت گروه جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div id="fixedRoleNotice" class="pcb-alert pcb-alert-warning" style="display:none;">
+                    <div class="pcb-alert-content">
+                        <i class="bi bi-info-circle-fill"></i>
+                        <span>این یکی از ۳ گروه پیش‌فرض اصلی سامانه است؛ مجوزهای هسته آن ثابت هستند اما می‌توانید سقف توکن آن را تنظیم کنید یا از آن یک گروه جدید کپی بگیرید.</span>
+                    </div>
+                </div>
+
+                <div class="form-grid-2" id="roleIdentityFields">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="roleDisplayName">عنوان فارسی گروه *</label>
+                        <input type="text" class="pcb-input" name="displayName" id="roleDisplayName"
+                               placeholder="مثال: ناظر مکالمات">
+                    </div>
+                    <div class="pcb-field" id="roleCodeFieldWrap">
+                        <label class="pcb-label" for="roleCustomCode">کد انگلیسی (اختیاری)</label>
+                        <input type="text" class="pcb-input mono" dir="ltr" name="customCode" id="roleCustomCode"
+                               placeholder="CHAT_AUDITOR">
+                    </div>
+                </div>
+
+                <div class="pcb-field">
+                    <label class="pcb-label" for="roleDescription">توضیحات</label>
+                    <input type="text" class="pcb-input" name="description" id="roleDescription">
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="roleDailyLimit">سقف توکن روزانه به ازای هر عضو</label>
+                        <input type="number" class="pcb-input mono" dir="ltr" name="dailyTokenLimit" id="roleDailyLimit"
+                               placeholder="خالی = پیروی از تنظیمات سراسری | -1 = نامحدود">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="roleMonthlyLimit">سقف توکن ماهانه به ازای هر عضو</label>
+                        <input type="number" class="pcb-input mono" dir="ltr" name="monthlyTokenLimit" id="roleMonthlyLimit"
+                               placeholder="خالی = پیروی از تنظیمات سراسری | -1 = نامحدود">
+                    </div>
+                </div>
+
+                <!-- Granular Permissions Matrix -->
+                <div id="permissionsMatrixSection">
+                    <label class="pcb-label">مجوزها و قابلیت‌های این گروه:</label>
+                    <div th:each="entry : ${groupedPermissions}"
+                         style="padding:0.75rem;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--bg-subtle);margin-bottom:0.75rem;">
+                        <div style="font-size:0.78rem;font-weight:700;color:var(--brand);margin-bottom:0.45rem;"
+                             th:text="${entry.key}"></div>
+                        <div class="form-grid-2">
+                            <label th:each="perm : ${entry.value}" class="chatbot-check-card" style="align-items:flex-start;">
+                                <input type="checkbox" name="permissions" th:value="${perm.name()}" class="role-perm-check" style="margin-top:3px;">
+                                <div>
+                                    <div style="font-weight:600;font-size:0.82rem;" th:text="${perm.titleFa}"></div>
+                                    <div style="font-size:0.72rem;color:var(--text-muted);" th:text="${perm.descriptionFa}"></div>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره گروه</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    function openCloneRoleDialog(btn) {
+        document.getElementById('cloneSourceRoleId').value = btn.dataset.id;
+        document.getElementById('cloneSourceLabel').textContent = btn.dataset.label || '';
+        document.getElementById('cloneDisplayName').value = (btn.dataset.label || '') + ' (سفارشی)';
+        document.getElementById('cloneCustomCode').value = '';
+        document.getElementById('cloneDescription').value = '';
+        window.PcbUI.openDialog('cloneRoleModal');
+    }
+
+    function openNewRoleDialog() {
+        document.getElementById('roleId').value = '';
+        document.getElementById('roleDisplayName').value = '';
+        document.getElementById('roleDisplayName').disabled = false;
+        document.getElementById('roleCustomCode').value = '';
+        document.getElementById('roleCodeFieldWrap').style.display = '';
+        document.getElementById('roleDescription').value = '';
+        document.getElementById('roleDailyLimit').value = '';
+        document.getElementById('roleMonthlyLimit').value = '';
+        document.getElementById('fixedRoleNotice').style.display = 'none';
+        document.getElementById('permissionsMatrixSection').style.opacity = '1';
+        document.getElementById('permissionsMatrixSection').style.pointerEvents = 'auto';
+
+        document.querySelectorAll('.role-perm-check').forEach(cb => {
+            cb.checked = cb.value === 'CHAT_USE';
+        });
+        document.getElementById('roleModalTitle').textContent = 'ساخت گروه سفارشی جدید';
+        window.PcbUI.openDialog('editRoleModal');
+    }
+
+    function openEditRoleDialog(btn) {
+        const d = btn.dataset;
+        const isSystem = d.system === 'true';
+        const perms = d.perms ? d.perms.replace(/[\[\] ]/g, '').split(',').filter(Boolean) : [];
+
+        document.getElementById('roleId').value = d.id || '';
+        document.getElementById('roleDisplayName').value = d.displayname || '';
+        document.getElementById('roleDisplayName').disabled = isSystem;
+        document.getElementById('roleCodeFieldWrap').style.display = 'none';
+        document.getElementById('roleDescription').value = d.desc || '';
+        document.getElementById('roleDailyLimit').value = d.dailylimit || '';
+        document.getElementById('roleMonthlyLimit').value = d.monthlylimit || '';
+        document.getElementById('fixedRoleNotice').style.display = isSystem ? 'flex' : 'none';
+
+        document.querySelectorAll('.role-perm-check').forEach(cb => {
+            cb.checked = perms.includes(cb.value);
+        });
+        document.getElementById('permissionsMatrixSection').style.opacity = isSystem ? '0.55' : '1';
+        document.getElementById('permissionsMatrixSection').style.pointerEvents = isSystem ? 'none' : 'auto';
+
+        document.getElementById('roleModalTitle').textContent = isSystem
+            ? 'تنظیم سهمیه توکن گروه پیش‌فرض: ' + (d.displayname || '')
+            : 'ویرایش گروه سفارشی: ' + (d.displayname || '');
+        window.PcbUI.openDialog('editRoleModal');
+    }
+</script>
+</body>
+</html>

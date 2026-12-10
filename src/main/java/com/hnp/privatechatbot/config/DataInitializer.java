@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.config;
 
+import com.hnp.privatechatbot.entity.FixedRole;
 import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.repository.RoleRepository;
@@ -11,11 +12,16 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Seeds the database with mandatory roles and a default admin account on first startup.
- * All operations are idempotent — safe to run on every application start.
+ * Seeds and synchronizes the three mandatory built-in groups ({@link FixedRole}) and the
+ * default administrator account on application startup.
+ *
+ * <p>Follows {@code file-management}'s idempotent bootstrap pattern: on every start, the three
+ * built-in roles ({@code ROLE_ADMIN}, {@code ROLE_DEPT_ADMIN}, {@code ROLE_USER}) have their
+ * canonical permissions and {@code systemRole=true} flag synchronized in the database.
  */
 @Component
 @RequiredArgsConstructor
@@ -29,25 +35,11 @@ public class DataInitializer implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        log.debug("DataInitializer: seeding roles and default admin account");
+        log.debug("DataInitializer: synchronizing FixedRole groups and default admin account");
 
-        Role adminRole = roleRepository.findByName("ROLE_ADMIN")
-                .orElseGet(() -> {
-                    log.info("Creating role: ROLE_ADMIN");
-                    return roleRepository.save(new Role("ROLE_ADMIN", "System administrator"));
-                });
-
-        roleRepository.findByName("ROLE_USER")
-                .orElseGet(() -> {
-                    log.info("Creating role: ROLE_USER");
-                    return roleRepository.save(new Role("ROLE_USER", "Regular user"));
-                });
-
-        roleRepository.findByName("ROLE_DEPT_ADMIN")
-                .orElseGet(() -> {
-                    log.info("Creating role: ROLE_DEPT_ADMIN");
-                    return roleRepository.save(new Role("ROLE_DEPT_ADMIN", "Department administrator"));
-                });
+        Role adminRole = syncFixedRole(FixedRole.ROLE_ADMIN);
+        syncFixedRole(FixedRole.ROLE_DEPT_ADMIN);
+        syncFixedRole(FixedRole.ROLE_USER);
 
         if (!userRepository.existsByUsername("admin")) {
             User admin = new User();
@@ -61,5 +53,23 @@ public class DataInitializer implements CommandLineRunner {
         } else {
             log.debug("Admin account already exists, skipping seed");
         }
+    }
+
+    private Role syncFixedRole(FixedRole fixed) {
+        Role role = roleRepository.findByName(fixed.name())
+                .orElseGet(() -> {
+                    log.info("Creating built-in group: {}", fixed.name());
+                    return new Role(fixed.name(), fixed.getDescriptionFa());
+                });
+        role.setSystemRole(true);
+        role.setDisplayName(fixed.getDisplayNameFa());
+        if (role.getDescription() == null || role.getDescription().isBlank()
+                || "System administrator".equals(role.getDescription())
+                || "Regular user".equals(role.getDescription())
+                || "Department administrator".equals(role.getDescription())) {
+            role.setDescription(fixed.getDescriptionFa());
+        }
+        role.setPermissions(new HashSet<>(fixed.getPermissions()));
+        return roleRepository.save(role);
     }
 }

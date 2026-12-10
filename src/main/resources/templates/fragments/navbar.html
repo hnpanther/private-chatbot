@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <!--
-  Shared Enterprise Layout Fragments (100% Offline, Zero Bootstrap CSS/JS Dependency):
+  Shared Enterprise Layout Fragments (100% Offline Bespoke RTL Design System):
     1. themeInit    — Early inline theme bootstrap preventing flash of unstyled theme
     2. navbar       — Top application bar + global Ctrl+K Quick Switcher dialog
-    3. adminSidebar — Role-aware sidebar navigation for ROLE_ADMIN and ROLE_DEPT_ADMIN
+    3. adminSidebar — Permission-aware sidebar navigation across all Admin modules
 -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org"
       xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
@@ -44,13 +44,13 @@
                     <span>محیط گفتگو</span>
                 </a>
                 <a class="topbar-link" th:href="@{/admin}"
-                   sec:authorize="hasAnyRole('ADMIN', 'DEPT_ADMIN')"
+                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS')"
                    data-cmd-nav data-cmd-label="داشبورد مدیریت" data-cmd-sub="آمار سامانه و مصرف توکن" data-cmd-icon="bi bi-grid-1x2">
                     <i class="bi bi-sliders2"></i>
                     <span>پنل مدیریت</span>
                 </a>
                 <a class="topbar-link" th:href="@{/admin/documents}"
-                   sec:authorize="hasAnyRole('ADMIN', 'DEPT_ADMIN')"
+                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS')"
                    data-cmd-nav data-cmd-label="پایگاه دانش و اسناد RAG" data-cmd-sub="بارگذاری فایل و استخراج با Apache Tika" data-cmd-icon="bi bi-file-earmark-richtext">
                     <i class="bi bi-database-up"></i>
                     <span>پایگاه دانش</span>
@@ -91,13 +91,10 @@
                         <i class="bi bi-chat-dots"></i>
                         <span>محیط گفتگوها</span>
                     </a>
-                    <a class="pcb-dropdown-item" th:href="@{/admin}" sec:authorize="hasAnyRole('ADMIN', 'DEPT_ADMIN')">
+                    <a class="pcb-dropdown-item" th:href="@{/admin}"
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS')">
                         <i class="bi bi-grid-1x2"></i>
                         <span>پنل مدیریت</span>
-                    </a>
-                    <a class="pcb-dropdown-item" th:href="@{/admin/documents}" sec:authorize="hasAnyRole('ADMIN', 'DEPT_ADMIN')">
-                        <i class="bi bi-file-earmark-richtext"></i>
-                        <span>پایگاه دانش (RAG)</span>
                     </a>
                     <form th:action="@{/logout}" method="post" style="margin:0.25rem 0 0 0;border-top:1px solid var(--border-subtle);padding-top:0.25rem;">
                         <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
@@ -128,7 +125,7 @@
     </div>
 </div>
 
-<!-- ==================== Role-Aware Admin Navigation Sidebar ==================== -->
+<!-- ==================== Permission-Aware Admin Navigation Sidebar ==================== -->
 <aside th:fragment="adminSidebar(activeTab)" class="admin-sidebar-card">
     <div class="admin-sidebar-heading">ماژول‌های مدیریتی</div>
 
@@ -140,6 +137,7 @@
     </a>
 
     <a th:href="@{/admin/documents}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS')"
        th:classappend="${activeTab == 'documents'} ? 'active' : ''"
        class="admin-nav-item">
         <i class="bi bi-file-earmark-richtext"></i>
@@ -147,6 +145,7 @@
     </a>
 
     <a th:href="@{/admin/chatbots}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS')"
        th:classappend="${activeTab == 'chatbots'} ? 'active' : ''"
        class="admin-nav-item">
         <i class="bi bi-robot"></i>
@@ -154,21 +153,51 @@
     </a>
 
     <a th:href="@{/admin/users}"
-       sec:authorize="hasRole('ADMIN')"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_USERS')"
        th:classappend="${activeTab == 'users'} ? 'active' : ''"
-       class="admin-nav-item"
-       data-cmd-nav data-cmd-label="مدیریت کاربران" data-cmd-sub="کاربران و Active Directory" data-cmd-icon="bi bi-people">
+       class="admin-nav-item">
         <i class="bi bi-people"></i>
         <span>مدیریت کاربران</span>
     </a>
 
+    <a th:href="@{/admin/roles}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_USERS')"
+       th:classappend="${activeTab == 'roles'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-shield-lock"></i>
+        <span>گروه‌ها و سطوح دسترسی</span>
+    </a>
+
     <a th:href="@{/admin/departments}"
-       sec:authorize="hasRole('ADMIN')"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_DEPARTMENTS')"
        th:classappend="${activeTab == 'departments'} ? 'active' : ''"
-       class="admin-nav-item"
-       data-cmd-nav data-cmd-label="واحدهای سازمانی" data-cmd-sub="تعریف ساختار دپارتمان‌ها" data-cmd-icon="bi bi-diagram-3">
+       class="admin-nav-item">
         <i class="bi bi-diagram-3"></i>
         <span>واحدهای سازمانی</span>
+    </a>
+
+    <a th:href="@{/admin/api-keys}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_API_KEYS')"
+       th:classappend="${activeTab == 'api-keys'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-key"></i>
+        <span>کلیدهای API خارجی</span>
+    </a>
+
+    <a th:href="@{/admin/chats}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_AUDIT_CHATS')"
+       th:classappend="${activeTab == 'chats'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-eye"></i>
+        <span>نظارت بر مکالمات</span>
+    </a>
+
+    <a th:href="@{/admin/settings}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_SETTINGS')"
+       th:classappend="${activeTab == 'settings'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-gear"></i>
+        <span>تنظیمات و سقف توکن</span>
     </a>
 </aside>
 

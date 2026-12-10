@@ -40,10 +40,16 @@ public class ChatService {
     private final LlmService llmService;
 
     private DepartmentRepository departmentRepository;
+    private TokenQuotaService tokenQuotaService;
 
     @Autowired(required = false)
     public void setDepartmentRepository(DepartmentRepository departmentRepository) {
         this.departmentRepository = departmentRepository;
+    }
+
+    @Autowired(required = false)
+    public void setTokenQuotaService(TokenQuotaService tokenQuotaService) {
+        this.tokenQuotaService = tokenQuotaService;
     }
 
     @Value("${app.chat.history-limit:20}")
@@ -84,7 +90,7 @@ public class ChatService {
     @Transactional(readOnly = true)
     public List<ChatBot> getAccessibleChatBots(User user) {
         log.debug("Fetching accessible chatbots for user={}", user.getUsername());
-        if (user.hasRole("ROLE_ADMIN")) {
+        if (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
             return chatBotRepository.findByActiveTrueOrderByDepartmentNameAsc();
         }
         Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
@@ -166,6 +172,11 @@ public class ChatService {
         ChatBot chatBot = chatBotRepository.findById(chatbotId)
                 .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
         verifyAccess(user, chatBot);
+        if (tokenQuotaService != null) {
+            tokenQuotaService.enforceQuota(user);
+        }
+
+        Boolean allowedThinkingOverride = canToggleThinking(user) ? thinkingOverride : null;
 
         ChatSession session;
         if (sessionId != null) {
@@ -197,7 +208,7 @@ public class ChatService {
         String answer;
         List<RagCitationDto> citations;
         if (rag != null) {
-            answer = llmService.chatWithRag(chatBot, history, userMessage, rag, thinkingOverride);
+            answer = llmService.chatWithRag(chatBot, history, userMessage, rag, allowedThinkingOverride);
             citations = rag.citations();
         } else {
             // Fallback branch when LlmService is a plain unit-test mock with only chat(...) stubbed
@@ -227,7 +238,8 @@ public class ChatService {
             session.setUpdatedAt(LocalDateTime.now());
         }
 
-        return new ChatResult(session.getId(), session.getTitle(), safeAnswer, citations);
+        List<RagCitationDto> visibleCitations = canViewCitations(user) ? citations : Collections.emptyList();
+        return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visibleCitations);
     }
 
     /**
@@ -244,6 +256,9 @@ public class ChatService {
         ChatBot chatBot = chatBotRepository.findById(chatbotId)
                 .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
         verifyAccess(user, chatBot);
+        if (tokenQuotaService != null) {
+            tokenQuotaService.enforceQuota(user);
+        }
 
         ChatSession session;
         if (sessionId != null) {
@@ -452,7 +467,7 @@ public class ChatService {
 
     /** Throws {@link SecurityException} if a non-admin user tries to use a chatbot outside their effective department hierarchy. */
     private void verifyAccess(User user, ChatBot chatBot) {
-        if (user.hasRole("ROLE_ADMIN")) {
+        if (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
             return;
         }
         Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
@@ -463,6 +478,14 @@ public class ChatService {
                     user.getUsername(), chatBot.getId(), chatBot.getDepartment().getName());
             throw new SecurityException("Access denied to chatbot: " + chatBot.getId());
         }
+    }
+
+    private boolean canViewCitations(User user) {
+        return user != null && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_VIEW_CITATIONS));
+    }
+
+    private boolean canToggleThinking(User user) {
+        return user != null && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_THINKING_TOGGLE));
     }
 
     /** Approximate token estimator (~3.2 characters/token across mixed Persian and English text). */

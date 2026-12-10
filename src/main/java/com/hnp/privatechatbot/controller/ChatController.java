@@ -2,6 +2,7 @@ package com.hnp.privatechatbot.controller;
 
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatSession;
+import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.UserService;
@@ -16,12 +17,14 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 /**
- * Serves the main chat UI (Thymeleaf server-side rendering).
- *
- * GET /chat               – chat home; no bot selected
- * GET /chat/{chatbotId}   – bot selected, optional ?sessionId=X to open an existing session
- *
- * Message sending is handled by the AJAX endpoint in {@link ChatApiController}.
+ * Serves the main chat workspace UI (Thymeleaf SSR), projecting role-based UI capabilities
+ * onto the view model:
+ * <ul>
+ *   <li>{@code canViewCitations} — true for {@code ROLE_ADMIN}, {@code ROLE_DEPT_ADMIN}, and custom groups
+ *       with {@link Permission#CHAT_VIEW_CITATIONS}; false for regular {@code ROLE_USER}.</li>
+ *   <li>{@code canToggleThinking} — true when user holds {@link Permission#CHAT_THINKING_TOGGLE}.</li>
+ *   <li>{@code canUseAdvancedTools} — true when user holds {@link Permission#CHAT_ADVANCED_TOOLS}.</li>
+ * </ul>
  */
 @Controller
 @RequestMapping("/chat")
@@ -40,14 +43,11 @@ public class ChatController {
         List<ChatBot> chatBots = chatService.getAccessibleChatBots(user);
         model.addAttribute("chatBots", chatBots);
         model.addAttribute("currentUser", user);
-        log.debug("Chat home rendered: user={}, availableBots={}", user.getUsername(), chatBots.size());
+        populateCapabilityFlags(user, model);
         return "chat/index";
     }
 
-    /**
-     * Renders the chat page with a specific bot selected.
-     * If sessionId is provided, loads the message history for that session.
-     */
+    /** Renders the chat page with a specific chatbot selected and optional session history. */
     @GetMapping("/{chatbotId}")
     public String chatWithBot(@PathVariable Long chatbotId,
                               @RequestParam(required = false) Long sessionId,
@@ -71,9 +71,6 @@ public class ChatController {
         if (sessionId != null) {
             activeSession = chatService.getSession(sessionId, user);
             model.addAttribute("messages", chatService.getSessionMessages(activeSession));
-            log.debug("Session loaded: id={}, messageCount={}",
-                    sessionId, model.getAttribute("messages") != null
-                            ? ((List<?>) model.getAttribute("messages")).size() : 0);
         }
 
         model.addAttribute("chatBots", chatBots);
@@ -81,6 +78,14 @@ public class ChatController {
         model.addAttribute("sessions", sessions);
         model.addAttribute("activeSession", activeSession);
         model.addAttribute("currentUser", user);
+        populateCapabilityFlags(user, model);
         return "chat/index";
+    }
+
+    private void populateCapabilityFlags(User user, Model model) {
+        boolean isAdmin = user.hasRole("ROLE_ADMIN");
+        model.addAttribute("canViewCitations", isAdmin || user.hasPermission(Permission.CHAT_VIEW_CITATIONS));
+        model.addAttribute("canToggleThinking", isAdmin || user.hasPermission(Permission.CHAT_THINKING_TOGGLE));
+        model.addAttribute("canUseAdvancedTools", isAdmin || user.hasPermission(Permission.CHAT_ADVANCED_TOOLS));
     }
 }

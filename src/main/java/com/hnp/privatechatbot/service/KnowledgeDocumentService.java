@@ -75,10 +75,16 @@ public class KnowledgeDocumentService {
     private final VectorStore vectorStore;
 
     private DepartmentRepository departmentRepository;
+    private PgVectorJdbcChunkStore jdbcChunkStore;
 
     @Autowired(required = false)
     public void setDepartmentRepository(DepartmentRepository departmentRepository) {
         this.departmentRepository = departmentRepository;
+    }
+
+    @Autowired(required = false)
+    public void setJdbcChunkStore(PgVectorJdbcChunkStore jdbcChunkStore) {
+        this.jdbcChunkStore = jdbcChunkStore;
     }
 
     /**
@@ -293,7 +299,9 @@ public class KnowledgeDocumentService {
     public void deleteDocument(Long documentId, User actor, boolean isFullAdmin) {
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
         deleteExistingVectorChunks(doc);
-        storageService.deleteQuietly(doc.getStoredPath());
+        if (doc.getStoredPath() != null && !doc.getStoredPath().startsWith("external://")) {
+            storageService.deleteQuietly(doc.getStoredPath());
+        }
         documentRepository.delete(doc);
         log.info("Deleted knowledge document id={}, file='{}'", documentId, doc.getOriginalFilename());
     }
@@ -662,7 +670,7 @@ public class KnowledgeDocumentService {
     }
 
     private void deleteExistingVectorChunks(KnowledgeDocument doc) {
-        if (vectorStore == null || doc.getVectorChunkIds() == null || doc.getVectorChunkIds().isBlank()) {
+        if (doc.getVectorChunkIds() == null || doc.getVectorChunkIds().isBlank()) {
             return;
         }
         List<String> ids = Arrays.stream(doc.getVectorChunkIds().split(","))
@@ -670,11 +678,20 @@ public class KnowledgeDocumentService {
                 .filter(s -> !s.isEmpty())
                 .toList();
         if (!ids.isEmpty()) {
-            try {
-                vectorStore.delete(ids);
-                log.debug("Deleted {} vector chunk(s) from vector_store for document id={}", ids.size(), doc.getId());
-            } catch (Exception e) {
-                log.warn("Failed to delete old vector chunks for document id={}: {}", doc.getId(), e.getMessage());
+            if (jdbcChunkStore != null) {
+                try {
+                    jdbcChunkStore.deleteByIds(ids);
+                } catch (Exception e) {
+                    log.debug("JDBC delete skipped for document id={}: {}", doc.getId(), e.getMessage());
+                }
+            }
+            if (vectorStore != null) {
+                try {
+                    vectorStore.delete(ids);
+                    log.debug("Deleted {} vector chunk(s) from vector_store for document id={}", ids.size(), doc.getId());
+                } catch (Exception e) {
+                    log.warn("Failed to delete old vector chunks for document id={}: {}", doc.getId(), e.getMessage());
+                }
             }
         }
     }

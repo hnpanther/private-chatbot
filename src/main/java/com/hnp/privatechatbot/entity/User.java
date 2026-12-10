@@ -6,6 +6,7 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -68,6 +69,20 @@ public class User {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    /**
+     * Optional user-specific daily token cap:
+     * null = follow assigned group / global limit, -1 = explicitly unlimited, > 0 = daily token limit.
+     */
+    @Column(name = "daily_token_limit")
+    private Long dailyTokenLimit;
+
+    /**
+     * Optional user-specific 30-day monthly token cap:
+     * null = follow assigned group / global limit, -1 = explicitly unlimited, > 0 = monthly token limit.
+     */
+    @Column(name = "monthly_token_limit")
+    private Long monthlyTokenLimit;
+
     /** Eagerly loaded so Spring Security has authority data without extra queries. */
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
@@ -88,6 +103,33 @@ public class User {
 
     /** Returns true if the user holds the given Spring Security role name. */
     public boolean hasRole(String roleName) {
-        return roles.stream().anyMatch(r -> r.getName().equals(roleName));
+        return roles != null && roles.stream().anyMatch(r -> r.getName().equals(roleName));
+    }
+
+    /** Returns true if any of the user's assigned groups grants the specified {@link Permission}. */
+    public boolean hasPermission(Permission permission) {
+        if (permission == null || roles == null || roles.isEmpty()) {
+            return false;
+        }
+        if (hasRole("ROLE_ADMIN")) {
+            return true;
+        }
+        return roles.stream().anyMatch(r -> r.getEffectivePermissions().contains(permission));
+    }
+
+    /** Computes the union of effective permissions across all assigned groups. */
+    @Transient
+    public Set<Permission> getEffectivePermissions() {
+        if (roles == null || roles.isEmpty()) {
+            return EnumSet.noneOf(Permission.class);
+        }
+        if (hasRole("ROLE_ADMIN")) {
+            return EnumSet.allOf(Permission.class);
+        }
+        Set<Permission> union = EnumSet.noneOf(Permission.class);
+        for (Role r : roles) {
+            union.addAll(r.getEffectivePermissions());
+        }
+        return union;
     }
 }

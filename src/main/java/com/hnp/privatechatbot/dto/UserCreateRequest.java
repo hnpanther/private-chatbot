@@ -48,6 +48,12 @@ public class UserCreateRequest {
     /** IDs of {@link com.hnp.privatechatbot.entity.Department} records to assign. */
     private Set<Long> departmentIds;
 
+    /** Optional user-level daily token limit (null = inherit group/global, -1 = unlimited, > 0 = limit). */
+    private Long dailyTokenLimit;
+
+    /** Optional user-level 30-day monthly token limit (null = inherit group/global, -1 = unlimited, > 0 = limit). */
+    private Long monthlyTokenLimit;
+
     /**
      * Enforces password presence and minimum length during user creation ({@code @Valid}).
      * Active Directory-only accounts ({@code loginType == 2}) may omit a local password.

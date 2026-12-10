@@ -252,13 +252,20 @@ src/test/java/com/hnp/privatechatbot/
 | `AD_VERIFY_HOSTNAME`   | `true`                                           | Verify LDAPS certificate SAN/CN against URL host (`false` requires `AD_TRUSTSTORE`) |
 | `AD_VERIFY_CERTIFICATE`| `true`                                           | `false` disables all TLS certificate checks (`CERT_NONE`, logs warning) |
 
-## Roles (seeded on startup, idempotent)
+## Roles, Cloneable Permission Groups & 3-Tier Token Quotas
 
-| Role              | Description |
-|-------------------|-------------|
-| `ROLE_ADMIN`      | Full access, bypasses department checks, manages users, departments, chatbots, and global/scoped RAG documents |
-| `ROLE_USER`       | Regular user, sees only active chatbots in their departments |
-| `ROLE_DEPT_ADMIN` | Department administrator — accesses `/admin`, `/admin/chatbots/**`, and `/admin/documents/**` scoped strictly to their assigned departments |
+Three protected `FixedRole` system groups are idempotently seeded and synchronized by `DataInitializer`:
+
+| Role              | Default Permissions & Behavior |
+|-------------------|--------------------------------|
+| `ROLE_ADMIN`      | All 12 `Permission` flags — full unrestricted access across all departments, users, groups, API keys, settings, and chat auditing |
+| `ROLE_DEPT_ADMIN` | `CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS` — scoped strictly to assigned department subtrees |
+| `ROLE_USER`       | `CHAT_USE` only — pure chat with assigned department chatbots; no RAG citations, no Deep Reasoning toggle, no advanced export/pin/rename tools, no admin routes |
+
+- **Cloneable & Custom Groups (`/admin/roles`, `RoleService`):** Built-in or custom `Role` entities can be cloned or created from scratch with any subset of `Permission` values. `UserService` projects granted permissions as `PERM_<NAME>` Spring Security authorities, and `User.hasPermission(Permission)` checks effective permissions across assigned roles.
+- **3-Tier Token Quotas (`TokenQuotaService`):** Enforces daily and monthly `inputTokens + outputTokens` limits before sync/streaming turns (`QuotaExceededException` -> HTTP `429`), resolving `User override (-1 = unlimited) -> max(Group limits) -> Global AppSetting (/admin/settings)`.
+- **Chat Auditing (`/admin/chats`):** Users with `ROLE_ADMIN` or `ADMIN_AUDIT_CHATS` can inspect user sessions and full conversation transcripts read-only.
+- **External pgVector & File Ingestion API (`/api/v1/external`, `ApiKeyAuthenticationFilter`):** Authenticates `pck_<24-hex-keyId>_<secret>` tokens (SHA-256 hashed in `api_keys`, managed at `/admin/api-keys`). `ExternalVectorIngestionService` + `PgVectorJdbcChunkStore` store optional raw files in `./data`, validate vector dimensions against `PGVECTOR_DIMENSIONS`, batch-upsert pre-computed `float[]` embeddings directly into `vector_store`, return `documentId`, and delete both `vector_store` rows and `data/` files via `DELETE /api/v1/external/documents/{id}`.
 
 ## Real-Time Streaming, Document Storage (`data/`) & Scoped RAG
 
@@ -348,7 +355,5 @@ App package (`com.hnp`) at DEBUG (includes full stacktraces on errors); root at 
 2. Spring Security emits a WARN about `UserDetailsService` beans — silenced in logback-spring.xml.
 3. pgVector `Request failed` warning on RAG search = pgVector server not running; chat still works without RAG.
 4. `app.log` path is relative to the working directory (project root when running via `mvnw`).
-5. **API key not cleared on edit**: Leaving the API key field blank on chatbot edit retains the stored key. To clear it, type a new value explicitly.
-6. `ROLE_DEPT_ADMIN` is seeded but not yet used in any access check.
-7. `inputTokens` / `outputTokens` on `ChatMessage` are always `null` — LLM responses don't populate them yet.
-8. `ChatSession.updatedAt` is set by `@PreUpdate` JPA hook, not manually — only fires on entity updates, not on `save()` of a brand-new session.
+5. **Per-chatbot LLM API key not cleared on edit**: Leaving the LLM API key field blank on chatbot edit retains the stored key. To clear it, type a new value explicitly.
+6. `ChatSession.updatedAt` is set by `@PreUpdate` JPA hook, not manually — only fires on entity updates, not on `save()` of a brand-new session.

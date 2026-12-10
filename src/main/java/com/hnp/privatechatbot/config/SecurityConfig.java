@@ -1,13 +1,18 @@
 package com.hnp.privatechatbot.config;
 
 import com.hnp.privatechatbot.security.ActiveDirectoryCustomAuthenticationProvider;
+import com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter;
 import com.hnp.privatechatbot.security.LockoutAuthenticationManager;
 import com.hnp.privatechatbot.security.LoginAttempts;
+import com.hnp.privatechatbot.service.ApiKeyService;
 import com.hnp.privatechatbot.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -19,6 +24,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.ExceptionMappingAuthenticationFailureHandler;
+import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
@@ -28,22 +35,16 @@ import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
- * Spring Security configuration mirroring the authentication architecture of {@code file-management}.
- *
- * <p>Key architectural decisions:
+ * Spring Security configuration combining:
  * <ul>
- *   <li><b>Provider order:</b> When Active Directory is enabled ({@code app.auth.ldap.activedirectory.enabled=true}),
- *       {@link ActiveDirectoryCustomAuthenticationProvider} is tried first and {@link DaoAuthenticationProvider}
- *       second. During an AD outage or for local-only accounts, fallback to local BCrypt authentication is automatic.</li>
- *   <li><b>Brute-force lockout:</b> {@link LockoutAuthenticationManager} wraps the provider chain with
- *       {@link LoginAttempts} so repeated wrong passwords lock the username temporarily and redirect to
- *       {@code /login?locked=true}.</li>
- *   <li><b>Circular dependency avoidance:</b> {@link PasswordEncoder} is defined in {@link AppConfig}.</li>
- *   <li><b>Filtered RequestCache:</b> Only genuine browser GET page navigations are stored for post-login
- *       replay — never AJAX/JSON {@code /api/**} requests or static asset requests.</li>
+ *   <li>Enterprise Active Directory / LDAPS + local BCrypt authentication + brute-force lockout</li>
+ *   <li>Granular role &amp; custom-group {@code PERM_*} authorization across Admin modules</li>
+ *   <li>Stateless {@link ApiKeyAuthenticationFilter} ({@code Bearer pck_...} / {@code X-API-Key: pck_...})
+ *       with JSON 401 responses for the external pgVector ingestion API ({@code /api/v1/external/**})</li>
  * </ul>
  */
 @Configuration
@@ -55,15 +56,18 @@ public class SecurityConfig {
     private final UserService userService;
     private final PasswordEncoder passwordEncoder;
     private final ActiveDirectoryCustomAuthenticationProvider activeDirectoryCustomAuthenticationProvider;
+    private final ApiKeyService apiKeyService;
 
     public SecurityConfig(UserService userService,
                           PasswordEncoder passwordEncoder,
                           ActiveDirectoryCustomAuthenticationProvider activeDirectoryCustomAuthenticationProvider,
-                          AuthProperties authProperties) {
+                          AuthProperties authProperties,
+                          @Autowired(required = false) ApiKeyService apiKeyService) {
         this.userService = userService;
         this.passwordEncoder = passwordEncoder;
         this.activeDirectoryCustomAuthenticationProvider = activeDirectoryCustomAuthenticationProvider;
         this.activeDirectoryEnabled = authProperties.ldap().activedirectory().enabled();
+        this.apiKeyService = apiKeyService;
     }
 
     /** Local database authentication provider using Spring Security 7 constructor API. */
@@ -94,17 +98,63 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(HttpSecurity http, AuthenticationManager authenticationManager) throws Exception {
         http
             .authenticationManager(authenticationManager)
+            .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService), UsernamePasswordAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
                 .requestMatchers("/login", "/error").permitAll()
-                // System-wide user and department management is restricted strictly to ROLE_ADMIN
-                .requestMatchers("/admin/users/**", "/admin/departments/**").hasRole("ADMIN")
-                // Dashboard, chatbots, and RAG knowledge base documents allow both ROLE_ADMIN and scoped ROLE_DEPT_ADMIN
-                .requestMatchers("/admin", "/admin/", "/admin/chatbots/**", "/admin/documents/**").hasAnyRole("ADMIN", "DEPT_ADMIN")
+
+                // External machine-to-machine pgVector & document ingestion REST API
+                .requestMatchers("/api/v1/external/**").hasAnyAuthority(
+                        ApiKeyAuthenticationFilter.AUTHORITY_EXTERNAL_API_KEY,
+                        "ROLE_ADMIN",
+                        "PERM_ADMIN_MANAGE_API_KEYS")
+
+                // Granular Admin Panel permissions (compatible with built-in FixedRoles and cloned custom groups)
+                .requestMatchers("/admin/users/**", "/admin/roles/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_USERS")
+                .requestMatchers("/admin/departments/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_DEPARTMENTS")
+                .requestMatchers("/admin/api-keys/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_API_KEYS")
+                .requestMatchers("/admin/settings/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_SETTINGS")
+                .requestMatchers("/admin/chats/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_AUDIT_CHATS")
+                .requestMatchers("/admin/chatbots/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_CHATBOTS")
+                .requestMatchers("/admin/documents/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_DOCUMENTS")
+                .requestMatchers("/admin", "/admin/").hasAnyAuthority(
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN",
+                        "PERM_DEPT_MANAGE_CHATBOTS", "PERM_DEPT_MANAGE_DOCUMENTS",
+                        "PERM_ADMIN_MANAGE_USERS", "PERM_ADMIN_MANAGE_DEPARTMENTS",
+                        "PERM_ADMIN_MANAGE_API_KEYS", "PERM_ADMIN_MANAGE_SETTINGS",
+                        "PERM_ADMIN_AUDIT_CHATS")
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
+            .exceptionHandling(ex -> {
+                LoginUrlAuthenticationEntryPoint loginEntryPoint = new LoginUrlAuthenticationEntryPoint("/login");
+                ex.authenticationEntryPoint((request, response, authException) -> {
+                    String path = request.getServletPath();
+                    if (path == null || path.isEmpty()) {
+                        String uri = request.getRequestURI();
+                        String ctx = request.getContextPath();
+                        path = (ctx != null && !ctx.isEmpty() && uri.startsWith(ctx))
+                                ? uri.substring(ctx.length())
+                                : uri;
+                    }
+                    if (path != null && (path.equals("/api/v1/external") || path.startsWith("/api/v1/external/"))) {
+                        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                        response.getWriter().write("{\"success\":false,\"error\":\"Invalid, missing, expired, or revoked API key\"}");
+                    } else {
+                        loginEntryPoint.commence(request, response, authException);
+                    }
+                });
+            })
             .formLogin(form -> form
                 .loginPage("/login")
                 .loginProcessingUrl("/login")
@@ -133,10 +183,6 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /**
-     * Maps {@link LockedException} to {@code /login?locked=true} so locked users receive an explicit
-     * cooldown notice while all other authentication failures receive the generic error parameter.
-     */
     private static AuthenticationFailureHandler loginFailureHandler() {
         ExceptionMappingAuthenticationFailureHandler handler = new ExceptionMappingAuthenticationFailureHandler();
         handler.setExceptionMappings(Map.of(LockedException.class.getName(), "/login?locked=true"));
@@ -144,10 +190,6 @@ public class SecurityConfig {
         return handler;
     }
 
-    /**
-     * Remembers only genuine browser GET page navigations for post-login replay, preventing
-     * background AJAX calls or asset requests from hijacking the post-login destination.
-     */
     private static RequestCache pageOnlyRequestCache() {
         RequestMatcher pageNavigation = new AndRequestMatcher(
                 PathPatternRequestMatcher.pathPattern(HttpMethod.GET, "/**"),

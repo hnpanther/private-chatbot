@@ -8,7 +8,9 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 
 - **Real-time SSE token streaming** — word-by-word live response generation (`POST /api/chat/stream`) with live `<think>` reasoning accordion, incremental Markdown/code rendering, **"Stop Generating"** abort control, and per-chatbot / per-turn **Thinking** and **RAG** toggles
 - **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed strictly **one file at a time in FIFO order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
-- **Grounded RAG source citations** — assistant replies display interactive source pills (`filename • page/chunk`) with expandable chunk snippet previews
+- **Grounded RAG source citations** — assistant replies display interactive source pills (`filename • page/chunk`) with expandable chunk snippet previews for authorized roles (`ROLE_ADMIN`, `ROLE_DEPT_ADMIN`, or custom groups with `CHAT_VIEW_CITATIONS`)
+- **Granular Role Groups, Cloning & 3-Tier Token Quotas** — 3 built-in system groups (`ROLE_ADMIN` full access, `ROLE_DEPT_ADMIN` department-scoped with RAG citations & Deep Reasoning toggle, `ROLE_USER` pure chat only), one-click group cloning & custom permission groups (`/admin/roles`), chat session auditing (`/admin/chats`), and hierarchical daily/monthly token quotas (`User → Group → Global App Settings` at `/admin/settings`)
+- **External pgVector & File Ingestion REST API + API Key Management** — external OCR/chunking/embedding pipelines can push physical files together with pre-computed vector embeddings via `/api/v1/external/documents`, receive a `documentId`, and delete both the stored file and all `pgVector` chunks by `documentId`, authenticated with revocable SHA-256 API keys created in `/admin/api-keys`
 - **Enterprise authentication (Local + Active Directory / LDAPS)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), brute-force account lockout, and department-scoped `ROLE_DEPT_ADMIN` management
 - **Hierarchical department-scoped access** — departments support multi-level parent/child hierarchies (e.g., `IT › Helpdesk`); members and department admins of a parent unit automatically inherit access to chatbots of all its child sub-departments
 - **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides (vLLM, OpenAI, ArvanCloud `apikey <key>`), or local Ollama
@@ -196,6 +198,34 @@ Organizational departments (`/admin/departments`) support **multi-level parent/c
   - Conversely, users assigned only to a child department (`Helpdesk`) can only access `Helpdesk` (and any sub-units beneath `Helpdesk`), never parent-only or sibling departments.
 - **Cycle & Deletion Guards:** Circular parent assignments are blocked automatically, and parent departments with active sub-departments cannot be deleted until their sub-departments are reassigned or removed.
 
+## Access Model, Cloneable Role Groups & 3-Tier Token Quotas
+
+Access control combines **hierarchical department scoping** with **fine-grained permission groups** (`/admin/roles`) and **3-tier token consumption quotas**:
+
+### 1. Three Built-in Default Groups (`FixedRole`)
+
+On startup, three protected system groups are automatically seeded and synchronized:
+
+| System Group | Display Label | Default Capabilities |
+|---|---|---|
+| `ROLE_ADMIN` | System Administrator (`مدیر کل سامانه`) | Unrestricted access across all departments, chatbots, RAG documents, users, groups, API keys, global settings, and chat monitoring/audit. |
+| `ROLE_DEPT_ADMIN` | Department Manager (`مدیر واحد`) | Scoped strictly to their assigned department hierarchy (parent + descendant sub-departments). In the chat workspace, **views grounded RAG source citations beneath messages** (`CHAT_VIEW_CITATIONS`), **can toggle Deep Reasoning / Thinking mode** (`CHAT_THINKING_TOGGLE`), accesses session tools (`CHAT_ADVANCED_TOOLS`), and manages chatbots & RAG documents of their department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`). |
+| `ROLE_USER` | Regular User (`کاربر عادی`) | **Pure chat only (`CHAT_USE`)** — clean, distraction-free chat with chatbots of their assigned department(s); no RAG source citation pills beneath replies, no Deep Reasoning toggle, no advanced session export/pin toolbar clutter, and no admin menus. |
+
+### 2. Cloning Built-in Groups & Creating Custom Groups (`/admin/roles`)
+
+- **Clone & Customize:** Any of the 3 default groups (or any existing custom group) can be **cloned in one click** at **`/admin/roles`** into a new group (e.g., `ROLE_SENIOR_ANALYST` cloned from `ROLE_USER` with `CHAT_VIEW_CITATIONS` and `CHAT_THINKING_TOGGLE` enabled, without granting admin panel access).
+- **Create from Scratch:** Administrators can also create custom groups from scratch by picking any combination of the 12 granular permissions (`CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`, `ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`).
+- **Chat Monitoring & Audit (`/admin/chats`):** Administrators (and any custom group granted `ADMIN_AUDIT_CHATS`) can review and inspect user conversation transcripts and per-message token metrics at **`/admin/chats`**.
+
+### 3. Hierarchical 3-Tier Token Quotas (`User → Group → Global`)
+
+Both **daily** (rolling today from `00:00`) and **monthly** (from the 1st of the calendar month) token limits (`inputTokens + outputTokens`) are enforced before starting any chat request (`HTTP 429` when exceeded):
+
+1. **Tier 1 — User Override (`/admin/users`):** If a user has an explicit daily or monthly token limit set (`> 0`), that limit applies. Setting **`-1`** explicitly exempts the user (`Unlimited`) regardless of group or global limits.
+2. **Tier 2 — Group / Role Limit (`/admin/roles`):** If the user's own field is blank (`null` = inherit), the system inspects all groups assigned to the user. If any assigned group is set to `-1`, the user is unlimited; otherwise, if one or more groups define a positive limit, the **highest (most permissive)** group limit applies.
+3. **Tier 3 — Global Application Setting (`/admin/settings`):** If neither the user nor any of their groups defines an explicit limit, the runtime **Global Default Daily / Monthly Token Limit** configured in **`/admin/settings`** applies (`0` or blank = unlimited globally).
+
 ### Document metadata and filtering
 
 Each document stored in pgVector has a `metadata` field (PostgreSQL `jsonb` type). To control which chatbot can access which documents, set the `chatbot_id` field in metadata when embedding.
@@ -221,6 +251,141 @@ In the admin panel, the **RAG Filter Key** field on each chatbot is a comma-sepa
 | *(empty)*          | Search **all** documents — no filtering |
 | `hr`               | Search documents where `chatbot_id` contains `hr`, plus all untagged documents |
 | `hr,safety`        | Search documents where `chatbot_id` contains `hr` OR `safety`, plus all untagged documents |
+
+### External pgVector & File Ingestion REST API (`/api/v1/external`)
+
+External applications (for example, an external OCR + chunking + embedding microservice, ETL worker, or document management platform) can push **both physical files AND pre-computed vector embeddings** directly into this application's `pgVector` store (`vector_store`) and local `data/` storage over HTTP, receive a persistent **`documentId`**, and later delete both the stored file and all of its `pgVector` rows using that **`documentId`**.
+
+#### Step 1 — Create an API Key in the Admin Panel (`/admin/api-keys`)
+
+1. Sign in as an administrator (`ROLE_ADMIN` or `ADMIN_MANAGE_API_KEYS`) and open **`http://localhost:8081/admin/api-keys`**.
+2. Enter a descriptive name (e.g., `External OCR Pipeline`) and optional expiration days, then click **Create Key**.
+3. Copy the generated raw token immediately — it has the format **`pck_<24-hex-keyId>_<secret>`** and is **displayed only once** (only its SHA-256 hash is stored in PostgreSQL).
+4. Pass the API key on every request to `/api/v1/external/**` using **any** of these headers:
+   - `Authorization: Bearer pck_...`
+   - `Authorization: apikey pck_...`
+   - `X-API-Key: pck_...`
+
+#### Step 2 — Verify Connectivity & Expected `PGVECTOR_DIMENSIONS`
+
+```bash
+curl -s http://localhost:8081/api/v1/external/health \
+  -H "Authorization: Bearer pck_0123456789abcdef01234567_yourSecretToken"
+```
+
+Response (`200 OK`):
+```json
+{
+  "success": true,
+  "service": "private-chatbot-external-rag-api",
+  "pgvectorDimensions": 1024,
+  "principal": "api-key:External OCR Pipeline"
+}
+```
+
+> **Dimension Validation:** Every pre-computed `embedding` array you submit **must** have the exact length reported by `pgvectorDimensions` (configured via `PGVECTOR_DIMENSIONS`, default `1024`). Pre-embedded chunks are batch-inserted directly into PostgreSQL `vector_store` via JDBC without re-running any local embedding model.
+
+#### Step 3 — Upload a Physical File Together with Pre-Embedded Chunks (`multipart/form-data`)
+
+Send the binary file in the **`file`** form part (stored on disk under `./data/documents/<uuid>/<filename>`) and the pre-computed chunks/embeddings + chatbot scoping metadata in the **`payload`** JSON form part:
+
+```bash
+curl -X POST http://localhost:8081/api/v1/external/documents \
+  -H "Authorization: Bearer pck_0123456789abcdef01234567_yourSecretToken" \
+  -F "file=@./hr-policy-1405.pdf" \
+  -F 'payload={
+    "globalScope": false,
+    "chatbotIds": [1, 3],
+    "chatbotTags": ["hr", "policy"],
+    "chunks": [
+      {
+        "content": "ماده ۱: ساعات کاری موظف کارکنان ۴۴ ساعت در هفته می‌باشد.",
+        "page": 1,
+        "unitLabel": "صفحه ۱",
+        "metadata": { "department": "HR" },
+        "embedding": [0.0124, -0.0341, 0.0087]
+      },
+      {
+        "content": "ماده ۲: مرخصی استحقاقی سالانه ۲۶ روز کاری است.",
+        "page": 2,
+        "unitLabel": "صفحه ۲",
+        "embedding": [-0.0042, 0.0219, 0.0195]
+      }
+    ]
+  }'
+```
+*(Note: Each `"embedding"` array in production contains `PGVECTOR_DIMENSIONS` floats, e.g., `1024` numbers.)*
+
+Response (`201 Created`):
+```json
+{
+  "success": true,
+  "documentId": 104,
+  "filename": "hr-policy-1405.pdf",
+  "fileStored": true,
+  "fileSize": 482910,
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "status": "INDEXED",
+  "globalScope": false,
+  "assignedChatbotIds": [1, 3],
+  "chatbotTags": ["hr", "policy"],
+  "chunkCount": 2,
+  "chunkIds": [
+    "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "8d2e91f0-12a4-4f0b-9e8a-7c1b5d3f9012"
+  ],
+  "error": null
+}
+```
+
+Save the returned **`documentId` (`104`)** in your external system so you can inspect or delete the document later.
+
+#### Step 4 — Alternative Ingestion Modes (Pure JSON or Raw File Queueing)
+
+- **Mode B — Pure JSON Pre-Embedded Chunks (`application/json`, with optional `fileBase64`):**
+  If your external pipeline only wants to push pre-embedded chunks (or pass the raw file inline as `fileBase64`), send JSON to `POST /api/v1/external/documents` (or `POST /api/v1/external/documents/json`):
+  ```bash
+  curl -X POST http://localhost:8081/api/v1/external/documents/json \
+    -H "X-API-Key: pck_0123456789abcdef01234567_yourSecretToken" \
+    -H "Content-Type: application/json" \
+    -d '{
+      "filename": "ocr-batch-42.pdf",
+      "globalScope": true,
+      "chunks": [
+        {
+          "content": "متن استخراج شده توسط سرویس OCR خارجی...",
+          "page": 1,
+          "unitLabel": "صفحه ۱",
+          "embedding": [0.0124, -0.0341, 0.0087]
+        }
+      ]
+    }'
+  ```
+- **Mode C — Chunks Without Embeddings (Server-Side Embedding):**
+  If you omit `"embedding"` on chunks, Private Chatbot automatically computes embeddings using its configured `AI_EMBEDDING_MODEL` before storing them in `vector_store`.
+- **Mode D — Raw File Only (Local Sequential Apache Tika + Embedding Queue):**
+  If you upload only `-F "file=@scan.pdf"` without `chunks`, the file is saved in `./data` and queued (`202 Accepted`, `"status": "QUEUED"`) for Private Chatbot's sequential Apache Tika 4.1 + embedding pipeline.
+
+#### Step 5 — Inspect & Delete a Document and Its `pgVector` Chunks by `documentId`
+
+- **Get status & metadata of a document:**
+  ```bash
+  curl -s http://localhost:8081/api/v1/external/documents/104 \
+    -H "X-API-Key: pck_0123456789abcdef01234567_yourSecretToken"
+  ```
+- **Delete the physical file (`data/`) AND all its `vector_store` rows by `documentId`:**
+  ```bash
+  curl -X DELETE http://localhost:8081/api/v1/external/documents/104 \
+    -H "X-API-Key: pck_0123456789abcdef01234567_yourSecretToken"
+  ```
+  Response (`200 OK`):
+  ```json
+  {
+    "success": true,
+    "deletedDocumentId": 104,
+    "deletedChunks": 2
+  }
+  ```
 
 ### Storing documents in pgVector
 
@@ -637,6 +802,96 @@ A bare key without a prefix is automatically sent as `Bearer <key>`.
 
 ---
 
+### Connecting to OpenAI-Compatible APIs (vLLM, OpenAI, ArvanCloud) vs. Ollama — Complete Guide
+
+A very common pitfall when configuring LLM backends is **when to include `/v1` in the Base URL** and **how to translate a working `curl` command into the Admin Panel fields**.
+
+#### 1. Key Differences: `OPENAI_COMPATIBLE` vs. `OLLAMA`
+
+| Setting | `OPENAI_COMPATIBLE` (vLLM, OpenAI, LiteLLM, LM Studio, ArvanCloud) | `OLLAMA` (Native Ollama Server) |
+|---|---|---|
+| **Requires `/v1` in Base URL?** | **YES — MUST end with `/v1`** | **NO — MUST NOT include `/v1` or any path** |
+| **Correct Base URL (Host)** | `http://localhost:8000/v1` | `http://localhost:11434` |
+| **Correct Base URL (App in Docker)** | `http://host.docker.internal:8000/v1` | `http://host.docker.internal:11434` |
+| **Path automatically appended by SDK** | `/chat/completions` (chat) & `/embeddings` (RAG) | `/api/chat` (chat) & `/api/embed` (RAG) |
+| **API Key required?** | Yes — enter actual key, `apikey <key>`, or **`EMPTY`** if local vLLM has no auth | No — leave **API Key** blank |
+| **Model Name** | Exact `"model"` string expected by `/v1/models` | Exact `NAME` shown by `ollama list` (e.g., `qwen3.5:4b`) |
+
+> **Why does Ollama NOT use `/v1` here?**
+> When you choose **`OLLAMA`** as the provider, Spring AI uses Ollama's native API (`/api/chat` and `/api/embed`), which supports native Ollama controls such as `think` toggling and model keep-alive. If you accidentally enter `http://localhost:11434/v1` under the `OLLAMA` provider, Spring AI will request `http://localhost:11434/v1/api/chat` and fail with `404 Not Found`. Always enter **`http://localhost:11434`** (host + port only) for `OLLAMA`.
+
+---
+
+#### 2. Worked Example A — Mapping a `vLLM` / OpenAI-Compatible `curl` Command into the App
+
+Suppose you have a local `vLLM` (or OpenAI-compatible) server running on port `8000` and this `curl` command works in your terminal:
+
+```bash
+curl http://localhost:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "/root/.cache/huggingface/hub/models--gaunernst--gemma-3-4b-it-int4-awq/snapshots/8f28faf05c382a2dd81a471090acdb23156eb354",
+    "messages": [
+      {"role": "user", "content": "سلام! یک شعر کوتاه فارسی درباره برنامه‌نویسی بگو."}
+    ],
+    "max_tokens": 256
+  }'
+```
+
+Here is **how every piece of that `curl` command maps into Private Chatbot**:
+
+1. **Extract the Base URL from the `curl` URL:**
+   - Original `curl` URL: `http://localhost:8000/v1/chat/completions`
+   - Strip `/chat/completions`, **keep `/v1`** → **`http://localhost:8000/v1`**
+   - *(If Private Chatbot itself is running inside a Docker container while vLLM runs on the host port `8000`, use `http://host.docker.internal:8000/v1` instead of `localhost`.)*
+2. **Check `-H "Authorization: ..."`:**
+   - Your `curl` has **no `Authorization` header**, meaning your vLLM server was started without `--api-key`.
+   - Because the OpenAI SDK requires a non-empty key string to build the client, enter any placeholder such as **`EMPTY`** (or `local`) in the **API Key** field — vLLM ignores unauthenticated bearer tokens when `--api-key` is not enabled.
+3. **Copy `"model"` verbatim:**
+   - Copy the exact `"model"` value from the JSON payload:
+     `/root/.cache/huggingface/hub/models--gaunernst--gemma-3-4b-it-int4-awq/snapshots/8f28faf05c382a2dd81a471090acdb23156eb354`
+   - *(Pro tip for vLLM: If you add `--served-model-name gemma-3-4b` to your vLLM startup command, you can use the short alias `gemma-3-4b` instead of the long HuggingFace snapshot path.)*
+
+**Option 1 — Configure per-chatbot in the Admin Panel (`/admin/chatbots` → New / Edit Chatbot):**
+
+| Admin Form Field | Exact Value to Enter |
+|---|---|
+| **LLM Provider** | `OpenAI-Compatible (Custom)` (`OPENAI_COMPATIBLE`) |
+| **Base URL** | `http://localhost:8000/v1` |
+| **API Key** | `EMPTY` |
+| **Model Name** | `/root/.cache/huggingface/hub/models--gaunernst--gemma-3-4b-it-int4-awq/snapshots/8f28faf05c382a2dd81a471090acdb23156eb354` |
+
+**Option 2 — Or configure globally via Environment Variables (for chatbots using `GLOBAL` provider):**
+
+```bash
+AI_BASE_URL=http://localhost:8000/v1
+AI_API_KEY=EMPTY
+AI_CHAT_MODEL=/root/.cache/huggingface/hub/models--gaunernst--gemma-3-4b-it-int4-awq/snapshots/8f28faf05c382a2dd81a471090acdb23156eb354
+AI_MAX_TOKENS=256
+```
+
+---
+
+#### 3. Worked Example B — Connecting to a Local `Ollama` Model (`ollama list`)
+
+Suppose `ollama list` on your machine shows:
+
+```text
+NAME           ID              SIZE      MODIFIED
+qwen3.5:4b     d8b0f5e9760c    3.3 GB    4 hours ago
+```
+
+Enter these exact settings in **`/admin/chatbots`**:
+
+| Admin Form Field | Exact Value to Enter |
+|---|---|
+| **LLM Provider** | `Ollama (Local)` (`OLLAMA`) |
+| **Base URL** | `http://localhost:11434` *(no `/v1`, no `/api/chat`!)* |
+| **Model Name** | `qwen3.5:4b` |
+| **API Key** | *(leave empty)* |
+
+---
+
 ### Embedding model (Ollama, vLLM, or OpenAI-Compatible)
 
 The embedding model is configured **globally** via environment variables (or `application.properties`) because every vector stored and queried in PostgreSQL's `vector_store` table must share the **same embedding model and fixed vector dimension (`PGVECTOR_DIMENSIONS`)**.
@@ -842,7 +1097,17 @@ private-chatbot/
 | GET    | /api/chat/session/{id}/export   | Export a conversation as a UTF-8 Markdown file |
 | DELETE | /api/chat/session/{id}          | Delete a session and its messages |
 
-### Admin Panel (`ROLE_ADMIN` full access; `ROLE_DEPT_ADMIN` scoped to dashboard, chatbots & documents)
+### External RAG & pgVector Ingestion API (`API Key` required: `Authorization: Bearer pck_...` or `X-API-Key: pck_...`)
+| Method | Path                                  | Description |
+|--------|---------------------------------------|-------------|
+| GET    | /api/v1/external/health               | Verify API key and return expected `pgvectorDimensions` |
+| POST   | /api/v1/external/documents            | Upload multipart `file` + pre-embedded `payload` JSON (or JSON body); returns `documentId` |
+| POST   | /api/v1/external/documents/json       | Pure JSON ingestion of pre-embedded chunks (and optional `fileBase64`) |
+| GET    | /api/v1/external/documents            | List ingested documents and chunk counts |
+| GET    | /api/v1/external/documents/{id}       | Inspect a single document by `documentId` |
+| DELETE | /api/v1/external/documents/{id}       | Delete both physical file in `data/` and all `vector_store` rows by `documentId` |
+
+### Admin Panel (Permission-driven: `ROLE_ADMIN` full access; `ROLE_DEPT_ADMIN` & custom groups scoped by granted permissions)
 | Method | Path                            | Description |
 |--------|---------------------------------|-------------|
 | GET    | /admin                          | Dashboard with entity & token usage analytics |
@@ -852,12 +1117,24 @@ private-chatbot/
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG scope |
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction & embedding |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
-| GET    | /admin/users                    | User management (`ROLE_ADMIN`) |
-| POST   | /admin/users/create             | Create a user (`ROLE_ADMIN`) |
-| POST   | /admin/users/{id}/toggle        | Enable/disable a user (`ROLE_ADMIN`) |
-| GET    | /admin/departments              | Hierarchical department management (`ROLE_ADMIN`) |
-| POST   | /admin/departments/save         | Create or update a department & optional parent (`ROLE_ADMIN`) |
-| POST   | /admin/departments/{id}/delete  | Delete a leaf department (`ROLE_ADMIN`) |
+| GET    | /admin/users                    | User management & per-user token quota overrides |
+| POST   | /admin/users/create             | Create a user |
+| POST   | /admin/users/{id}/update        | Update user roles, departments, login type, and token limits |
+| POST   | /admin/users/{id}/toggle        | Enable/disable a user |
+| GET    | /admin/roles                    | Built-in & custom role groups, permission matrix, cloning, and group token limits |
+| POST   | /admin/roles/save               | Create or update a custom role group or built-in group quota |
+| POST   | /admin/roles/clone              | Clone any built-in or custom group into a new editable group |
+| POST   | /admin/roles/{id}/delete        | Delete a custom role group |
+| GET    | /admin/api-keys                 | External ingestion API key management (`pck_...`, SHA-256 hashed) |
+| POST   | /admin/api-keys/create          | Generate a new API key (raw token displayed once) |
+| POST   | /admin/api-keys/{id}/toggle     | Enable or disable an API key |
+| POST   | /admin/api-keys/{id}/delete     | Permanently revoke an API key |
+| GET    | /admin/settings                 | Global default daily & monthly token quota settings |
+| POST   | /admin/settings/save            | Update global token quota settings at runtime |
+| GET    | /admin/chats                    | Conversation audit & message monitoring across users (`ADMIN_AUDIT_CHATS`) |
+| GET    | /admin/departments              | Hierarchical department management |
+| POST   | /admin/departments/save         | Create or update a department & optional parent |
+| POST   | /admin/departments/{id}/delete  | Delete a leaf department |
 | GET    | /admin/chatbots                 | Chatbot management |
 | POST   | /admin/chatbots/save            | Create or update a chatbot (`ragEnabled`, `thinkingEnabled`, LLM config) |
 | POST   | /admin/chatbots/{id}/toggle     | Enable/disable a chatbot |
@@ -1035,9 +1312,10 @@ How authentication works when Active Directory is enabled:
 ## Security Notes
 
 - Change the default admin password immediately after first login
-- API keys are stored in the database in plaintext — use a secrets manager in production
+- External ingestion API keys (`/admin/api-keys`, `pck_<keyId>_<secret>`) are hashed with **SHA-256** and verified in constant time — raw tokens are shown only once at creation and never stored in plaintext
+- Per-chatbot upstream LLM API keys are stored in the database so the application can authenticate outbound LLM calls — use restricted database credentials or a secrets manager in production
 - CSRF protection is enabled for all form submissions
-- `/api/**` endpoints disable CSRF (the JS client sends the token via `X-XSRF-TOKEN` header)
+- `/api/**` endpoints disable CSRF (`/api/chat/**` requires an authenticated user session; `/api/v1/external/**` requires a valid `pck_...` API key and returns `401` JSON when missing or invalid)
 
 ## License
 

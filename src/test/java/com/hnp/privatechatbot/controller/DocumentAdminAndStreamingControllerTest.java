@@ -9,6 +9,7 @@ import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.KnowledgeDocument;
+import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.AdminService;
 import com.hnp.privatechatbot.service.ChatService;
@@ -82,6 +83,7 @@ class DocumentAdminAndStreamingControllerTest {
         alice.setId(2L);
         alice.setUsername("alice");
         alice.setDepartments(Set.of(hrDept));
+        alice.setRoles(Set.of(new Role("ROLE_DEPT_ADMIN", "Department Manager")));
     }
 
     // ── SSE Token Streaming ───────────────────────────────────────────────────
@@ -128,6 +130,55 @@ class DocumentAdminAndStreamingControllerTest {
                 .contains("event:token")
                 .contains("درود")
                 .contains("event:done");
+    }
+
+    @Test
+    @WithMockUser(username = "bob")
+    void streamMessage_regularUserWithoutCitationPermission_omitsCitationsEvent() throws Exception {
+        User bob = new User();
+        bob.setId(3L);
+        bob.setUsername("bob");
+        bob.setDepartments(Set.of(hrDept));
+        bob.setRoles(Set.of(new Role("ROLE_USER", "Regular User")));
+
+        when(userService.findByUsername("bob")).thenReturn(bob);
+        when(chatService.prepareStreamingTurn(eq(bob), eq(5L), isNull(), eq("سلام"), eq(false)))
+                .thenReturn(new ChatService.PreparedTurn(hrBot, 88L, "سلام", "سلام", List.of()));
+
+        RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L);
+        when(llmService.retrieveRag(eq(hrBot), anyList(), eq("سلام")))
+                .thenReturn(new LlmService.RagRetrievalResult("متن مستند", List.of(citation)));
+        when(llmService.streamChat(eq(hrBot), anyList(), eq("سلام"), any(), any()))
+                .thenReturn(Flux.just("پاسخ", " عادی"));
+
+        ChatMessage savedMsg = new ChatMessage();
+        savedMsg.setId(502L);
+        when(chatService.finalizeStreamingTurn(eq(88L), eq(bob), eq("پاسخ عادی"), anyList(), anyInt()))
+                .thenReturn(savedMsg);
+
+        ChatRequest req = new ChatRequest();
+        req.setChatbotId(5L);
+        req.setMessage("سلام");
+
+        MvcResult asyncResult = mockMvc.perform(post("/api/chat/stream")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        String ssePayload = mockMvc.perform(asyncDispatch(asyncResult))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+
+        assertThat(ssePayload)
+                .contains("event:meta")
+                .contains("event:token")
+                .contains("پاسخ")
+                .contains("event:done")
+                .doesNotContain("event:citations")
+                .doesNotContain("policy.pdf");
     }
 
     // ── Session Rename, Pin, Search & Export ──────────────────────────────────

@@ -135,14 +135,14 @@
                     </div>
                 </a>
                 <div class="session-actions">
-                    <button type="button" class="session-act-btn session-pin-btn"
+                    <button th:if="${canUseAdvancedTools}" type="button" class="session-act-btn session-pin-btn"
                             th:classappend="${s.pinned ? 'pinned-on' : ''}"
                             th:data-sessionid="${s.id}"
                             onclick="togglePinSession(this)"
                             title="سنجاق کردن مکالمه">
                         <i th:class="${s.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-pin-angle'}"></i>
                     </button>
-                    <button type="button" class="session-act-btn"
+                    <button th:if="${canUseAdvancedTools}" type="button" class="session-act-btn"
                             th:data-sessionid="${s.id}"
                             th:data-title="${s.title}"
                             onclick="openRenameSessionDialog(this)"
@@ -184,7 +184,7 @@
                     <div style="display:flex;align-items:center;gap:0.45rem;">
                         <strong style="font-size:0.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
                                 th:text="${selectedBot.name}"></strong>
-                        <span class="pcb-badge pcb-badge-info" th:if="${selectedBot.ragEnabled}" style="font-size:0.68rem;">
+                        <span class="pcb-badge pcb-badge-info" th:if="${canViewCitations and selectedBot.ragEnabled}" style="font-size:0.68rem;">
                             <i class="bi bi-database-check"></i> RAG
                         </span>
                     </div>
@@ -197,15 +197,15 @@
             </div>
 
             <div style="display:flex;align-items:center;gap:0.4rem;flex-shrink:0;">
-                <!-- Export & Print Actions (shown when a session is active) -->
-                <a id="exportSessionBtn"
+                <!-- Export & Print Actions (shown only to roles with CHAT_ADVANCED_TOOLS) -->
+                <a th:if="${canUseAdvancedTools}" id="exportSessionBtn"
                    th:href="${activeSession != null ? '/api/chat/session/' + activeSession.id + '/export' : '#'}"
                    th:style="${activeSession != null ? '' : 'display:none;'}"
                    class="pcb-btn pcb-btn-sm" title="دانلود متن کامل مکالمه با فرمت Markdown">
                     <i class="bi bi-download"></i>
                     <span class="desktop-only">خروجی MD</span>
                 </a>
-                <button type="button" class="pcb-btn pcb-btn-sm desktop-only" onclick="window.print()" title="چاپ مکالمه">
+                <button th:if="${canUseAdvancedTools}" type="button" class="pcb-btn pcb-btn-sm desktop-only" onclick="window.print()" title="چاپ مکالمه">
                     <i class="bi bi-printer"></i>
                 </button>
                 <button type="button" class="pcb-btn pcb-btn-sm"
@@ -264,8 +264,8 @@
                                  th:attr="data-role=${msg.role.name()},dir=${msg.role.name() == 'USER' ? 'auto' : null}"
                                  th:text="${msg.content}"></div>
 
-                            <!-- Grounded RAG Citations Container (hydrated on DOMContentLoaded if ragSources present) -->
-                            <div th:if="${msg.role.name() == 'ASSISTANT' and msg.ragSources != null and !msg.ragSources.isBlank()}"
+                            <!-- Grounded RAG Citations Container (rendered only for roles with CHAT_VIEW_CITATIONS) -->
+                            <div th:if="${canViewCitations and msg.role.name() == 'ASSISTANT' and msg.ragSources != null and !msg.ragSources.isBlank()}"
                                  class="rag-citations-bar"
                                  th:data-citations-json="${msg.ragSources}"></div>
 
@@ -279,7 +279,7 @@
                                     <i class="bi bi-clipboard"></i>
                                     <span>کپی</span>
                                 </button>
-                                <button th:if="${msg.role.name() == 'ASSISTANT' and mStat.last}"
+                                <button th:if="${canUseAdvancedTools and msg.role.name() == 'ASSISTANT' and mStat.last}"
                                         type="button" class="turn-action-btn regenerate-btn"
                                         onclick="regenerateLastReply()"
                                         title="تولید مجدد آخرین پاسخ">
@@ -307,8 +307,8 @@
                     </div>
                     <div class="composer-toolbar">
                         <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
-                            <!-- Per-Turn Reasoning / Thinking Toggle -->
-                            <button type="button" id="thinkingToggleBtn"
+                            <!-- Per-Turn Reasoning / Thinking Toggle (shown only to roles with CHAT_THINKING_TOGGLE) -->
+                            <button th:if="${canToggleThinking}" type="button" id="thinkingToggleBtn"
                                     class="thinking-pill-toggle"
                                     th:classappend="${selectedBot.thinkingEnabled ? 'on' : ''}"
                                     onclick="toggleThinkingMode()"
@@ -361,6 +361,9 @@
     const selectedBotIcon    = /*[[${selectedBot?.icon ?: 'bi bi-robot'}]]*/ 'bi bi-robot';
     const activeSessionId    = /*[[${activeSession?.id}]]*/ null;
     const defaultThinking    = /*[[${selectedBot != null ? selectedBot.thinkingEnabled : true}]]*/ true;
+    const canViewCitations   = /*[[${canViewCitations != null ? canViewCitations : false}]]*/ false;
+    const canToggleThinking  = /*[[${canToggleThinking != null ? canToggleThinking : false}]]*/ false;
+    const canUseAdvTools     = /*[[${canUseAdvancedTools != null ? canUseAdvancedTools : false}]]*/ false;
     const csrfToken          = /*[[${_csrf.token}]]*/ '';
     const csrfHeader         = /*[[${_csrf.headerName}]]*/ 'X-XSRF-TOKEN';
 
@@ -563,12 +566,13 @@
                 </div>
             </a>
             <div class="session-actions">
+                ${canUseAdvTools ? `
                 <button type="button" class="session-act-btn session-pin-btn" data-sessionid="${sessionId}" onclick="togglePinSession(this)" title="سنجاق کردن">
                     <i class="bi bi-pin-angle"></i>
                 </button>
                 <button type="button" class="session-act-btn" data-sessionid="${sessionId}" data-title="${window.PcbUI.escapeHtml(title || '')}" onclick="openRenameSessionDialog(this)" title="تغییر نام">
                     <i class="bi bi-pencil"></i>
-                </button>
+                </button>` : ''}
                 <button type="button" class="session-act-btn danger" data-sessionid="${sessionId}" data-botid="${selectedBotId}" data-isactive="true" onclick="deleteSession(this)" title="حذف">
                     <i class="bi bi-trash3"></i>
                 </button>
@@ -640,7 +644,7 @@
                     chatbotId: selectedBotId,
                     sessionId: currentSessionId,
                     message: messageText,
-                    thinkingEnabled: thinkingEnabledState
+                    thinkingEnabled: canToggleThinking ? thinkingEnabledState : null
                 }),
                 signal: activeAbortCtrl.signal
             });
@@ -698,7 +702,7 @@
                 assistantUi.copyBtn.setAttribute('data-raw-msg', fullText);
                 assistantUi.copyBtn.addEventListener('click', () => window.PcbUI.copyMessageBubble(assistantUi.copyBtn));
             }
-            if (currentSessionId) {
+            if (currentSessionId && canUseAdvTools) {
                 assistantUi.regenBtn.style.display = '';
             }
             scrollToBottom(false);
@@ -747,7 +751,9 @@
                 }
             }
         } else if (eventName === 'citations') {
-            populateCitationsBar(assistantUi.citationsBar, payload.citations);
+            if (canViewCitations) {
+                populateCitationsBar(assistantUi.citationsBar, payload.citations);
+            }
         } else if (eventName === 'token') {
             if (payload.delta) onDelta(payload.delta);
         } else if (eventName === 'error') {

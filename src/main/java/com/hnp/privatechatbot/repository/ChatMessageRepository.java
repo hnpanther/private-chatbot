@@ -2,10 +2,12 @@ package com.hnp.privatechatbot.repository;
 
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
+import com.hnp.privatechatbot.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /** Data access for {@link ChatMessage} entities. */
@@ -28,4 +30,22 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     /** Sums all recorded completion output tokens across conversations for admin analytics. */
     @Query("SELECT COALESCE(SUM(m.outputTokens), 0) FROM ChatMessage m")
     long sumTotalOutputTokens();
+
+    /**
+     * Sums combined prompt + completion tokens consumed across a specific user's sessions since {@code since}.
+     * Note: Assistant turns record both estimated prompt tokens and completion tokens; to avoid double-counting
+     * user prompt tokens stored on USER turns, we sum outputTokens on ASSISTANT turns plus inputTokens on ASSISTANT turns
+     * (falling back to USER inputTokens only when no assistant reply exists).
+     */
+    @Query("""
+            SELECT COALESCE(SUM(
+                CASE WHEN m.role = com.hnp.privatechatbot.entity.ChatMessage.Role.ASSISTANT
+                     THEN COALESCE(m.inputTokens, 0) + COALESCE(m.outputTokens, 0)
+                     ELSE 0 END
+            ), 0)
+            FROM ChatMessage m
+            WHERE m.session.user = :user
+              AND m.createdAt >= :since
+            """)
+    long sumUserConsumedTokensSince(@Param("user") User user, @Param("since") LocalDateTime since);
 }

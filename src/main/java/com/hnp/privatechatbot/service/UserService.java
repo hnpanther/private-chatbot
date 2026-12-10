@@ -82,9 +82,15 @@ public class UserService implements UserDetailsService {
                     return new UsernameNotFoundException("User not found: " + username);
                 });
 
-        List<SimpleGrantedAuthority> authorities = user.getRoles().stream()
-                .map(role -> new SimpleGrantedAuthority(role.getName()))
-                .collect(Collectors.toList());
+        List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
+        for (Role role : user.getRoles()) {
+            authorities.add(new SimpleGrantedAuthority(role.getName()));
+            if (role.getPermissions() != null) {
+                for (var perm : role.getPermissions()) {
+                    authorities.add(new SimpleGrantedAuthority(perm.authority()));
+                }
+            }
+        }
 
         log.debug("Principal built: username={}, enabled={}, loginType={}, roles={}",
                 user.getUsername(), user.isEnabled(), user.getLoginType(), authorities);
@@ -140,6 +146,8 @@ public class UserService implements UserDetailsService {
         user.setFullName(req.getFullName());
         user.setEmail(req.getEmail());
         user.setLoginType(loginType);
+        user.setDailyTokenLimit(normalizeTokenLimit(req.getDailyTokenLimit()));
+        user.setMonthlyTokenLimit(normalizeTokenLimit(req.getMonthlyTokenLimit()));
 
         if (req.getRoleIds() != null && !req.getRoleIds().isEmpty()) {
             Set<Role> roles = req.getRoleIds().stream()
@@ -174,6 +182,8 @@ public class UserService implements UserDetailsService {
 
         user.setFullName(req.getFullName());
         user.setEmail(req.getEmail());
+        user.setDailyTokenLimit(normalizeTokenLimit(req.getDailyTokenLimit()));
+        user.setMonthlyTokenLimit(normalizeTokenLimit(req.getMonthlyTokenLimit()));
 
         if (req.getLoginType() != null) {
             user.setLoginType(normalizeLoginType(req.getLoginType()));
@@ -253,6 +263,13 @@ public class UserService implements UserDetailsService {
             throw new IllegalArgumentException("Invalid loginType: " + candidate);
         }
         return candidate;
+    }
+
+    private Long normalizeTokenLimit(Long raw) {
+        if (raw == null || raw == 0L) {
+            return null;
+        }
+        return raw < 0L ? -1L : raw;
     }
 
     private String generateRandomPlaceholderSecret() {

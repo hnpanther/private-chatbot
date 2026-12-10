@@ -277,7 +277,8 @@ public class AdminController {
 
     private boolean isFullAdmin(Authentication auth) {
         return auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority())
+                        || "PERM_ADMIN_ALL_DEPARTMENTS".equals(a.getAuthority()));
     }
 
     private Set<Department> resolveActorDepartments(Authentication auth) {

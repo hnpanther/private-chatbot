@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<!--
+  Admin External API Keys Management View (/admin/api-keys)
+  Issues SHA-256 hashed machine credentials (pck_<keyId>_<secret>) for external pgVector ingestion,
+  displaying the plaintext secret strictly once upon creation.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>کلیدهای API خارجی | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
+    <link rel="stylesheet" th:href="@{/css/style.css}">
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('api-keys')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-key" style="color:var(--brand);"></i>
+                    <span>کلیدهای دسترسی API خارجی (pgVector Ingestion)</span>
+                </h1>
+                <p class="page-subtitle">
+                    صدور کلید امن (<code class="mono">pck_...</code>) برای سامانه‌های بیرونی که فایل‌ها و قطعات امبدشده آماده را به پایگاه دانش تزریق یا حذف می‌کنند
+                </p>
+            </div>
+            <button type="button" class="pcb-btn pcb-btn-primary" onclick="window.PcbUI.openDialog('createApiKeyModal')">
+                <i class="bi bi-plus-lg"></i>
+                <span>صدور کلید API جدید</span>
+            </button>
+        </div>
+
+        <!-- One-Time Secret Reveal Card -->
+        <div th:if="${newlyCreatedToken}" class="pcb-card"
+             style="padding:1.25rem;margin-bottom:1.25rem;border:2px solid var(--success);background:var(--success-soft);">
+            <div style="display:flex;align-items:center;gap:0.5rem;font-weight:800;color:var(--success);margin-bottom:0.4rem;">
+                <i class="bi bi-shield-lock-fill"></i>
+                <span>کلید API «<span th:text="${newlyCreatedTitle}"></span>» صادر شد — هم‌اکنون کپی کنید!</span>
+            </div>
+            <p style="margin:0 0 0.7rem 0;font-size:0.81rem;color:var(--text-secondary);">
+                به دلایل امنیتی فقط هش <code>SHA-256</code> این کلید در پایگاه داده ذخیره شده است و پس از بستن این صفحه، متن کلید دیگر قابل بازیابی نخواهد بود:
+            </p>
+            <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                <code id="oneTimeApiKeyText" class="mono" dir="ltr"
+                      style="flex:1;padding:0.65rem 0.9rem;border-radius:var(--radius-md);background:var(--bg-surface);border:1px solid var(--border-default);font-size:0.86rem;word-break:break-all;"
+                      th:text="${newlyCreatedToken}"></code>
+                <button type="button" class="pcb-btn pcb-btn-primary" onclick="copyIssuedKey()">
+                    <i class="bi bi-clipboard"></i>
+                    <span>کپی کلید</span>
+                </button>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <span style="font-size:0.82rem;color:var(--text-muted);">
+                    ارسال در هدر درخواست‌ها: <code class="mono" dir="ltr">Authorization: Bearer pck_...</code> یا <code class="mono" dir="ltr">X-API-Key: pck_...</code>
+                </span>
+                <span style="font-size:0.82rem;color:var(--text-muted);">
+                    تعداد کلیدها: <strong th:text="${apiKeys != null ? apiKeys.size() : 0}">0</strong>
+                </span>
+            </div>
+
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>عنوان سرویس / کلید</th>
+                            <th>شناسه عمومی (Key ID)</th>
+                            <th>وضعیت</th>
+                            <th>ایجاد و انقضا</th>
+                            <th>آخرین استفاده</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="k : ${apiKeys}">
+                            <td>
+                                <strong th:text="${k.title}"></strong>
+                                <div style="font-size:0.75rem;color:var(--text-muted);"
+                                     th:if="${k.description != null and !k.description.isBlank()}"
+                                     th:text="${k.description}"></div>
+                            </td>
+                            <td>
+                                <code class="mono" dir="ltr" style="font-size:0.8rem;" th:text="${'pck_' + k.keyId + '_***'}"></code>
+                            </td>
+                            <td>
+                                <span th:if="${k.revokedAt != null}" class="pcb-badge pcb-badge-danger">
+                                    <i class="bi bi-slash-circle"></i> ابطال دائمی
+                                </span>
+                                <span th:if="${k.revokedAt == null and k.isExpiredAt(now)}" class="pcb-badge pcb-badge-warning">
+                                    منقضی‌شده
+                                </span>
+                                <span th:if="${k.isUsableAt(now)}" class="pcb-badge pcb-badge-success">
+                                    <span class="status-dot"></span> فعال
+                                </span>
+                                <span th:if="${k.revokedAt == null and !k.isExpiredAt(now) and !k.enabled}" class="pcb-badge pcb-badge-neutral">
+                                    موقتاً غیرفعال
+                                </span>
+                            </td>
+                            <td style="font-size:0.76rem;color:var(--text-muted);">
+                                <div th:text="${'ایجاد: ' + @shamsi.format(k.createdAt)}"></div>
+                                <div th:text="${k.expiresAt != null ? 'انقضا: ' + @shamsi.format(k.expiresAt) : 'بدون انقضا'}"></div>
+                            </td>
+                            <td style="font-size:0.76rem;color:var(--text-muted);"
+                                th:text="${k.lastUsedAt != null ? @shamsi.format(k.lastUsedAt) : 'هنوز استفاده نشده'}"></td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.35rem;" th:if="${k.revokedAt == null}">
+                                    <form th:action="@{/admin/api-keys/{id}/toggle(id=${k.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm"
+                                                th:title="${k.enabled ? 'غیرفعال کردن موقت' : 'فعال کردن مجدد'}">
+                                            <i th:class="${k.enabled ? 'bi bi-toggle-on' : 'bi bi-toggle-off'}"></i>
+                                        </button>
+                                    </form>
+                                    <form th:action="@{/admin/api-keys/{id}/revoke(id=${k.id})}" method="post" style="margin:0;"
+                                          onsubmit="return confirm('آیا از ابطال دائمی این کلید اطمینان دارید؟ کلید ابطال‌شده دیگر هرگز قابل بازگردانی نیست.')">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-sm">
+                                            <i class="bi bi-x-octagon"></i>
+                                            <span>ابطال</span>
+                                        </button>
+                                    </form>
+                                </div>
+                                <span th:if="${k.revokedAt != null}" style="font-size:0.75rem;color:var(--text-muted);">—</span>
+                            </td>
+                        </tr>
+                        <tr th:if="${apiKeys.isEmpty()}" data-empty-row>
+                            <td colspan="6" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+                                <i class="bi bi-key" style="font-size:2rem;display:block;margin-bottom:0.4rem;opacity:0.45;"></i>
+                                هنوز هیچ کلید API خارجی صادر نشده است
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Create API Key Dialog -->
+<div class="pcb-dialog-backdrop" id="createApiKeyModal">
+    <div class="pcb-dialog">
+        <form th:action="@{/admin/api-keys/create}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">صدور کلید API خارجی جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-field">
+                    <label class="pcb-label" for="apiKeyTitle">عنوان سامانه یا پایپ‌لاین خارجی *</label>
+                    <input type="text" class="pcb-input" id="apiKeyTitle" name="title"
+                           placeholder="مثال: سرویس OCR و آرشیو اسناد" required>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="apiKeyDesc">توضیحات (اختیاری)</label>
+                    <input type="text" class="pcb-input" id="apiKeyDesc" name="description"
+                           placeholder="توضیح کاربرد این کلید...">
+                </div>
+                <div class="pcb-field" style="margin-bottom:0;">
+                    <label class="pcb-label" for="apiKeyExpiry">تاریخ انقضا (اختیاری — خالی = بدون انقضا)</label>
+                    <input type="date" class="pcb-input mono" dir="ltr" id="apiKeyExpiry" name="expiresOn">
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">تولید کلید امن</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    async function copyIssuedKey() {
+        const el = document.getElementById('oneTimeApiKeyText');
+        if (!el) return;
+        const ok = await window.PcbUI.copyToClipboard(el.textContent.trim());
+        if (ok) {
+            window.PcbUI.toast('کلید API در حافظه کپی شد', 'success');
+        }
+    }
+</script>
+</body>
+</html>

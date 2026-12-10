@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<!--
+  Admin Conversation Audit & Monitoring View (/admin/chats)
+  Allows administrators and authorized auditors (PERM_ADMIN_AUDIT_CHATS) to inspect user chat sessions.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظارت بر مکالمات | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
+    <link rel="stylesheet" th:href="@{/css/style.css}">
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('chats')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-eye" style="color:var(--brand);"></i>
+                    <span>نظارت و بازبینی مکالمات</span>
+                </h1>
+                <p class="page-subtitle">مشاهده آخرین جلسات گفتگوی کاربران، چت‌بات‌های مورد استفاده و متن پیام‌ها</p>
+            </div>
+        </div>
+
+        <!-- Inspected Session Transcript Card -->
+        <div th:if="${inspectedSession != null}" class="pcb-card" style="margin-bottom:1.25rem;padding:1.2rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-subtle);padding-bottom:0.75rem;margin-bottom:1rem;">
+                <div>
+                    <strong th:text="${inspectedSession.title}"></strong>
+                    <div style="font-size:0.78rem;color:var(--text-muted);">
+                        کاربر: <span class="mono" th:text="${inspectedSession.user.username}"></span> •
+                        چت‌بات: <span th:text="${inspectedSession.chatBot.name}"></span> •
+                        واحد: <span th:text="${inspectedSession.chatBot.department.fullHierarchyName}"></span>
+                    </div>
+                </div>
+                <a th:href="@{/admin/chats}" class="pcb-btn pcb-btn-sm">بستن پیش‌نمایش</a>
+            </div>
+            <div style="max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:0.75rem;">
+                <div th:each="m : ${inspectedMessages}"
+                     style="padding:0.75rem 0.95rem;border-radius:var(--radius-md);border:1px solid var(--border-subtle);"
+                     th:styleappend="${m.role.name() == 'USER' ? 'background:var(--brand-soft);' : 'background:var(--bg-subtle);'}">
+                    <div style="display:flex;justify-content:space-between;font-size:0.74rem;color:var(--text-muted);margin-bottom:0.3rem;">
+                        <strong th:text="${m.role.name() == 'USER' ? 'کاربر' : 'دستیار'}"></strong>
+                        <span th:text="${@shamsi.format(m.createdAt)}"></span>
+                    </div>
+                    <div style="white-space:pre-wrap;font-size:0.86rem;" dir="auto" th:text="${m.content}"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
+                    <i class="bi bi-search"></i>
+                    <input type="text" id="auditChatSearchInput" class="pcb-input"
+                           placeholder="جستجوی نام کاربر، عنوان مکالمه، چت‌بات یا واحد...">
+                </div>
+                <span style="font-size:0.8rem;color:var(--text-muted);">۱۰۰ مکالمه اخیر</span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table" id="auditChatsTable">
+                    <thead>
+                        <tr>
+                            <th>عنوان مکالمه</th>
+                            <th>کاربر</th>
+                            <th>چت‌بات / واحد</th>
+                            <th>آخرین فعالیت</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="s : ${sessions}">
+                            <td><strong th:text="${s.title}"></strong></td>
+                            <td class="mono" dir="ltr" th:text="${s.user.username}"></td>
+                            <td>
+                                <span class="pcb-badge pcb-badge-brand" th:text="${s.chatBot.name}"></span>
+                                <span class="pcb-badge pcb-badge-success" th:text="${s.chatBot.department.fullHierarchyName}"></span>
+                            </td>
+                            <td style="font-size:0.78rem;color:var(--text-muted);" th:text="${@shamsi.format(s.updatedAt)}"></td>
+                            <td>
+                                <a th:href="@{/admin/chats(sessionId=${s.id})}" class="pcb-btn pcb-btn-sm">
+                                    <i class="bi bi-eye"></i>
+                                    <span>مشاهده پیام‌ها</span>
+                                </a>
+                            </td>
+                        </tr>
+                        <tr th:if="${sessions.isEmpty()}" data-empty-row>
+                            <td colspan="5" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+                                هنوز مکالمه‌ای در سامانه ثبت نشده است
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        window.PcbUI.bindTableSearch('auditChatSearchInput', 'auditChatsTable');
+    });
+</script>
+</body>
+</html>
