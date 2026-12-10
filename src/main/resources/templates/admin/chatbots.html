@@ -138,6 +138,7 @@
                                             th:data-llmprovider="${b.llmProvider != null ? b.llmProvider.name() : 'GLOBAL'}"
                                             th:data-llmbaseurl="${b.llmBaseUrl}"
                                             th:data-llmmodel="${b.llmModel}"
+                                            th:data-llmmaxtokens="${b.llmMaxTokens}"
                                             th:data-active="${b.active}"
                                             onclick="editBot(this)">
                                         <i class="bi bi-pencil-square"></i>
@@ -259,8 +260,14 @@
                         <div class="pcb-field" style="margin-bottom:0;">
                             <label class="pcb-label" for="botLlmModel">نام مدل (Model Name)</label>
                             <input type="text" class="pcb-input mono" dir="ltr" name="llmModel" id="botLlmModel"
-                                   placeholder="qwen3.5:4b  یا  Qwen/Qwen3-4B-AWQ">
+                                   placeholder="qwen3.5:4b  یا  gaunernst/gemma-3-4b-it-int4-awq">
                         </div>
+                    </div>
+                    <div class="pcb-field" style="margin-top:0.75rem;margin-bottom:0;">
+                        <label class="pcb-label" for="botLlmMaxTokens">حداکثر توکن خروجی پاسخ (Max Tokens — اختیاری)</label>
+                        <input type="number" min="1" step="1" class="pcb-input mono" dir="ltr" name="llmMaxTokens" id="botLlmMaxTokens"
+                               placeholder="خالی = خودکار بر اساس ظرفیت مدل (پیشنهادی برای vLLM)">
+                        <span class="pcb-hint">اگر خالی بماند، سرور vLLM/Ollama به صورت خودکار از کل فضای باقی‌مانده پنجره مدل (<code>max_model_len</code>) استفاده می‌کند و خطای سقف توکن رخ نمی‌دهد.</span>
                     </div>
                 </div>
 
@@ -325,6 +332,7 @@
         document.getElementById('botLlmBaseUrl').value = '';
         document.getElementById('botLlmApiKey').value = '';
         document.getElementById('botLlmModel').value = '';
+        document.getElementById('botLlmMaxTokens').value = '';
         document.getElementById('botRagEnabled').checked = true;
         document.getElementById('botThinkingEnabled').checked = true;
         document.getElementById('botActive').checked = true;
@@ -348,6 +356,7 @@
         document.getElementById('botRagKey').value          = btn.dataset.ragfilterkey || '';
         document.getElementById('botLlmBaseUrl').value      = btn.dataset.llmbaseurl || '';
         document.getElementById('botLlmModel').value        = btn.dataset.llmmodel || '';
+        document.getElementById('botLlmMaxTokens').value    = btn.dataset.llmmaxtokens || '';
         document.getElementById('botRagEnabled').checked    = btn.dataset.ragenabled !== 'false';
         document.getElementById('botThinkingEnabled').checked = btn.dataset.thinkingenabled !== 'false';
         document.getElementById('botActive').checked        = btn.dataset.active === 'true';

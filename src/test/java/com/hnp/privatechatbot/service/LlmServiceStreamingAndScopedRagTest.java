@@ -102,7 +102,7 @@ class LlmServiceStreamingAndScopedRagTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void streamChat_emitsTokenDeltasAndInjectsNoThinkWhenThinkingDisabled() {
+    void streamChat_emitsTokenDeltasAndInjectsNoThinkForQwen3OnlyWhenThinkingDisabled() {
         ChatBot bot = new ChatBot();
         bot.setId(1L);
         bot.setLlmProvider(ChatBot.LlmProvider.GLOBAL);
@@ -112,6 +112,8 @@ class LlmServiceStreamingAndScopedRagTest {
         prevAssistantWithThink.setRole(ChatMessage.Role.ASSISTANT);
         prevAssistantWithThink.setContent("<think>طولانی...</think>پاسخ کوتاه قبلی");
 
+        // 1. Qwen3 family model -> appends /no_think switch
+        ReflectionTestUtils.setField(llmService, "globalModel", "Qwen/Qwen3-4B-AWQ");
         ArgumentCaptor<List<Message>> msgCaptor = ArgumentCaptor.forClass(List.class);
         when(defaultChatClient.prompt().messages(msgCaptor.capture()).stream().content())
                 .thenReturn(Flux.just("سلام", " ", "کاربر"));
@@ -122,9 +124,50 @@ class LlmServiceStreamingAndScopedRagTest {
                 .block();
 
         assertThat(tokens).containsExactly("سلام", " ", "کاربر");
-        List<Message> sent = msgCaptor.getValue();
-        // Prior <think> block stripped from history, and /no_think appended to final prompt
-        assertThat(sent.get(1).getText()).isEqualTo("پاسخ کوتاه قبلی");
-        assertThat(sent.get(2).getText()).endsWith("/no_think");
+        List<Message> sentQwen = msgCaptor.getValue();
+        assertThat(sentQwen.get(1).getText()).isEqualTo("پاسخ کوتاه قبلی");
+        assertThat(sentQwen.get(2).getText()).endsWith("/no_think");
+
+        // 2. Non-Qwen3 model (e.g. Gemma 3 on vLLM) with blank systemPrompt -> no synthetic English SystemMessage,
+        //    orphaned unanswered USER turns in history dropped, and no /no_think suffix appended
+        ReflectionTestUtils.setField(llmService, "globalModel", "gaunernst/gemma-3-4b-it-int4-awq");
+        ChatMessage orphanedFailedUserTurn = new ChatMessage();
+        orphanedFailedUserTurn.setRole(ChatMessage.Role.USER);
+        orphanedFailedUserTurn.setContent("پیام خطاخورده قبلی");
+
+        llmService.streamChat(
+                        bot, List.of(prevAssistantWithThink, orphanedFailedUserTurn), "سوال جدید",
+                        LlmService.RagRetrievalResult.empty(), false)
+                .collectList()
+                .block();
+        List<Message> sentGemma = msgCaptor.getValue();
+        assertThat(sentGemma).hasSize(2);
+        assertThat(sentGemma.get(0).getText()).isEqualTo("پاسخ کوتاه قبلی");
+        assertThat(sentGemma.get(1).getText()).isEqualTo("سوال جدید");
+    }
+
+    @Test
+    void streamChat_repetitionLoopGuard_cutsOffRunawayRepeatedTokens() {
+        ChatBot bot = new ChatBot();
+        bot.setId(2L);
+        bot.setLlmProvider(ChatBot.LlmProvider.GLOBAL);
+        ReflectionTestUtils.setField(llmService, "globalModel", "gaunernst/gemma-3-4b-it-int4-awq");
+
+        List<String> runawayStream = new java.util.ArrayList<>();
+        runawayStream.add("سلام، چطور");
+        for (int i = 0; i < 40; i++) {
+            runawayStream.add(" و");
+        }
+        when(defaultChatClient.prompt().messages(anyList()).stream().content())
+                .thenReturn(Flux.fromIterable(runawayStream));
+
+        List<String> emitted = llmService.streamChat(
+                        bot, List.of(), "سلام", LlmService.RagRetrievalResult.empty(), false)
+                .collectList()
+                .block();
+
+        assertThat(emitted).isNotNull();
+        assertThat(emitted.size()).isLessThan(20);
+        assertThat(emitted.getFirst()).isEqualTo("سلام، چطور");
     }
 }

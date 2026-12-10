@@ -96,4 +96,12 @@ public class ChatBot {
     /** Model name to pass in the "model" field of each chat request. */
     @Column(name = "llm_model", length = 200)
     private String llmModel;
+
+    /**
+     * Optional per-chatbot maximum output tokens ({@code max_completion_tokens} / {@code num_predict}).
+     * When {@code null} or {@code <= 0}, omitted from custom OpenAI-compatible/vLLM requests so the
+     * inference server dynamically uses the remaining {@code max_model_len} window without HTTP 400 errors.
+     */
+    @Column(name = "llm_max_tokens")
+    private Integer llmMaxTokens;
 }

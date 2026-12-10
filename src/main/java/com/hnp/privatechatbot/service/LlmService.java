@@ -202,11 +202,27 @@ public class LlmService {
                 chatBot.getId(), chatBot.getLlmProvider(), allowThinking,
                 rag != null ? rag.citations().size() : 0);
 
+        java.util.concurrent.atomic.AtomicReference<StringBuilder> rollingTail =
+                new java.util.concurrent.atomic.AtomicReference<>(new StringBuilder());
+
         return client.prompt()
                 .messages(messages)
                 .stream()
                 .content()
-                .filter(delta -> delta != null && !delta.isEmpty());
+                .filter(delta -> delta != null && !delta.isEmpty())
+                .takeWhile(delta -> {
+                    StringBuilder buf = rollingTail.get();
+                    buf.append(delta);
+                    if (buf.length() > 400) {
+                        buf.delete(0, buf.length() - 400);
+                    }
+                    if (hasDegenerateTailRepetition(buf)) {
+                        log.warn("Stopped runaway token repetition loop on chatbotId={}, model={}",
+                                chatBot.getId(), resolveEffectiveModelName(chatBot));
+                        return false;
+                    }
+                    return true;
+                });
     }
 
     /**
@@ -301,14 +317,19 @@ public class LlmService {
 
         OpenAIClientImpl openAiClientImpl = new OpenAIClientImpl(clientOptions);
 
+        OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder()
+                .model(model);
+        // Omit temperature and max_completion_tokens unless explicitly configured on the chatbot so vLLM
+        // applies the model's native generation_config.json (e.g. Gemma 3 top_k=64, top_p=0.95, temp=1.0)
+        // and dynamically allocates remaining max_model_len.
+        if (chatBot.getLlmMaxTokens() != null && chatBot.getLlmMaxTokens() > 0) {
+            optionsBuilder.maxCompletionTokens(chatBot.getLlmMaxTokens());
+        }
+
         OpenAiChatModel chatModel = OpenAiChatModel.builder()
                 .openAiClient(openAiClientImpl)
                 .openAiClientAsync(openAiClientImpl.async())
-                .options(OpenAiChatOptions.builder()
-                        .model(model)
-                        .maxCompletionTokens(3000)
-                        .temperature(0.7)
-                        .build())
+                .options(optionsBuilder.build())
                 .build();
 
         return ChatClient.builder(chatModel).build();
@@ -339,12 +360,15 @@ public class LlmService {
                 .restClientBuilder(restClientBuilder)
                 .build();
 
+        OllamaChatOptions.Builder ollamaOptions = OllamaChatOptions.builder()
+                .model(model);
+        if (chatBot.getLlmMaxTokens() != null && chatBot.getLlmMaxTokens() > 0) {
+            ollamaOptions.numPredict(chatBot.getLlmMaxTokens());
+        }
+
         OllamaChatModel chatModel = OllamaChatModel.builder()
                 .ollamaApi(ollamaApi)
-                .options(OllamaChatOptions.builder()
-                        .model(model)
-                        .temperature(0.7)
-                        .build())
+                .options(ollamaOptions.build())
                 .build();
 
         return ChatClient.builder(chatModel).build();
@@ -573,8 +597,13 @@ public class LlmService {
     }
 
     /**
-     * Assembles the full message list sent to the LLM:
-     * {@code [SystemMessage] -> [history turns] -> [current UserMessage]}.
+     * Assembles the full message list sent to the LLM while enforcing:
+     * <ul>
+     *   <li>No unsolicited English {@code SystemMessage} when {@code systemPrompt} and {@code ragContext} are empty
+     *       (prevents prompt-distribution shift on compact quantized models such as Gemma 3 4B AWQ).</li>
+     *   <li>Strict {@code USER <-> ASSISTANT} alternation across history (drops orphaned {@code USER} turns left
+     *       behind by any earlier failed/aborted request so strict Jinja chat templates in vLLM never break).</li>
+     * </ul>
      */
     private List<Message> buildMessages(ChatBot chatBot,
                                         List<ChatMessage> history,
@@ -583,32 +612,127 @@ public class LlmService {
                                         boolean allowThinking) {
         List<Message> messages = new ArrayList<>();
 
-        StringBuilder systemPrompt = new StringBuilder();
+        boolean qwen3Family = isQwen3Model(chatBot);
+        boolean reasoningFamily = qwen3Family || isReasoningModel(chatBot);
+
+        List<String> systemSections = new ArrayList<>(3);
         if (chatBot.getSystemPrompt() != null && !chatBot.getSystemPrompt().isBlank()) {
-            systemPrompt.append(chatBot.getSystemPrompt());
-        } else {
-            systemPrompt.append("You are a helpful enterprise assistant. Respond accurately and clearly in the same language the user writes in.");
+            systemSections.add(chatBot.getSystemPrompt().trim());
         }
         if (ragContext != null && !ragContext.isBlank()) {
-            systemPrompt.append("\n\nRelevant organizational knowledge base context:\n").append(ragContext);
+            systemSections.add("Relevant organizational knowledge base context:\n" + ragContext);
         }
-        if (!allowThinking) {
-            systemPrompt.append("\n\nRespond directly and concisely without internal reasoning blocks or <think> tags. /no_think");
+        if (!allowThinking && reasoningFamily) {
+            systemSections.add(qwen3Family
+                    ? "Respond directly and concisely without internal reasoning blocks or <think> tags. /no_think"
+                    : "Respond directly and concisely without internal reasoning blocks or <think> tags.");
         }
 
-        messages.add(new SystemMessage(systemPrompt.toString()));
+        if (!systemSections.isEmpty()) {
+            messages.add(new SystemMessage(String.join("\n\n", systemSections)));
+        }
 
+        // Sanitize history to guarantee strict USER -> ASSISTANT alternation and drop orphaned USER turns
+        // that never received an assistant reply (for example after a previous 400/timeout error).
+        List<Message> sanitizedHistory = new ArrayList<>();
         for (ChatMessage msg : history) {
             if (msg.getRole() == ChatMessage.Role.USER) {
-                messages.add(new UserMessage(msg.getContent()));
+                String text = msg.getContent() != null ? msg.getContent().trim() : "";
+                if (text.isEmpty()) continue;
+                if (!sanitizedHistory.isEmpty() && sanitizedHistory.getLast() instanceof UserMessage) {
+                    // Replace unanswered earlier user message with the newer one
+                    sanitizedHistory.set(sanitizedHistory.size() - 1, new UserMessage(text));
+                } else {
+                    sanitizedHistory.add(new UserMessage(text));
+                }
             } else if (msg.getRole() == ChatMessage.Role.ASSISTANT) {
-                messages.add(new AssistantMessage(stripThinkBlocksFromHistory(msg.getContent())));
+                String cleaned = stripThinkBlocksFromHistory(msg.getContent()).trim();
+                if (cleaned.isEmpty()) continue;
+                if (!sanitizedHistory.isEmpty() && sanitizedHistory.getLast() instanceof AssistantMessage) {
+                    sanitizedHistory.set(sanitizedHistory.size() - 1, new AssistantMessage(cleaned));
+                } else {
+                    sanitizedHistory.add(new AssistantMessage(cleaned));
+                }
             }
         }
+        // Ensure history does not end with an unanswered UserMessage right before the current UserMessage
+        while (!sanitizedHistory.isEmpty() && sanitizedHistory.getLast() instanceof UserMessage) {
+            sanitizedHistory.removeLast();
+        }
+        messages.addAll(sanitizedHistory);
 
-        String finalUserPrompt = allowThinking ? userMessage : userMessage + " /no_think";
+        String finalUserPrompt = (!allowThinking && qwen3Family) ? userMessage + " /no_think" : userMessage;
         messages.add(new UserMessage(finalUserPrompt));
         return messages;
+    }
+
+    private String resolveEffectiveModelName(ChatBot chatBot) {
+        if (chatBot.getLlmProvider() == null) {
+            return globalModel;
+        }
+        return switch (chatBot.getLlmProvider()) {
+            case OPENAI_COMPATIBLE -> nonBlank(chatBot.getLlmModel(), globalModel);
+            case OLLAMA            -> nonBlank(chatBot.getLlmModel(), globalOllamaModel);
+            default                -> globalModel;
+        };
+    }
+
+    /** Detects Qwen3 family models that understand the {@code /no_think} tokenizer control switch. */
+    private boolean isQwen3Model(ChatBot chatBot) {
+        String effectiveModel = resolveEffectiveModelName(chatBot);
+        return effectiveModel != null && effectiveModel.toLowerCase(java.util.Locale.ROOT).contains("qwen3");
+    }
+
+    /** Detects reasoning/chain-of-thought model families that emit {@code <think>} blocks. */
+    private boolean isReasoningModel(ChatBot chatBot) {
+        String effectiveModel = resolveEffectiveModelName(chatBot);
+        if (effectiveModel == null) {
+            return false;
+        }
+        String lower = effectiveModel.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("qwen3") || lower.contains("deepseek-r1") || lower.contains("-r1") || lower.contains("qwq");
+    }
+
+    /**
+     * Detects degenerate token repetition loops (e.g. {@code " و و و و و و..."} produced by FP16 AWQ overflow)
+     * when a non-whitespace unit of 1..12 characters repeats at least 15 times consecutively at the tail.
+     */
+    static boolean hasDegenerateTailRepetition(CharSequence tail) {
+        int len = tail.length();
+        if (len < 30) {
+            return false;
+        }
+        for (int unitLen = 1; unitLen <= 12 && unitLen * 15 <= len; unitLen++) {
+            int startOfLastUnit = len - unitLen;
+            boolean hasNonWhitespace = false;
+            for (int k = 0; k < unitLen; k++) {
+                if (!Character.isWhitespace(tail.charAt(startOfLastUnit + k))) {
+                    hasNonWhitespace = true;
+                    break;
+                }
+            }
+            if (!hasNonWhitespace) {
+                continue;
+            }
+            int repeats = 1;
+            for (int pos = len - 2 * unitLen; pos >= 0 && repeats < 15; pos -= unitLen) {
+                boolean match = true;
+                for (int k = 0; k < unitLen; k++) {
+                    if (tail.charAt(pos + k) != tail.charAt(startOfLastUnit + k)) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (!match) {
+                    break;
+                }
+                repeats++;
+            }
+            if (repeats >= 15) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
