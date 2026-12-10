@@ -3,32 +3,38 @@ package com.hnp.privatechatbot.controller;
 import com.hnp.privatechatbot.dto.UserCreateRequest;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.Department;
+import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.RoleRepository;
 import com.hnp.privatechatbot.security.LoginAttempts;
 import com.hnp.privatechatbot.service.AdminService;
 import com.hnp.privatechatbot.service.UserService;
-import com.hnp.privatechatbot.repository.RoleRepository;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Admin panel controller — all routes require ROLE_ADMIN (enforced in SecurityConfig).
+ * Admin panel controller managing system overview, users, departments, and chatbots.
  *
- * Handles CRUD for:
- * - Users           (/admin/users)
- * - Departments     (/admin/departments)
- * - Chatbots        (/admin/chatbots)
- *
- * Dashboard aggregation is at GET /admin.
+ * <p>Role boundaries (enforced by {@code SecurityConfig} and verified per-department here):
+ * <ul>
+ *   <li>{@code ROLE_ADMIN} — Unrestricted access to users, departments, chatbots, and documents.</li>
+ *   <li>{@code ROLE_DEPT_ADMIN} — Scoped access to the dashboard, chatbots, and RAG documents
+ *       belonging strictly to their assigned departments.</li>
+ * </ul>
  */
 @Controller
 @RequestMapping("/admin")
@@ -41,7 +47,7 @@ public class AdminController {
     private final RoleRepository roleRepository;
     private final LoginAttempts loginAttempts;
 
-    /** Renders the admin overview dashboard with system-wide entity counters. */
+    /** Renders the admin overview dashboard with system-wide counters and token usage metrics. */
     @GetMapping
     public String dashboard(Model model) {
         log.debug("GET /admin (dashboard)");
@@ -49,7 +55,7 @@ public class AdminController {
         return "admin/dashboard";
     }
 
-    // ── Users ─────────────────────────────────────────────────────────────────
+    // ── Users (ROLE_ADMIN only) ───────────────────────────────────────────────
 
     /** Renders the user management table along with assignable roles, departments, and active lockouts. */
     @GetMapping("/users")
@@ -125,7 +131,7 @@ public class AdminController {
         return "redirect:/admin/users";
     }
 
-    // ── Departments ───────────────────────────────────────────────────────────
+    // ── Departments (ROLE_ADMIN only) ─────────────────────────────────────────
 
     /** Renders the organizational departments management table. */
     @GetMapping("/departments")
@@ -136,12 +142,20 @@ public class AdminController {
         return "admin/departments";
     }
 
-    /** Creates or updates an organizational department. */
+    /** Creates or updates an organizational department with an optional parent department. */
     @PostMapping("/departments/save")
-    public String saveDepartment(@ModelAttribute Department department, RedirectAttributes ra) {
-        log.info("POST /admin/departments/save: id={}, name={}", department.getId(), department.getName());
+    public String saveDepartment(@ModelAttribute Department department,
+                                 @RequestParam(required = false) Long parentId,
+                                 RedirectAttributes ra) {
+        log.info("POST /admin/departments/save: id={}, name={}, parentId={}",
+                department.getId(), department.getName(), parentId);
         try {
-            adminService.saveDepartment(department);
+            if (parentId == null) {
+                department.setParent(null);
+                adminService.saveDepartment(department);
+            } else {
+                adminService.saveDepartment(department, parentId);
+            }
             ra.addFlashAttribute("success", "اطلاعات واحد سازمانی با موفقیت ذخیره شد");
         } catch (Exception e) {
             log.warn("Error saving department name={}: {}", department.getName(), e.getMessage());
@@ -164,34 +178,50 @@ public class AdminController {
         return "redirect:/admin/departments";
     }
 
-    // ── ChatBots ──────────────────────────────────────────────────────────────
+    // ── ChatBots (ROLE_ADMIN + scoped ROLE_DEPT_ADMIN) ────────────────────────
 
-    /** Renders the chatbots management view along with available departments. */
+    /** Renders the chatbots management view scoped to the administrator's permitted departments. */
     @GetMapping("/chatbots")
-    public String chatbots(Model model) {
+    public String chatbots(Authentication authentication, Model model) {
         log.debug("GET /admin/chatbots");
-        model.addAttribute("chatbots", adminService.getAllChatBots());
-        model.addAttribute("departments", adminService.getAllDepartments());
+        if (isFullAdmin(authentication)) {
+            model.addAttribute("chatbots", adminService.getAllChatBots());
+            model.addAttribute("departments", adminService.getAllDepartments());
+        } else {
+            Set<Department> allowedDepts = resolveActorDepartments(authentication);
+            model.addAttribute("chatbots", adminService.getChatBotsForDepartments(allowedDepts));
+            model.addAttribute("departments", new ArrayList<>(allowedDepts));
+        }
         model.addAttribute("newBot", new ChatBot());
         return "admin/chatbots";
     }
 
-    /** Creates or updates a chatbot and evicts its cached LLM client instance. */
+    /** Creates or updates a chatbot within the caller's authorized departments and evicts its cached LLM client. */
     @PostMapping("/chatbots/save")
     public String saveChatBot(@ModelAttribute ChatBot chatBot,
                               @RequestParam Long departmentId,
+                              Authentication authentication,
                               RedirectAttributes ra) {
         log.info("POST /admin/chatbots/save: id={}, name={}, departmentId={}, provider={}",
                 chatBot.getId(), chatBot.getName(), departmentId, chatBot.getLlmProvider());
         try {
-            Department dept = adminService.getAllDepartments().stream()
+            boolean fullAdmin = isFullAdmin(authentication);
+            List<Department> candidateDepts = fullAdmin
+                    ? adminService.getAllDepartments()
+                    : new ArrayList<>(resolveActorDepartments(authentication));
+
+            Department dept = candidateDepts.stream()
                     .filter(d -> d.getId().equals(departmentId))
                     .findFirst()
-                    .orElseThrow();
+                    .orElseThrow(() -> new AccessDeniedException("شما مجوز مدیریت این واحد سازمانی را ندارید"));
+
+            if (!fullAdmin && chatBot.getId() != null) {
+                verifyDeptAdminOwnsChatBot(chatBot.getId(), candidateDepts);
+            }
+
             chatBot.setDepartment(dept);
 
-            // When editing: retain the stored API key if the form field was left blank
-            // to avoid accidentally clearing a previously configured key.
+            // Retain previously stored API key when editing if the password input was left blank
             if (chatBot.getId() != null
                     && (chatBot.getLlmApiKey() == null || chatBot.getLlmApiKey().isBlank())) {
                 adminService.getChatBotById(chatBot.getId())
@@ -201,6 +231,8 @@ public class AdminController {
 
             adminService.saveChatBot(chatBot);
             ra.addFlashAttribute("success", "تنظیمات چت‌بات با موفقیت ذخیره شد");
+        } catch (AccessDeniedException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("Error saving chatbot name={}: {}", chatBot.getName(), e.getMessage());
             ra.addFlashAttribute("error", e.getMessage());
@@ -210,8 +242,13 @@ public class AdminController {
 
     /** Toggles whether a chatbot is active and visible to users. */
     @PostMapping("/chatbots/{id}/toggle")
-    public String toggleChatBot(@PathVariable Long id, RedirectAttributes ra) {
+    public String toggleChatBot(@PathVariable Long id,
+                                Authentication authentication,
+                                RedirectAttributes ra) {
         log.info("POST /admin/chatbots/{}/toggle", id);
+        if (!isFullAdmin(authentication)) {
+            verifyDeptAdminOwnsChatBot(id, resolveActorDepartments(authentication));
+        }
         adminService.toggleChatBotActive(id);
         ra.addFlashAttribute("success", "وضعیت فعال‌سازی چت‌بات تغییر کرد");
         return "redirect:/admin/chatbots";
@@ -219,8 +256,13 @@ public class AdminController {
 
     /** Deletes a chatbot along with its associated chat sessions and messages. */
     @PostMapping("/chatbots/{id}/delete")
-    public String deleteChatBot(@PathVariable Long id, RedirectAttributes ra) {
+    public String deleteChatBot(@PathVariable Long id,
+                                Authentication authentication,
+                                RedirectAttributes ra) {
         log.info("POST /admin/chatbots/{}/delete", id);
+        if (!isFullAdmin(authentication)) {
+            verifyDeptAdminOwnsChatBot(id, resolveActorDepartments(authentication));
+        }
         try {
             adminService.deleteChatBot(id);
             ra.addFlashAttribute("success", "چت‌بات با موفقیت حذف شد");
@@ -229,5 +271,33 @@ public class AdminController {
             ra.addFlashAttribute("error", "حذف چت‌بات انجام نشد: " + e.getMessage());
         }
         return "redirect:/admin/chatbots";
+    }
+
+    // ── Authorization Helpers ─────────────────────────────────────────────────
+
+    private boolean isFullAdmin(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
+
+    private Set<Department> resolveActorDepartments(Authentication auth) {
+        if (auth == null || auth.getName() == null) {
+            return Collections.emptySet();
+        }
+        User actor = userService.findByUsername(auth.getName());
+        if (actor == null || actor.getDepartments() == null || actor.getDepartments().isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<Department> expanded = adminService.expandDepartmentsWithDescendants(actor.getDepartments());
+        return expanded != null && !expanded.isEmpty() ? expanded : actor.getDepartments();
+    }
+
+    private void verifyDeptAdminOwnsChatBot(Long chatbotId, java.util.Collection<Department> allowedDepts) {
+        Set<Long> allowedIds = allowedDepts.stream().map(Department::getId).collect(Collectors.toSet());
+        ChatBot existing = adminService.getChatBotById(chatbotId)
+                .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
+        if (existing.getDepartment() == null || !allowedIds.contains(existing.getDepartment().getId())) {
+            throw new AccessDeniedException("شما مجوز مدیریت چت‌بات خارج از واحد سازمانی خود را ندارید");
+        }
     }
 }

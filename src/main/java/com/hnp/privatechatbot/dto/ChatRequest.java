@@ -19,4 +19,10 @@ public class ChatRequest {
 
     @NotBlank
     private String message;
+
+    /**
+     * Optional per-turn override for reasoning/thinking mode.
+     * When null, the chatbot's default {@code thinkingEnabled} setting is used.
+     */
+    private Boolean thinkingEnabled;
 }

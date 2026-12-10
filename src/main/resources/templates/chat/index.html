@@ -1,70 +1,70 @@
 <!DOCTYPE html>
 <!--
-  Main Three-Panel Chat Workspace:
-    1. Right Sidebar  — Accessible chatbots directory with live search filter
-    2. Middle Sidebar — Persistent conversation sessions for the selected chatbot
-    3. Main Pane      — Message stream (with offline Markdown, <think> reasoning, and copyable code) + composer
+  Main Three-Pane Enterprise Chat Workspace (100% Offline Bespoke RTL Design System):
+    1. Right Pane  — Accessible chatbots directory with live search
+    2. Middle Pane — Conversation sessions with Pin/Unpin, Rename, Search, and Delete
+    3. Main Pane   — Real-time SSE token streaming, Stop Generating, per-turn Thinking toggle,
+                     grounded RAG Source Citations with snippet preview, Regenerate, and Markdown Export
 -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org"
       xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title th:text="${selectedBot != null ? selectedBot.name + ' | دستیار هوشمند' : 'دستیار هوشمند سازمانی'}">دستیار هوشمند سازمانی</title>
+    <title th:text="${selectedBot != null ? selectedBot.name + ' | دستیار هوشمند سازمانی' : 'دستیار هوشمند سازمانی'}">دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
     <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
     <link rel="stylesheet" th:href="@{/css/style.css}">
 </head>
-<body class="chat-layout">
+<body class="workspace-body">
 
-<!-- Top Application Navbar -->
 <div th:replace="~{fragments/navbar :: navbar}"></div>
 
-<!-- Backdrop used when mobile/tablet drawers are open -->
-<div id="mobileBackdrop" class="mobile-backdrop" onclick="closeMobileDrawers()"></div>
+<!-- Mobile Drawer Backdrop -->
+<div id="mobileBackdrop" class="ws-mobile-backdrop" onclick="closeMobileDrawers()"></div>
 
-<div class="chat-container d-flex">
+<div class="workspace-shell">
 
-    <!-- ==================== Panel 1: Chatbots Directory Sidebar ==================== -->
-    <aside id="chatbotSidebar" class="chatbot-sidebar d-flex flex-column">
-        <div class="p-3 border-bottom">
-            <div class="d-flex align-items-center justify-content-between mb-2">
-                <h6 class="mb-0 fw-bold d-flex align-items-center gap-2">
-                    <i class="bi bi-robot text-primary"></i>
+    <!-- ==================== Panel 1: Chatbots Directory ==================== -->
+    <aside id="chatbotSidebar" class="ws-bots-panel">
+        <div class="ws-panel-header">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.55rem;">
+                <span style="font-weight:700;font-size:0.86rem;display:flex;align-items:center;gap:0.4rem;">
+                    <i class="bi bi-robot" style="color:var(--brand);"></i>
                     <span>چت‌بات‌های در دسترس</span>
-                </h6>
-                <span class="badge rounded-pill bg-primary-subtle text-primary"
-                      th:text="${chatBots != null ? chatBots.size() : 0}">0</span>
+                </span>
+                <span class="pcb-badge pcb-badge-brand" th:text="${chatBots != null ? chatBots.size() : 0}">0</span>
             </div>
-            <!-- Live client-side chatbot filter -->
-            <div class="sidebar-search-wrap" th:if="${chatBots != null and !chatBots.isEmpty()}">
+            <div class="search-box" th:if="${chatBots != null and !chatBots.isEmpty()}">
                 <i class="bi bi-search"></i>
-                <input type="text" id="botSearchInput" class="form-control form-control-sm sidebar-search-input"
-                       placeholder="جستجوی چت‌بات یا واحد...">
+                <input type="text" id="botSearchInput" class="pcb-input" style="padding-top:0.36rem;padding-bottom:0.36rem;font-size:0.8rem;"
+                       placeholder="فیلتر چت‌بات یا واحد...">
             </div>
         </div>
 
-        <div class="overflow-auto flex-grow-1 p-2" id="chatbotListContainer">
-            <!-- Empty state when user's departments have no active chatbots -->
-            <div th:if="${chatBots == null or chatBots.isEmpty()}" class="text-center text-muted p-4 mt-3">
-                <i class="bi bi-inbox fs-2 d-block mb-2 opacity-50"></i>
-                <small class="d-block">هیچ چت‌بات فعالی برای واحد شما تعریف نشده است.</small>
+        <div class="ws-panel-scroll" id="chatbotListContainer">
+            <div th:if="${chatBots == null or chatBots.isEmpty()}" style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);">
+                <i class="bi bi-inbox" style="font-size:1.8rem;display:block;margin-bottom:0.4rem;opacity:0.45;"></i>
+                <small>هیچ چت‌بات فعالی برای واحد سازمانی شما تعریف نشده است.</small>
             </div>
 
-            <!-- Chatbot list items -->
-            <div th:each="bot : ${chatBots}" class="bot-list-entry mb-1">
+            <div th:each="bot : ${chatBots}" class="bot-list-entry">
                 <a th:href="@{/chat/{id}(id=${bot.id})}"
                    th:classappend="${selectedBot != null and selectedBot.id == bot.id} ? 'active' : ''"
-                   class="chatbot-item d-flex align-items-center gap-2 text-decoration-none">
-                    <div class="chatbot-icon-box">
-                        <i th:class="${bot.icon ?: 'bi bi-robot'}" class="fs-5"></i>
+                   class="bot-nav-item"
+                   data-cmd-nav
+                   th:data-cmd-label="${bot.name}"
+                   th:data-cmd-sub="${bot.department.name}"
+                   th:data-cmd-icon="${bot.icon ?: 'bi bi-robot'}">
+                    <div class="bot-nav-icon">
+                        <i th:class="${bot.icon ?: 'bi bi-robot'}"></i>
                     </div>
-                    <div class="flex-grow-1 overflow-hidden">
-                        <div class="fw-semibold text-truncate small" th:text="${bot.name}"></div>
-                        <div class="bot-dept-label text-truncate d-flex align-items-center gap-1">
-                            <i class="bi bi-building" style="font-size: 0.68rem;"></i>
-                            <span th:text="${bot.department.name}"></span>
+                    <div style="min-width:0;flex:1;">
+                        <div style="font-weight:700;font-size:0.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                             th:text="${bot.name}"></div>
+                        <div style="font-size:0.72rem;color:var(--text-muted);display:flex;align-items:center;gap:0.3rem;">
+                            <i class="bi bi-building"></i>
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" th:text="${bot.department.fullHierarchyName}"></span>
                         </div>
                     </div>
                 </a>
@@ -72,274 +72,358 @@
         </div>
     </aside>
 
-    <!-- ==================== Panel 2 & 3: Main Chat Area ==================== -->
-    <main class="flex-grow-1 d-flex flex-column overflow-hidden">
-
-        <!-- Welcome / Landing view when no chatbot is selected -->
-        <div th:if="${selectedBot == null}" class="d-flex flex-column align-items-center justify-content-center h-100 p-4 text-center">
-            <div class="empty-state-icon mb-3">
+    <!-- ==================== Landing Empty State (No Bot Selected) ==================== -->
+    <main th:if="${selectedBot == null}" class="ws-chat-main" style="justify-content:center;">
+        <div class="empty-hero">
+            <div class="empty-hero-icon">
                 <i class="bi bi-chat-square-quote"></i>
             </div>
-            <h5 class="fw-bold mb-2">به محیط گفتگوی هوشمند خوش آمدید</h5>
-            <p class="text-muted small mb-4" style="max-width: 420px;">
-                برای شروع پرسش‌وپاسخ و استفاده از پایگاه دانش سازمانی، یکی از چت‌بات‌های تخصصی واحد خود را از فهرست سمت راست انتخاب کنید.
+            <h2 style="margin:0 0 0.35rem 0;font-size:1.18rem;font-weight:800;">به فضای گفتگوی هوشمند سازمانی خوش آمدید</h2>
+            <p style="margin:0 0 1.2rem 0;max-width:440px;font-size:0.86rem;color:var(--text-muted);">
+                یکی از دستیارهای تخصصی واحد خود را از ستون سمت راست انتخاب کنید یا با کلیدهای <kbd class="kbd-badge">Ctrl K</kbd> در مکالمات قبلی جستجو نمایید.
             </p>
-            <button type="button" class="btn btn-primary btn-sm d-md-none px-3 py-2 rounded-3"
-                    onclick="toggleDrawer('chatbotSidebar')">
-                <i class="bi bi-list me-1"></i> مشاهده فهرست چت‌بات‌ها
+            <button type="button" class="pcb-btn pcb-btn-primary mobile-only" onclick="toggleDrawer('chatbotSidebar')">
+                <i class="bi bi-robot"></i>
+                <span>مشاهده فهرست چت‌بات‌ها</span>
             </button>
         </div>
-
-        <!-- Active Chatbot Workspace -->
-        <div th:if="${selectedBot != null}" class="d-flex h-100 overflow-hidden">
-
-            <!-- Panel 2: Conversation Sessions History Sidebar -->
-            <aside id="sessionSidebar" class="session-sidebar d-flex flex-column">
-                <div class="p-3 border-bottom d-flex align-items-center justify-content-between gap-2">
-                    <span class="fw-bold small d-flex align-items-center gap-1">
-                        <i class="bi bi-clock-history text-primary"></i>
-                        <span>تاریخچه مکالمات</span>
-                    </span>
-                    <button class="btn btn-sm btn-primary rounded-3 d-inline-flex align-items-center gap-1 px-2 py-1"
-                            th:data-botid="${selectedBot.id}"
-                            onclick="newSession(this.dataset.botid)"
-                            title="شروع مکالمه جدید">
-                        <i class="bi bi-plus-lg"></i>
-                        <span style="font-size: 0.78rem;">جدید</span>
-                    </button>
-                </div>
-
-                <div class="overflow-auto flex-grow-1 p-2" id="sessionListContainer">
-                    <div id="emptySessionsHint" th:if="${sessions == null or sessions.isEmpty()}"
-                         class="text-center text-muted p-4">
-                        <i class="bi bi-chat-left-dots d-block fs-4 mb-1 opacity-50"></i>
-                        <small>هنوز مکالمه‌ای ثبت نشده است</small>
-                    </div>
-
-                    <!-- Existing sessions sorted by most recent update -->
-                    <div th:each="s : ${sessions}" class="session-item-row d-flex align-items-center gap-1 mb-1">
-                        <a th:href="@{/chat/{botId}(botId=${selectedBot.id}, sessionId=${s.id})}"
-                           th:classappend="${activeSession != null and activeSession.id == s.id} ? 'active' : ''"
-                           class="session-item flex-grow-1 d-flex align-items-start gap-2 text-decoration-none overflow-hidden">
-                            <i class="bi bi-chat-text mt-1 flex-shrink-0 small opacity-75"></i>
-                            <div class="overflow-hidden">
-                                <div class="text-truncate small fw-medium" th:text="${s.title}"></div>
-                                <div class="text-muted" style="font-size: 0.66rem;"
-                                     th:text="${@shamsi.format(s.updatedAt)}"></div>
-                            </div>
-                        </a>
-                        <!-- Ownership-checked delete action using Thymeleaf data-* attributes -->
-                        <button class="btn btn-sm btn-outline-danger border-0 session-delete-btn flex-shrink-0 p-0"
-                                th:data-sessionid="${s.id}"
-                                th:data-botid="${selectedBot.id}"
-                                th:data-isactive="${activeSession != null and activeSession.id == s.id}"
-                                onclick="deleteSession(this)"
-                                title="حذف مکالمه">
-                            <i class="bi bi-trash3 small"></i>
-                        </button>
-                    </div>
-                </div>
-            </aside>
-
-            <!-- Panel 3: Messages Stream & Composer -->
-            <section class="flex-grow-1 d-flex flex-column overflow-hidden">
-
-                <!-- Selected Chatbot Header -->
-                <header class="chat-pane-header d-flex align-items-center justify-content-between gap-2">
-                    <div class="d-flex align-items-center gap-2 overflow-hidden">
-                        <!-- Mobile drawer buttons -->
-                        <button type="button" class="btn btn-sm btn-outline-secondary d-md-none"
-                                onclick="toggleDrawer('chatbotSidebar')" title="فهرست چت‌بات‌ها">
-                            <i class="bi bi-robot"></i>
-                        </button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary d-lg-none"
-                                onclick="toggleDrawer('sessionSidebar')" title="تاریخچه مکالمات">
-                            <i class="bi bi-clock-history"></i>
-                        </button>
-
-                        <div class="message-avatar message-avatar-ai">
-                            <i th:class="${selectedBot.icon ?: 'bi bi-robot'}"></i>
-                        </div>
-                        <div class="overflow-hidden">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="fw-bold text-truncate" th:text="${selectedBot.name}"></span>
-                                <span class="status-dot-online" title="آماده پاسخ‌گویی"></span>
-                            </div>
-                            <div class="text-muted text-truncate" style="font-size: 0.76rem;">
-                                <span th:text="${selectedBot.department.name}"></span>
-                                <span th:if="${selectedBot.description != null and !selectedBot.description.isBlank()}"
-                                      th:text="' • ' + ${selectedBot.description}"></span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <button type="button" class="btn btn-sm btn-outline-primary rounded-3 flex-shrink-0 d-none d-sm-inline-flex align-items-center gap-1"
-                            th:data-botid="${selectedBot.id}"
-                            onclick="newSession(this.dataset.botid)">
-                        <i class="bi bi-plus-circle"></i>
-                        <span>گفتگوی تازه</span>
-                    </button>
-                </header>
-
-                <!-- Scrollable Messages Stream -->
-                <div class="messages-area flex-grow-1 overflow-auto p-3 p-md-4" id="messagesArea">
-                    <div class="messages-inner" id="messagesInner">
-
-                        <!-- Starter Empty State when starting a fresh session -->
-                        <div id="emptyConversationPlaceholder" th:if="${activeSession == null}"
-                             class="text-center py-5 my-3">
-                            <div class="empty-state-icon mb-3">
-                                <i th:class="${selectedBot.icon ?: 'bi bi-robot'}"></i>
-                            </div>
-                            <h5 class="fw-bold mb-1" th:text="${selectedBot.name}"></h5>
-                            <p class="text-muted small mb-4"
-                               th:text="${selectedBot.description != null and !selectedBot.description.isBlank() ? selectedBot.description : 'سوال خود را بپرسید تا بر اساس دانش سازمانی پاسخ داده شود.'}">
-                            </p>
-                            <!-- Quick starter prompt chips -->
-                            <div class="d-flex flex-wrap justify-content-center gap-2 mx-auto" style="max-width: 560px;">
-                                <button type="button" class="prompt-chip"
-                                        data-prompt="لطفاً توانایی‌ها و موضوعاتی که می‌توانی در آن‌ها به من کمک کنی را معرفی کن."
-                                        onclick="fillStarterPrompt(this)">
-                                    <i class="bi bi-stars text-primary me-1"></i> معرفی قابلیت‌های این دستیار
-                                </button>
-                                <button type="button" class="prompt-chip"
-                                        data-prompt="بر اساس مستندات این واحد، مهم‌ترین نکات و ضوابط کلیدی را خلاصه کن."
-                                        onclick="fillStarterPrompt(this)">
-                                    <i class="bi bi-journal-text text-primary me-1"></i> مرور ضوابط و مستندات واحد
-                                </button>
-                                <button type="button" class="prompt-chip"
-                                        data-prompt="یک پیش‌نویس نامه اداری رسمی و خلاصه در مورد موضوع زیر بنویس: "
-                                        onclick="fillStarterPrompt(this)">
-                                    <i class="bi bi-pen text-primary me-1"></i> نگارش متن یا نامه اداری
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Server-Rendered Conversation History -->
-                        <div th:if="${messages != null}">
-                            <div th:each="msg : ${messages}"
-                                 th:class="${msg.role.name() == 'USER'} ? 'message user-message d-flex justify-content-end align-items-end mb-3' : 'message ai-message d-flex justify-content-start align-items-end mb-3'">
-
-                                <!-- User Avatar (left edge in RTL) -->
-                                <div th:if="${msg.role.name() == 'USER'}" class="me-2 flex-shrink-0">
-                                    <div class="message-avatar message-avatar-user">
-                                        <i class="bi bi-person"></i>
-                                    </div>
-                                </div>
-
-                                <!-- Message Bubble & Metadata -->
-                                <div class="message-content-col d-flex flex-column"
-                                     th:classappend="${msg.role.name() == 'USER'} ? 'align-items-end' : 'align-items-start'">
-                                    <div class="message-bubble"
-                                         th:attr="data-role=${msg.role.name()}"
-                                         th:text="${msg.content}"></div>
-                                    <div class="message-meta">
-                                        <small class="message-time" th:text="${@shamsi.format(msg.createdAt)}"></small>
-                                        <button th:if="${msg.role.name() == 'ASSISTANT'}"
-                                                type="button" class="msg-action-btn"
-                                                th:data-raw-msg="${msg.content}"
-                                                onclick="window.PcbUI.copyMessageBubble(this)"
-                                                title="کپی متن پاسخ">
-                                            <i class="bi bi-clipboard"></i>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <!-- Assistant Avatar (right edge in RTL) -->
-                                <div th:if="${msg.role.name() == 'ASSISTANT'}" class="ms-2 flex-shrink-0">
-                                    <div class="message-avatar message-avatar-ai">
-                                        <i th:class="${selectedBot.icon ?: 'bi bi-robot'}"></i>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Animated Typing Indicator -->
-                        <div id="typingIndicator" class="message ai-message d-flex justify-content-start align-items-end mb-3 d-none">
-                            <div class="message-content-col d-flex flex-column align-items-start">
-                                <div class="message-bubble typing-dots py-3 px-3">
-                                    <span></span><span></span><span></span>
-                                </div>
-                            </div>
-                            <div class="ms-2 flex-shrink-0">
-                                <div class="message-avatar message-avatar-ai">
-                                    <i th:class="${selectedBot.icon ?: 'bi bi-robot'}"></i>
-                                </div>
-                            </div>
-                        </div>
-
-                    </div>
-                </div>
-
-                <!-- Message Composer Bar -->
-                <footer class="input-area" th:if="${selectedBot != null}">
-                    <div class="composer-box">
-                        <div class="composer-shell">
-                            <textarea class="form-control composer-textarea" id="userInput" rows="1"
-                                      placeholder="پیام خود را اینجا بنویسید..."></textarea>
-                            <button class="btn btn-primary composer-send-btn" id="sendBtn" type="button"
-                                    title="ارسال پیام">
-                                <i class="bi bi-send-fill" id="sendBtnIcon"></i>
-                            </button>
-                        </div>
-                        <div class="d-flex justify-content-between align-items-center mt-1 px-2">
-                            <small class="text-muted" style="font-size: 0.72rem;">
-                                <kbd class="bg-transparent text-muted border px-1">Enter</kbd> ارسال •
-                                <kbd class="bg-transparent text-muted border px-1">Shift + Enter</kbd> خط جدید
-                            </small>
-                            <small class="text-muted" style="font-size: 0.72rem;">
-                                پاسخ‌ها توسط هوش مصنوعی تولید می‌شوند؛ موارد حساس را بازبینی کنید.
-                            </small>
-                        </div>
-                    </div>
-                </footer>
-
-            </section>
-        </div>
     </main>
+
+    <!-- ==================== Panel 2: Conversation History Sidebar ==================== -->
+    <aside th:if="${selectedBot != null}" id="sessionSidebar" class="ws-sessions-panel">
+        <div class="ws-panel-header">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;margin-bottom:0.55rem;">
+                <span style="font-weight:700;font-size:0.84rem;display:flex;align-items:center;gap:0.35rem;">
+                    <i class="bi bi-clock-history" style="color:var(--brand);"></i>
+                    <span>تاریخچه مکالمات</span>
+                </span>
+                <button type="button" class="pcb-btn pcb-btn-primary pcb-btn-sm"
+                        th:data-botid="${selectedBot.id}"
+                        onclick="newSession(this.dataset.botid)"
+                        title="شروع مکالمه جدید">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>جدید</span>
+                </button>
+            </div>
+            <!-- Live Conversation History Search -->
+            <div class="search-box">
+                <i class="bi bi-search"></i>
+                <input type="text" id="sessionSearchInput" class="pcb-input"
+                       style="padding-top:0.34rem;padding-bottom:0.34rem;font-size:0.79rem;background:var(--bg-surface);"
+                       placeholder="جستجو در عنوان یا متن پیام‌ها...">
+            </div>
+        </div>
+
+        <div class="ws-panel-scroll" id="sessionListContainer">
+            <div id="emptySessionsHint" th:if="${sessions == null or sessions.isEmpty()}"
+                 style="text-align:center;padding:2.2rem 0.75rem;color:var(--text-muted);">
+                <i class="bi bi-chat-left-dots" style="font-size:1.5rem;display:block;margin-bottom:0.35rem;opacity:0.45;"></i>
+                <small>هنوز مکالمه‌ای ثبت نشده است</small>
+            </div>
+
+            <div th:each="s : ${sessions}"
+                 class="session-row"
+                 th:classappend="${(activeSession != null and activeSession.id == s.id ? 'active ' : '') + (s.pinned ? 'pinned' : '')}"
+                 th:data-session-row="${s.id}">
+                <a th:href="@{/chat/{botId}(botId=${selectedBot.id}, sessionId=${s.id})}" class="session-link">
+                    <i th:class="${s.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-chat-text'}"
+                       style="margin-top:3px;font-size:0.78rem;flex-shrink:0;"
+                       th:styleappend="${s.pinned ? 'color:var(--brand);' : ''}"></i>
+                    <div style="min-width:0;flex:1;">
+                        <div class="session-title-text" th:data-session-title="${s.id}" th:text="${s.title}"></div>
+                        <div class="session-date-text" th:text="${@shamsi.format(s.updatedAt)}"></div>
+                    </div>
+                </a>
+                <div class="session-actions">
+                    <button type="button" class="session-act-btn session-pin-btn"
+                            th:classappend="${s.pinned ? 'pinned-on' : ''}"
+                            th:data-sessionid="${s.id}"
+                            onclick="togglePinSession(this)"
+                            title="سنجاق کردن مکالمه">
+                        <i th:class="${s.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-pin-angle'}"></i>
+                    </button>
+                    <button type="button" class="session-act-btn"
+                            th:data-sessionid="${s.id}"
+                            th:data-title="${s.title}"
+                            onclick="openRenameSessionDialog(this)"
+                            title="تغییر نام مکالمه">
+                        <i class="bi bi-pencil"></i>
+                    </button>
+                    <button type="button" class="session-act-btn danger"
+                            th:data-sessionid="${s.id}"
+                            th:data-botid="${selectedBot.id}"
+                            th:data-isactive="${activeSession != null and activeSession.id == s.id}"
+                            onclick="deleteSession(this)"
+                            title="حذف مکالمه">
+                        <i class="bi bi-trash3"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- ==================== Panel 3: Active Chat Stream & Composer ==================== -->
+    <section th:if="${selectedBot != null}" class="ws-chat-main">
+
+        <!-- Chat Header -->
+        <header class="ws-chat-header">
+            <div style="display:flex;align-items:center;gap:0.65rem;min-width:0;">
+                <button type="button" class="pcb-btn pcb-btn-icon sm mobile-only"
+                        onclick="toggleDrawer('chatbotSidebar')" title="فهرست چت‌بات‌ها">
+                    <i class="bi bi-robot"></i>
+                </button>
+                <button type="button" class="pcb-btn pcb-btn-icon sm mobile-only"
+                        onclick="toggleDrawer('sessionSidebar')" title="تاریخچه مکالمات">
+                    <i class="bi bi-clock-history"></i>
+                </button>
+
+                <div class="turn-avatar ai">
+                    <i th:class="${selectedBot.icon ?: 'bi bi-robot'}"></i>
+                </div>
+                <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:0.45rem;">
+                        <strong style="font-size:0.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                                th:text="${selectedBot.name}"></strong>
+                        <span class="pcb-badge pcb-badge-info" th:if="${selectedBot.ragEnabled}" style="font-size:0.68rem;">
+                            <i class="bi bi-database-check"></i> RAG
+                        </span>
+                    </div>
+                    <div style="font-size:0.75rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                        <span th:text="${selectedBot.department.fullHierarchyName}"></span>
+                        <span th:if="${selectedBot.description != null and !selectedBot.description.isBlank()}"
+                              th:text="' • ' + ${selectedBot.description}"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:0.4rem;flex-shrink:0;">
+                <!-- Export & Print Actions (shown when a session is active) -->
+                <a id="exportSessionBtn"
+                   th:href="${activeSession != null ? '/api/chat/session/' + activeSession.id + '/export' : '#'}"
+                   th:style="${activeSession != null ? '' : 'display:none;'}"
+                   class="pcb-btn pcb-btn-sm" title="دانلود متن کامل مکالمه با فرمت Markdown">
+                    <i class="bi bi-download"></i>
+                    <span class="desktop-only">خروجی MD</span>
+                </a>
+                <button type="button" class="pcb-btn pcb-btn-sm desktop-only" onclick="window.print()" title="چاپ مکالمه">
+                    <i class="bi bi-printer"></i>
+                </button>
+                <button type="button" class="pcb-btn pcb-btn-sm"
+                        th:data-botid="${selectedBot.id}"
+                        onclick="newSession(this.dataset.botid)">
+                    <i class="bi bi-plus-circle"></i>
+                    <span class="desktop-only">گفتگوی تازه</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Scrollable Messages Stream -->
+        <div class="ws-messages-viewport" id="messagesArea">
+            <div class="ws-messages-stream" id="messagesInner">
+
+                <!-- Empty Starter View -->
+                <div id="emptyConversationPlaceholder" th:if="${activeSession == null}" class="empty-hero">
+                    <div class="empty-hero-icon">
+                        <i th:class="${selectedBot.icon ?: 'bi bi-robot'}"></i>
+                    </div>
+                    <h2 style="margin:0 0 0.3rem 0;font-size:1.12rem;font-weight:800;" th:text="${selectedBot.name}"></h2>
+                    <p style="margin:0;max-width:460px;font-size:0.84rem;color:var(--text-muted);"
+                       th:text="${selectedBot.description != null and !selectedBot.description.isBlank() ? selectedBot.description : 'سوال خود را بپرسید تا پاسخ به صورت زنده (استریم کلمه‌به‌کلمه) و مستند به پایگاه دانش واحد تولید شود.'}">
+                    </p>
+                    <div class="starter-chips">
+                        <button type="button" class="starter-chip"
+                                data-prompt="لطفاً توانایی‌ها و حوزه‌های تخصصی که می‌توانی در آن‌ها به من کمک کنی را معرفی کن."
+                                onclick="fillStarterPrompt(this)">
+                            <i class="bi bi-stars" style="color:var(--brand);"></i> معرفی قابلیت‌های دستیار
+                        </button>
+                        <button type="button" class="starter-chip"
+                                data-prompt="بر اساس مستندات بارگذاری‌شده برای این چت‌بات، مهم‌ترین ضوابط و نکات کلیدی را خلاصه کن."
+                                onclick="fillStarterPrompt(this)">
+                            <i class="bi bi-journal-richtext" style="color:var(--brand);"></i> خلاصه‌سازی اسناد پایگاه دانش
+                        </button>
+                        <button type="button" class="starter-chip"
+                                data-prompt="یک پیش‌نویس نامه اداری رسمی و دقیق درباره موضوع زیر تنظیم کن: "
+                                onclick="fillStarterPrompt(this)">
+                            <i class="bi bi-pen" style="color:var(--brand);"></i> تنظیم پیش‌نویس نامه اداری
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Server-Rendered Conversation History -->
+                <div th:if="${messages != null}">
+                    <div th:each="msg, mStat : ${messages}"
+                         th:class="${msg.role.name() == 'USER'} ? 'turn-row user' : 'turn-row ai'"
+                         th:data-msg-role="${msg.role.name()}">
+
+                        <div th:class="${msg.role.name() == 'USER'} ? 'turn-avatar user' : 'turn-avatar ai'">
+                            <i th:class="${msg.role.name() == 'USER' ? 'bi bi-person' : (selectedBot.icon ?: 'bi bi-robot')}"></i>
+                        </div>
+
+                        <div class="turn-body-col">
+                            <div class="turn-bubble"
+                                 th:attr="data-role=${msg.role.name()},dir=${msg.role.name() == 'USER' ? 'auto' : null}"
+                                 th:text="${msg.content}"></div>
+
+                            <!-- Grounded RAG Citations Container (hydrated on DOMContentLoaded if ragSources present) -->
+                            <div th:if="${msg.role.name() == 'ASSISTANT' and msg.ragSources != null and !msg.ragSources.isBlank()}"
+                                 class="rag-citations-bar"
+                                 th:data-citations-json="${msg.ragSources}"></div>
+
+                            <div class="turn-meta">
+                                <span class="turn-time" th:text="${@shamsi.format(msg.createdAt)}"></span>
+                                <button th:if="${msg.role.name() == 'ASSISTANT'}"
+                                        type="button" class="turn-action-btn"
+                                        th:data-raw-msg="${msg.content}"
+                                        onclick="window.PcbUI.copyMessageBubble(this)"
+                                        title="کپی متن پاسخ">
+                                    <i class="bi bi-clipboard"></i>
+                                    <span>کپی</span>
+                                </button>
+                                <button th:if="${msg.role.name() == 'ASSISTANT' and mStat.last}"
+                                        type="button" class="turn-action-btn regenerate-btn"
+                                        onclick="regenerateLastReply()"
+                                        title="تولید مجدد آخرین پاسخ">
+                                    <i class="bi bi-arrow-clockwise"></i>
+                                    <span>بازتولید</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Composer Footer -->
+        <footer class="ws-composer-wrap">
+            <div class="ws-composer-inner">
+                <div class="composer-card">
+                    <div class="composer-row">
+                        <textarea class="composer-input" id="userInput" rows="1" dir="auto"
+                                  placeholder="پیام خود را بنویسید..."></textarea>
+                        <button class="send-stop-btn" id="sendStopBtn" type="button" title="ارسال پیام">
+                            <i class="bi bi-send-fill" id="sendStopIcon"></i>
+                        </button>
+                    </div>
+                    <div class="composer-toolbar">
+                        <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                            <!-- Per-Turn Reasoning / Thinking Toggle -->
+                            <button type="button" id="thinkingToggleBtn"
+                                    class="thinking-pill-toggle"
+                                    th:classappend="${selectedBot.thinkingEnabled ? 'on' : ''}"
+                                    onclick="toggleThinkingMode()"
+                                    title="فعال یا غیرفعال کردن استدلال عمیق مدل برای پاسخ سریع‌تر">
+                                <i class="bi bi-cpu"></i>
+                                <span id="thinkingToggleLabel"
+                                      th:text="${selectedBot.thinkingEnabled ? 'استدلال عمیق: روشن' : 'پاسخ سریع (بدون استدلال)'}"></span>
+                            </button>
+                            <span style="font-size:0.72rem;color:var(--text-muted);" class="desktop-only">
+                                <kbd class="kbd-badge">Enter</kbd> ارسال • <kbd class="kbd-badge">Shift+Enter</kbd> خط جدید
+                            </span>
+                        </div>
+                        <span style="font-size:0.72rem;color:var(--text-muted);" id="streamingStatusHint">
+                            آماده دریافت پیام
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </footer>
+
+    </section>
 </div>
 
-<script th:src="@{/webjars/bootstrap/5.3.9/dist/js/bootstrap.bundle.min.js}"></script>
+<!-- Inline Session Rename Dialog -->
+<div class="pcb-dialog-backdrop" id="renameSessionModal">
+    <div class="pcb-dialog" style="max-width:440px;">
+        <form onsubmit="submitRenameSession(event)">
+            <input type="hidden" id="renameSessionId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">تغییر عنوان مکالمه</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-field" style="margin-bottom:0;">
+                    <label class="pcb-label" for="renameSessionTitleInput">عنوان جدید</label>
+                    <input type="text" id="renameSessionTitleInput" class="pcb-input" maxlength="120" required>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره عنوان</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
-    // Server-provided context variables
-    const selectedBotId   = /*[[${selectedBot?.id}]]*/ null;
-    const selectedBotIcon = /*[[${selectedBot?.icon ?: 'bi bi-robot'}]]*/ 'bi bi-robot';
-    const activeSessionId = /*[[${activeSession?.id}]]*/ null;
-    const csrfToken       = /*[[${_csrf.token}]]*/ '';
-    const csrfHeader      = /*[[${_csrf.headerName}]]*/ 'X-XSRF-TOKEN';
+    const selectedBotId      = /*[[${selectedBot?.id}]]*/ null;
+    const selectedBotIcon    = /*[[${selectedBot?.icon ?: 'bi bi-robot'}]]*/ 'bi bi-robot';
+    const activeSessionId    = /*[[${activeSession?.id}]]*/ null;
+    const defaultThinking    = /*[[${selectedBot != null ? selectedBot.thinkingEnabled : true}]]*/ true;
+    const csrfToken          = /*[[${_csrf.token}]]*/ '';
+    const csrfHeader         = /*[[${_csrf.headerName}]]*/ 'X-XSRF-TOKEN';
 
-    let currentSessionId = activeSessionId;
+    let currentSessionId     = activeSessionId;
+    let thinkingEnabledState = defaultThinking;
+    let activeAbortCtrl      = null;
+    let lastUserPromptText   = '';
 
-    /** Scrolls the message viewport smoothly to the latest turn. */
-    function scrollToBottom() {
+    function scrollToBottom(force) {
         const area = document.getElementById('messagesArea');
-        if (area) area.scrollTop = area.scrollHeight;
+        if (!area) return;
+        const nearBottom = (area.scrollHeight - area.scrollTop - area.clientHeight) < 160;
+        if (force || nearBottom) {
+            area.scrollTop = area.scrollHeight;
+        }
     }
 
-    /** Formats a JS Date object into Solar Hijri (Shamsi) with Persian digits. */
     function toShamsi(date) {
         const gy = date.getFullYear(), gm = date.getMonth() + 1, gd = date.getDate();
-        const gdn = [0,31,59,90,120,151,181,212,243,273,304,334];
-        const jdn = [0,31,62,93,124,155,186,216,246,276,306,337];
-        const gy2 = gm > 2 ? gy + 1 : gy;
-        let dayNo = 365*(gy-1600) + Math.floor((gy2-1601)/4) - Math.floor((gy2-1)/100) + Math.floor((gy2+299)/400)
-                    + gdn[gm-1] + gd - 1;
-        if (gm > 2 && ((gy%4===0 && gy%100!==0) || gy%400===0)) dayNo++;
-        let jDay = dayNo - 79;
-        const np = Math.floor(jDay / 12053); jDay %= 12053;
-        let jy = 979 + 33*np + 4*Math.floor(jDay/1461); jDay %= 1461;
-        if (jDay >= 366) { jy += Math.floor((jDay-1)/365); jDay = (jDay-1)%365; }
+        const gDays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        const jDays = [31, 31, 31, 31, 31, 31, 30, 30, 30, 30, 30, 29];
+        const gyOffset = gy - 1600;
+        const gmOffset = gm - 1;
+        const gdOffset = gd - 1;
+
+        let gDayNo = 365 * gyOffset
+            + Math.floor((gyOffset + 3) / 4)
+            - Math.floor((gyOffset + 99) / 100)
+            + Math.floor((gyOffset + 399) / 400);
+        for (let i = 0; i < gmOffset; i++) gDayNo += gDays[i];
+        if (gmOffset > 1 && ((gy % 4 === 0 && gy % 100 !== 0) || (gy % 400 === 0))) gDayNo++;
+        gDayNo += gdOffset;
+
+        let jDayNo = gDayNo - 79;
+        const jNp = Math.floor(jDayNo / 12053);
+        jDayNo %= 12053;
+
+        let jy = 979 + 33 * jNp + 4 * Math.floor(jDayNo / 1461);
+        jDayNo %= 1461;
+        if (jDayNo >= 366) {
+            jy += Math.floor((jDayNo - 1) / 365);
+            jDayNo = (jDayNo - 1) % 365;
+        }
         let jm = 0;
-        while (jm < 11 && jDay >= jdn[jm+1]) jm++;
-        const jd = jDay - jdn[jm] + 1;
-        const h = String(date.getHours()).padStart(2,'0');
-        const mi = String(date.getMinutes()).padStart(2,'0');
-        const raw = `${jy}/${String(jm+1).padStart(2,'0')}/${String(jd).padStart(2,'0')} - ${h}:${mi}`;
+        while (jm < 11 && jDayNo >= jDays[jm]) {
+            jDayNo -= jDays[jm];
+            jm++;
+        }
+        const jd = jDayNo + 1;
+        const h = String(date.getHours()).padStart(2, '0');
+        const mi = String(date.getMinutes()).padStart(2, '0');
+        const raw = `${jy}/${String(jm + 1).padStart(2, '0')}/${String(jd).padStart(2, '0')} - ${h}:${mi}`;
         return raw.replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
     }
 
-    /** Populates the composer textarea from a starter suggestion chip. */
+    function toggleThinkingMode() {
+        thinkingEnabledState = !thinkingEnabledState;
+        const btn = document.getElementById('thinkingToggleBtn');
+        const lbl = document.getElementById('thinkingToggleLabel');
+        if (btn) btn.classList.toggle('on', thinkingEnabledState);
+        if (lbl) lbl.textContent = thinkingEnabledState ? 'استدلال عمیق: روشن' : 'پاسخ سریع (بدون استدلال)';
+    }
+
     function fillStarterPrompt(chip) {
         const input = document.getElementById('userInput');
         if (!input) return;
@@ -348,7 +432,6 @@
         input.focus();
     }
 
-    /** Controls mobile/tablet slide-out sidebars. */
     function toggleDrawer(drawerId) {
         const el = document.getElementById(drawerId);
         const backdrop = document.getElementById('mobileBackdrop');
@@ -367,131 +450,341 @@
         document.getElementById('mobileBackdrop')?.classList.remove('show');
     }
 
-    /** Appends a user or assistant message bubble into the active stream. */
-    function appendMessage(role, content) {
-        document.getElementById('emptyConversationPlaceholder')?.remove();
+    /** Renders interactive grounded RAG citation pills + expandable snippet drawer beneath an AI message. */
+    function populateCitationsBar(container, citations) {
+        if (!container || !Array.isArray(citations) || citations.length === 0) return;
+        container.innerHTML = '';
 
-        const inner = document.getElementById('messagesInner');
-        const isUser = role === 'USER';
-        const timeStr = toShamsi(new Date());
-        const div = document.createElement('div');
-        div.className = `message ${isUser ? 'user-message d-flex justify-content-end' : 'ai-message d-flex justify-content-start'} align-items-end mb-3`;
+        const pillsWrap = document.createElement('div');
+        pillsWrap.className = 'rag-citations-pills';
 
-        const renderedBody = isUser
-            ? window.PcbUI.escapeHtml(content)
-            : window.PcbUI.renderMarkdown(content);
+        const label = document.createElement('span');
+        label.style.cssText = 'font-size:0.72rem;color:var(--text-muted);font-weight:600;';
+        label.innerHTML = '<i class="bi bi-journal-bookmark-fill" style="color:var(--brand);"></i> منابع:';
+        pillsWrap.appendChild(label);
 
-        div.innerHTML = `
-            ${isUser ? `<div class="me-2 flex-shrink-0"><div class="message-avatar message-avatar-user"><i class="bi bi-person"></i></div></div>` : ''}
-            <div class="message-content-col d-flex flex-column ${isUser ? 'align-items-end' : 'align-items-start'}">
-                <div class="message-bubble">${renderedBody}</div>
-                <div class="message-meta">
-                    <small class="message-time">${timeStr}</small>
-                    ${!isUser ? `<button type="button" class="msg-action-btn" title="کپی متن پاسخ"><i class="bi bi-clipboard"></i></button>` : ''}
-                </div>
-            </div>
-            ${!isUser ? `<div class="ms-2 flex-shrink-0"><div class="message-avatar message-avatar-ai"><i class="${window.PcbUI.escapeHtml(selectedBotIcon)}"></i></div></div>` : ''}
-        `;
+        const previewBox = document.createElement('div');
+        previewBox.className = 'rag-citation-preview';
+        previewBox.setAttribute('dir', 'auto');
 
-        if (!isUser) {
-            const copyBtn = div.querySelector('.msg-action-btn');
-            if (copyBtn) {
-                copyBtn.setAttribute('data-raw-msg', content);
-                copyBtn.addEventListener('click', () => window.PcbUI.copyMessageBubble(copyBtn));
-            }
-        }
+        citations.forEach((cit) => {
+            const pill = document.createElement('button');
+            pill.type = 'button';
+            pill.className = 'rag-citation-pill';
+            const locText = cit.location ? ` • ${cit.location}` : '';
+            pill.innerHTML = `<i class="bi bi-file-earmark-text"></i><span>${window.PcbUI.escapeHtml(cit.source + locText)}</span>`;
+            pill.addEventListener('click', () => {
+                const wasActive = pill.classList.contains('active');
+                pillsWrap.querySelectorAll('.rag-citation-pill').forEach(p => p.classList.remove('active'));
+                if (wasActive) {
+                    previewBox.classList.remove('open');
+                } else {
+                    pill.classList.add('active');
+                    previewBox.textContent = cit.snippet || 'بخشی از سند بازیابی‌شده در پایگاه دانش';
+                    previewBox.classList.add('open');
+                }
+            });
+            pillsWrap.appendChild(pill);
+        });
 
-        inner.insertBefore(div, document.getElementById('typingIndicator'));
-        scrollToBottom();
+        container.appendChild(pillsWrap);
+        container.appendChild(previewBox);
     }
 
-    /** Prepends a newly created session entry to the Sessions sidebar without reloading. */
+    function appendUserTurn(text) {
+        document.getElementById('emptyConversationPlaceholder')?.remove();
+        const inner = document.getElementById('messagesInner');
+        const row = document.createElement('div');
+        row.className = 'turn-row user';
+        row.setAttribute('data-msg-role', 'USER');
+        row.innerHTML = `
+            <div class="turn-avatar user"><i class="bi bi-person"></i></div>
+            <div class="turn-body-col">
+                <div class="turn-bubble" dir="auto">${window.PcbUI.escapeHtml(text)}</div>
+                <div class="turn-meta"><span class="turn-time">${toShamsi(new Date())}</span></div>
+            </div>
+        `;
+        inner.appendChild(row);
+        scrollToBottom(true);
+    }
+
+    function createStreamingAssistantTurn() {
+        document.getElementById('emptyConversationPlaceholder')?.remove();
+        // Remove previous regenerate buttons so only the latest reply carries it
+        document.querySelectorAll('.regenerate-btn').forEach(b => b.remove());
+
+        const inner = document.getElementById('messagesInner');
+        const row = document.createElement('div');
+        row.className = 'turn-row ai';
+        row.setAttribute('data-msg-role', 'ASSISTANT');
+        const timeStr = toShamsi(new Date());
+        row.innerHTML = `
+            <div class="turn-avatar ai"><i class="${window.PcbUI.escapeHtml(selectedBotIcon)}"></i></div>
+            <div class="turn-body-col" style="width:100%;">
+                <div class="turn-bubble streaming"><span style="color:var(--text-muted);font-size:0.84rem;">در حال تولید پاسخ...</span></div>
+                <div class="rag-citations-bar"></div>
+                <div class="turn-meta">
+                    <span class="turn-time">${timeStr}</span>
+                    <button type="button" class="turn-action-btn copy-btn" style="display:none;" title="کپی متن پاسخ">
+                        <i class="bi bi-clipboard"></i><span>کپی</span>
+                    </button>
+                    <button type="button" class="turn-action-btn regenerate-btn" style="display:none;" onclick="regenerateLastReply()" title="تولید مجدد پاسخ">
+                        <i class="bi bi-arrow-clockwise"></i><span>بازتولید</span>
+                    </button>
+                </div>
+            </div>
+        `;
+        inner.appendChild(row);
+        scrollToBottom(true);
+        return {
+            row,
+            bubble: row.querySelector('.turn-bubble'),
+            citationsBar: row.querySelector('.rag-citations-bar'),
+            copyBtn: row.querySelector('.copy-btn'),
+            regenBtn: row.querySelector('.regenerate-btn')
+        };
+    }
+
     function insertNewSessionInSidebar(sessionId, title) {
         const container = document.getElementById('sessionListContainer');
         if (!container) return;
         document.getElementById('emptySessionsHint')?.remove();
-
-        // Remove active highlight from older session links
-        container.querySelectorAll('.session-item.active').forEach(el => el.classList.remove('active'));
+        container.querySelectorAll('.session-row.active').forEach(el => el.classList.remove('active'));
 
         const row = document.createElement('div');
-        row.className = 'session-item-row d-flex align-items-center gap-1 mb-1';
-        const timeStr = toShamsi(new Date());
+        row.className = 'session-row active';
+        row.setAttribute('data-session-row', sessionId);
         row.innerHTML = `
-            <a href="/chat/${selectedBotId}?sessionId=${sessionId}"
-               class="session-item active flex-grow-1 d-flex align-items-start gap-2 text-decoration-none overflow-hidden">
-                <i class="bi bi-chat-text mt-1 flex-shrink-0 small opacity-75"></i>
-                <div class="overflow-hidden">
-                    <div class="text-truncate small fw-medium">${window.PcbUI.escapeHtml(title || 'مکالمه جدید')}</div>
-                    <div class="text-muted" style="font-size: 0.66rem;">${timeStr}</div>
+            <a href="/chat/${selectedBotId}?sessionId=${sessionId}" class="session-link">
+                <i class="bi bi-chat-text" style="margin-top:3px;font-size:0.78rem;flex-shrink:0;"></i>
+                <div style="min-width:0;flex:1;">
+                    <div class="session-title-text" data-session-title="${sessionId}">${window.PcbUI.escapeHtml(title || 'مکالمه جدید')}</div>
+                    <div class="session-date-text">${toShamsi(new Date())}</div>
                 </div>
             </a>
-            <button class="btn btn-sm btn-outline-danger border-0 session-delete-btn flex-shrink-0 p-0"
-                    data-sessionid="${sessionId}"
-                    data-botid="${selectedBotId}"
-                    data-isactive="true"
-                    onclick="deleteSession(this)"
-                    title="حذف مکالمه">
-                <i class="bi bi-trash3 small"></i>
-            </button>
+            <div class="session-actions">
+                <button type="button" class="session-act-btn session-pin-btn" data-sessionid="${sessionId}" onclick="togglePinSession(this)" title="سنجاق کردن">
+                    <i class="bi bi-pin-angle"></i>
+                </button>
+                <button type="button" class="session-act-btn" data-sessionid="${sessionId}" data-title="${window.PcbUI.escapeHtml(title || '')}" onclick="openRenameSessionDialog(this)" title="تغییر نام">
+                    <i class="bi bi-pencil"></i>
+                </button>
+                <button type="button" class="session-act-btn danger" data-sessionid="${sessionId}" data-botid="${selectedBotId}" data-isactive="true" onclick="deleteSession(this)" title="حذف">
+                    <i class="bi bi-trash3"></i>
+                </button>
+            </div>
         `;
         container.prepend(row);
+
+        const exportBtn = document.getElementById('exportSessionBtn');
+        if (exportBtn) {
+            exportBtn.href = `/api/chat/session/${sessionId}/export`;
+            exportBtn.style.display = '';
+        }
     }
 
-    /** Dispatches the user message to POST /api/chat/send and renders the assistant reply. */
-    async function sendMessage() {
-        const input = document.getElementById('userInput');
-        const sendBtn = document.getElementById('sendBtn');
-        const sendBtnIcon = document.getElementById('sendBtnIcon');
-        const text = input.value.trim();
-        if (!text || !selectedBotId || sendBtn.disabled) return;
+    function setStreamingUiState(streaming) {
+        const btn = document.getElementById('sendStopBtn');
+        const icon = document.getElementById('sendStopIcon');
+        const status = document.getElementById('streamingStatusHint');
+        if (!btn || !icon) return;
+        if (streaming) {
+            btn.classList.add('stopping');
+            btn.title = 'توقف تولید پاسخ';
+            icon.className = 'bi bi-stop-fill';
+            if (status) status.textContent = 'در حال دریافت جریان توکن‌ها...';
+        } else {
+            btn.classList.remove('stopping');
+            btn.title = 'ارسال پیام';
+            icon.className = 'bi bi-send-fill';
+            if (status) status.textContent = 'آماده دریافت پیام';
+        }
+    }
 
-        input.value = '';
-        input.style.height = 'auto';
-        appendMessage('USER', text);
+    /** Streams tokens in real time from POST /api/chat/stream using fetch + ReadableStream + AbortController. */
+    async function startStreamRequest(messageText, isRegenerate) {
+        if (!selectedBotId || activeAbortCtrl) return;
 
-        document.getElementById('typingIndicator').classList.remove('d-none');
-        sendBtn.disabled = true;
-        if (sendBtnIcon) sendBtnIcon.className = 'spinner-border spinner-border-sm';
-        scrollToBottom();
+        lastUserPromptText = messageText;
+        if (!isRegenerate) {
+            appendUserTurn(messageText);
+        }
+
+        const assistantUi = createStreamingAssistantTurn();
+        activeAbortCtrl = new AbortController();
+        setStreamingUiState(true);
+
+        let fullText = '';
+        let renderScheduled = false;
+
+        const scheduleMarkdownRender = (isLive) => {
+            if (renderScheduled && isLive) return;
+            renderScheduled = true;
+            requestAnimationFrame(() => {
+                renderScheduled = false;
+                assistantUi.bubble.innerHTML = window.PcbUI.renderMarkdown(fullText, isLive);
+                scrollToBottom(false);
+            });
+        };
 
         try {
-            const res = await fetch('/api/chat/send', {
+            const url = `/api/chat/stream${isRegenerate ? '?regenerate=true' : ''}`;
+            const res = await fetch(url, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    'Accept': 'text/event-stream',
                     [csrfHeader]: csrfToken
                 },
                 body: JSON.stringify({
                     chatbotId: selectedBotId,
                     sessionId: currentSessionId,
-                    message: text
-                })
+                    message: messageText,
+                    thinkingEnabled: thinkingEnabledState
+                }),
+                signal: activeAbortCtrl.signal
             });
-            const data = await res.json();
-            document.getElementById('typingIndicator').classList.add('d-none');
 
-            if (data.success) {
-                if (!currentSessionId && data.sessionId) {
-                    currentSessionId = data.sessionId;
-                    history.replaceState(null, '', `/chat/${selectedBotId}?sessionId=${data.sessionId}`);
-                    insertNewSessionInSidebar(data.sessionId, data.sessionTitle || text.substring(0, 60));
-                }
-                appendMessage('ASSISTANT', data.answer);
-            } else {
-                appendMessage('ASSISTANT', '❌ **خطا:** ' + (data.errorMessage || 'پاسخی از سرویس دریافت نشد.'));
+            if (!res.ok) {
+                let errMsg = 'خطا در ارتباط با سرویس هوش مصنوعی';
+                try {
+                    const errJson = await res.json();
+                    if (errJson.errorMessage) errMsg = errJson.errorMessage;
+                } catch (e) {}
+                throw new Error(errMsg);
             }
-        } catch (e) {
-            document.getElementById('typingIndicator').classList.add('d-none');
-            appendMessage('ASSISTANT', '❌ **خطا در ارتباط با سرور.** لطفاً اتصال شبکه داخلی را بررسی کنید.');
+
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
+
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+
+                let boundary;
+                while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+                    const rawEvent = buffer.substring(0, boundary);
+                    buffer = buffer.substring(boundary + 2);
+                    handleSseFrame(rawEvent, assistantUi, (delta) => {
+                        fullText += delta;
+                        scheduleMarkdownRender(true);
+                    }, (errText) => {
+                        fullText += `\n\n❌ **خطا:** ${errText}`;
+                        scheduleMarkdownRender(false);
+                    });
+                }
+            }
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                if (!fullText) {
+                    fullText = '⏹ *تولید پاسخ توسط کاربر متوقف شد.*';
+                }
+                window.PcbUI.toast('تولید پاسخ متوقف شد', 'info');
+            } else {
+                fullText = fullText
+                    ? fullText + `\n\n❌ **خطا:** ${err.message}`
+                    : `❌ **خطا:** ${err.message || 'ارتباط با سرور قطع شد.'}`;
+            }
         } finally {
-            sendBtn.disabled = false;
-            if (sendBtnIcon) sendBtnIcon.className = 'bi bi-send-fill';
-            input.focus();
+            activeAbortCtrl = null;
+            setStreamingUiState(false);
+            assistantUi.bubble.classList.remove('streaming');
+            assistantUi.bubble.innerHTML = window.PcbUI.renderMarkdown(fullText || 'پاسخی دریافت نشد.', false);
+
+            if (fullText) {
+                assistantUi.copyBtn.style.display = '';
+                assistantUi.copyBtn.setAttribute('data-raw-msg', fullText);
+                assistantUi.copyBtn.addEventListener('click', () => window.PcbUI.copyMessageBubble(assistantUi.copyBtn));
+            }
+            if (currentSessionId) {
+                assistantUi.regenBtn.style.display = '';
+            }
+            scrollToBottom(false);
+            document.getElementById('userInput')?.focus();
         }
     }
 
-    /** Navigates to a clean conversation state for the given chatbot. */
+    function handleSseFrame(frameText, assistantUi, onDelta, onError) {
+        const lines = frameText.split(/\r?\n/);
+        let eventName = 'message';
+        const dataLines = [];
+
+        for (const line of lines) {
+            if (line.startsWith('event:')) {
+                eventName = line.substring(6).trim();
+            } else if (line.startsWith('data:')) {
+                dataLines.push(line.substring(5).trim());
+            }
+        }
+        if (dataLines.length === 0) return;
+
+        let payload;
+        try {
+            payload = JSON.parse(dataLines.join('\n'));
+        } catch (e) {
+            return;
+        }
+
+        if (eventName === 'meta') {
+            if (!currentSessionId && payload.sessionId) {
+                currentSessionId = payload.sessionId;
+                history.replaceState(null, '', `/chat/${selectedBotId}?sessionId=${payload.sessionId}`);
+                insertNewSessionInSidebar(payload.sessionId, payload.sessionTitle);
+            } else if (payload.sessionId) {
+                // Refresh existing session timestamp in the sidebar and float to top of unpinned list
+                const existingRow = document.querySelector(`[data-session-row="${payload.sessionId}"]`);
+                if (existingRow) {
+                    const dateEl = existingRow.querySelector('.session-date-text');
+                    if (dateEl) dateEl.textContent = toShamsi(new Date());
+                    if (!existingRow.classList.contains('pinned') && existingRow.parentElement) {
+                        const firstUnpinned = existingRow.parentElement.querySelector('.session-row:not(.pinned)');
+                        if (firstUnpinned && firstUnpinned !== existingRow) {
+                            existingRow.parentElement.insertBefore(existingRow, firstUnpinned);
+                        }
+                    }
+                }
+            }
+        } else if (eventName === 'citations') {
+            populateCitationsBar(assistantUi.citationsBar, payload.citations);
+        } else if (eventName === 'token') {
+            if (payload.delta) onDelta(payload.delta);
+        } else if (eventName === 'error') {
+            onError(payload.errorMessage || 'خطای ناشناخته');
+        }
+    }
+
+    function handleSendOrStop() {
+        if (activeAbortCtrl) {
+            activeAbortCtrl.abort();
+            return;
+        }
+        const input = document.getElementById('userInput');
+        if (!input) return;
+        const text = input.value.trim();
+        if (!text) return;
+        input.value = '';
+        input.style.height = 'auto';
+        startStreamRequest(text, false);
+    }
+
+    function regenerateLastReply() {
+        if (activeAbortCtrl || !currentSessionId) return;
+        const aiRows = document.querySelectorAll('.turn-row[data-msg-role="ASSISTANT"]');
+        if (aiRows.length > 0) {
+            aiRows[aiRows.length - 1].remove();
+        }
+        let promptText = lastUserPromptText;
+        if (!promptText) {
+            const userRows = document.querySelectorAll('.turn-row[data-msg-role="USER"] .turn-bubble');
+            if (userRows.length > 0) {
+                promptText = userRows[userRows.length - 1].textContent.trim();
+            }
+        }
+        startStreamRequest(promptText || 'ادامه بده', true);
+    }
+
     function newSession(botId) {
         closeMobileDrawers();
         if (!currentSessionId && String(selectedBotId) === String(botId)) {
@@ -501,13 +794,72 @@
         window.location.href = `/chat/${botId}`;
     }
 
-    /** Deletes a conversation session via DELETE /api/chat/session/{id}. */
+    async function togglePinSession(btn) {
+        const sessionId = btn.dataset.sessionid;
+        try {
+            const res = await fetch(`/api/chat/session/${sessionId}/pin`, {
+                method: 'PATCH',
+                headers: { [csrfHeader]: csrfToken }
+            });
+            if (res.ok) {
+                const data = await res.json();
+                const row = btn.closest('.session-row');
+                const icon = btn.querySelector('i');
+                const leadIcon = row?.querySelector('.session-link > i');
+                btn.classList.toggle('pinned-on', data.pinned);
+                row?.classList.toggle('pinned', data.pinned);
+                if (icon) icon.className = data.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-pin-angle';
+                if (leadIcon) {
+                    leadIcon.className = data.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-chat-text';
+                    leadIcon.style.color = data.pinned ? 'var(--brand)' : '';
+                }
+                if (data.pinned && row?.parentElement) {
+                    row.parentElement.prepend(row);
+                }
+                window.PcbUI.toast(data.pinned ? 'مکالمه سنجاق شد' : 'سنجاق مکالمه برداشته شد', 'success');
+            }
+        } catch (e) {}
+    }
+
+    function openRenameSessionDialog(btn) {
+        document.getElementById('renameSessionId').value = btn.dataset.sessionid;
+        document.getElementById('renameSessionTitleInput').value = btn.dataset.title || '';
+        window.PcbUI.openDialog('renameSessionModal');
+    }
+
+    async function submitRenameSession(e) {
+        e.preventDefault();
+        const sessionId = document.getElementById('renameSessionId').value;
+        const newTitle  = document.getElementById('renameSessionTitleInput').value.trim();
+        if (!sessionId || !newTitle) return;
+
+        try {
+            const res = await fetch(`/api/chat/session/${sessionId}/rename`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    [csrfHeader]: csrfToken
+                },
+                body: JSON.stringify({ title: newTitle })
+            });
+            if (res.ok) {
+                const titleEl = document.querySelector(`[data-session-title="${sessionId}"]`);
+                if (titleEl) titleEl.textContent = newTitle;
+                const editBtn = document.querySelector(`[data-session-row="${sessionId}"] [data-title]`);
+                if (editBtn) editBtn.dataset.title = newTitle;
+                window.PcbUI.closeDialog('renameSessionModal');
+                window.PcbUI.toast('عنوان مکالمه تغییر کرد', 'success');
+            }
+        } catch (err) {
+            window.PcbUI.toast('خطا در تغییر عنوان مکالمه', 'error');
+        }
+    }
+
     async function deleteSession(btn) {
         const sessionId = btn.dataset.sessionid;
-        const botId = btn.dataset.botid;
-        const isActive = btn.dataset.isactive === 'true' || String(currentSessionId) === String(sessionId);
-
-        if (!confirm('آیا از حذف این مکالمه و تمام پیام‌های آن مطمئن هستید؟')) return;
+        const botId     = btn.dataset.botid;
+        const isActive  = btn.dataset.isactive === 'true' || String(currentSessionId) === String(sessionId);
+        if (!confirm('آیا از حذف این مکالمه و تمام پیام‌های آن اطمینان دارید؟')) return;
 
         btn.disabled = true;
         try {
@@ -519,58 +871,84 @@
                 if (isActive) {
                     window.location.href = `/chat/${botId}`;
                 } else {
-                    btn.closest('.session-item-row')?.remove();
+                    btn.closest('.session-row')?.remove();
                 }
             } else {
-                alert('خطا در حذف مکالمه');
                 btn.disabled = false;
             }
         } catch (e) {
-            alert('خطا در ارتباط با سرور');
             btn.disabled = false;
         }
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        // Format server-rendered assistant messages with offline Markdown & code highlighting
-        document.querySelectorAll('.message-bubble[data-role="ASSISTANT"]').forEach((bubble) => {
+        // Hydrate server-rendered Markdown & RAG citation bars
+        document.querySelectorAll('.turn-bubble[data-role="ASSISTANT"]').forEach((bubble) => {
             const raw = bubble.textContent || '';
-            bubble.innerHTML = window.PcbUI.renderMarkdown(raw);
+            bubble.innerHTML = window.PcbUI.renderMarkdown(raw, false);
+        });
+        document.querySelectorAll('[data-citations-json]').forEach((bar) => {
+            try {
+                const parsed = JSON.parse(bar.getAttribute('data-citations-json') || '[]');
+                populateCitationsBar(bar, parsed);
+            } catch (e) {}
         });
 
-        scrollToBottom();
+        scrollToBottom(true);
 
-        // Live filter for the Chatbots directory sidebar
+        // Live filter for Chatbots sidebar
         const botSearch = document.getElementById('botSearchInput');
         if (botSearch) {
             botSearch.addEventListener('input', () => {
                 const q = botSearch.value.trim().toLowerCase();
                 document.querySelectorAll('#chatbotListContainer .bot-list-entry').forEach((entry) => {
-                    const match = !q || entry.textContent.toLowerCase().includes(q);
-                    entry.style.display = match ? '' : 'none';
+                    entry.style.display = !q || entry.textContent.toLowerCase().includes(q) ? '' : 'none';
                 });
             });
         }
 
-        // Composer keyboard shortcuts & auto-grow height
+        // Server-backed search for Sessions sidebar (searches both titles and message contents!)
+        const sessionSearch = document.getElementById('sessionSearchInput');
+        let sessionSearchTimer = null;
+        if (sessionSearch && selectedBotId) {
+            sessionSearch.addEventListener('input', () => {
+                clearTimeout(sessionSearchTimer);
+                const q = sessionSearch.value.trim();
+                if (!q) {
+                    document.querySelectorAll('#sessionListContainer .session-row').forEach(r => r.style.display = '');
+                    return;
+                }
+                sessionSearchTimer = setTimeout(async () => {
+                    try {
+                        const res = await fetch(`/api/chat/sessions/search?chatbotId=${selectedBotId}&q=${encodeURIComponent(q)}`);
+                        if (!res.ok) return;
+                        const matched = await res.json();
+                        const matchedIds = new Set(matched.map(s => String(s.id)));
+                        document.querySelectorAll('#sessionListContainer .session-row').forEach((row) => {
+                            const id = row.getAttribute('data-session-row');
+                            row.style.display = matchedIds.has(String(id)) ? '' : 'none';
+                        });
+                    } catch (e) {}
+                }, 180);
+            });
+        }
+
+        // Composer wiring
         const input = document.getElementById('userInput');
-        const sendBtn = document.getElementById('sendBtn');
-        if (!input || !sendBtn) return;
+        const sendStopBtn = document.getElementById('sendStopBtn');
+        if (!input || !sendStopBtn) return;
 
-        sendBtn.addEventListener('click', sendMessage);
-
+        sendStopBtn.addEventListener('click', handleSendOrStop);
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                sendMessage();
+                if (!activeAbortCtrl) handleSendOrStop();
             }
         });
-
         input.addEventListener('input', () => {
             input.style.height = 'auto';
-            input.style.height = Math.min(input.scrollHeight, 150) + 'px';
+            input.style.height = Math.min(input.scrollHeight, 155) + 'px';
         });
-
         input.focus();
     });
 </script>

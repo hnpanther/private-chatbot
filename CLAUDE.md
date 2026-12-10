@@ -22,8 +22,10 @@ Each chatbot can connect to a global OpenAI-compatible endpoint, its own custom 
 | AI            | Spring AI 2.1.0 (openai-java-core SDK)          |
 | DB            | PostgreSQL (Docker: pgvector/pgvector:pg18-trixie) |
 | Vector store  | pgVector via Spring AI PgVectorStore            |
-| Security      | Spring Security 7 + Spring Security LDAP (Active Directory / LDAPS + Brute-Force Lockout) |
-| Frontend      | Thymeleaf 3.1, Bootstrap 5.3.9 RTL (WebJar), Persian/RTL |
+| Extraction    | Two-lane Apache Tika 4.1 over HTTP (`tika-text:9998`, `tika-ocr:9999` Persian/English OCR) + direct UTF-8 reader |
+| File storage  | Local disk storage under `./data` (`app.storage.data-dir`, git-ignored, traversal-hardened) |
+| Security      | Spring Security 7 + Spring Security LDAP (Active Directory / LDAPS + Brute-Force Lockout + `ROLE_DEPT_ADMIN`) |
+| Frontend      | Thymeleaf 3.1 + Bespoke 100% Offline Enterprise RTL Design System (`/css/style.css`, `/js/app.js`, SSE `ReadableStream`) |
 | Icons         | Bootstrap Icons 1.13.2 (WebJar)                 |
 | LLM backends  | OpenAI-compatible APIs, Ollama                  |
 | Tests         | JUnit 5, Mockito, H2 (in-memory for repo tests) |
@@ -254,9 +256,17 @@ src/test/java/com/hnp/privatechatbot/
 
 | Role              | Description |
 |-------------------|-------------|
-| `ROLE_ADMIN`      | Full access, bypasses department checks, can use admin panel |
-| `ROLE_USER`       | Regular user, sees only chatbots in their departments |
-| `ROLE_DEPT_ADMIN` | Seeded but not yet enforced — reserved for future use |
+| `ROLE_ADMIN`      | Full access, bypasses department checks, manages users, departments, chatbots, and global/scoped RAG documents |
+| `ROLE_USER`       | Regular user, sees only active chatbots in their departments |
+| `ROLE_DEPT_ADMIN` | Department administrator — accesses `/admin`, `/admin/chatbots/**`, and `/admin/documents/**` scoped strictly to their assigned departments |
+
+## Real-Time Streaming, Document Storage (`data/`) & Scoped RAG
+
+- **SSE Streaming (`POST /api/chat/stream`):** Uses short database transactions (`ChatService.prepareStreamingTurn` and `finalizeStreamingTurn`) around reactive `LlmService.streamChat` (`Flux<String>`), emitting `meta`, `citations`, `token`, and `done` SSE events. Aborting from the browser (`AbortController`) disposes the upstream LLM stream and persists any partial response.
+- **Local Disk Document Storage (`./data`):** `DocumentStorageService` streams uploaded files into `data/documents/<uuid>/<safeFilename>` while computing SHA-256 and preventing path traversal. `data/` is git-ignored and volume-mounted in `deploy/docker/app/docker-compose.yml`.
+- **Two-Lane Apache Tika 4.1 + Sequential FIFO Auto-Retry Queue:** `KnowledgeDocumentService` runs a strictly single-threaded FIFO worker (`rag-tika-fifo-worker`) guarded by a mutual-exclusion lock so **at most one file is ever sent to Apache Tika at a time** across concurrent users. If Tika is offline or busy (`TikaClient.Unavailable`), documents stay in `QUEUED` status (never failing due to transient Tika downtime) and retry automatically every `app.tika.retry-delay-seconds` (default 15s) until Tika recovers.
+- **Hierarchical Departments (`parent_id`):** `Department` supports multi-level parent/child trees (`Department.parent`). `DepartmentHierarchyUtil.expandWithDescendants` grants users and `ROLE_DEPT_ADMIN` accounts in a parent department (e.g. `IT`) automatic access to chatbots and RAG documents of all descendant sub-departments (e.g. `Helpdesk`, `Network`) while preventing cycles and upward leakage.
+- **Per-Chatbot & Global RAG Scoping:** Each `KnowledgeDocument` is either `globalScope=true` (`document_scope="GLOBAL"`) or scoped to specific `assignedChatBots` (`document_scope="SCOPED"`, `assigned_chatbot_ids="1,4"`), enforced in `LlmService.retrieveRag` alongside legacy `chatbot_id` tags.
 
 ## RAG Metadata Convention
 
@@ -277,26 +287,37 @@ src/test/java/com/hnp/privatechatbot/
 | GET    | /chat               | Chat home (no bot selected)       |
 | GET    | /chat/{chatbotId}   | Open bot; optional `?sessionId=X` |
 
-### Chat REST API (CSRF disabled, JS sends token via `X-XSRF-TOKEN` header)
+### Chat REST & SSE API (CSRF disabled, JS sends token via `X-XSRF-TOKEN` header)
 | Method | Path                        | Description |
-|--------|-----------------------------|-------------|
-| POST   | /api/chat/send              | Send message; creates session when sessionId=null |
-| POST   | /api/chat/session/new       | Create empty session (new-chat button) |
+|---|---|---|
+| POST   | /api/chat/stream            | Real-time SSE token streaming (`meta`, `citations`, `token`, `done`, `error`); supports `?regenerate=true` |
+| POST   | /api/chat/send              | Synchronous JSON message send; returns answer + `citations` |
+| POST   | /api/chat/session/new       | Create empty session |
+| PATCH  | /api/chat/session/{id}/rename | Rename session inline |
+| PATCH  | /api/chat/session/{id}/pin  | Toggle pinned status on session |
+| GET    | /api/chat/sessions/search   | Search session titles & message contents |
+| GET    | /api/chat/session/{id}/export | Download conversation as UTF-8 Markdown |
 | DELETE | /api/chat/session/{id}      | Delete session + messages (ownership-checked) |
 
-### Admin Panel (ROLE_ADMIN required)
+### Admin Panel (`ROLE_ADMIN` for all; `ROLE_DEPT_ADMIN` for dashboard, chatbots, and documents)
 | Method | Path                            | Description |
-|--------|---------------------------------|-------------|
-| GET    | /admin                          | Dashboard (5 stats: users/depts/bots/sessions/messages) |
-| GET    | /admin/users                    | User list |
-| POST   | /admin/users/create             | Create user |
-| POST   | /admin/users/{id}/update        | Update name/email/password/roles/departments |
-| POST   | /admin/users/{id}/toggle        | Enable/disable user |
-| GET    | /admin/departments              | Department list |
-| POST   | /admin/departments/save         | Create or update department |
-| POST   | /admin/departments/{id}/delete  | Delete department |
+|---|---|---|
+| GET    | /admin                          | Dashboard (entity counters + RAG document count + input/output token totals) |
+| GET    | /admin/documents                | RAG Knowledge Base upload & per-chatbot scoping UI |
+| GET    | /admin/documents/status         | Live JSON status polling for background Tika/embedding jobs |
+| POST   | /admin/documents/upload         | Upload files to `data/` and queue extraction/embedding |
+| POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
+| POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing |
+| POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
+| GET    | /admin/users                    | User list (`ROLE_ADMIN` only) |
+| POST   | /admin/users/create             | Create user (`ROLE_ADMIN` only) |
+| POST   | /admin/users/{id}/update        | Update user (`ROLE_ADMIN` only) |
+| POST   | /admin/users/{id}/toggle        | Enable/disable user (`ROLE_ADMIN` only) |
+| GET    | /admin/departments              | Department list (`ROLE_ADMIN` only) |
+| POST   | /admin/departments/save         | Create or update department (`ROLE_ADMIN` only) |
+| POST   | /admin/departments/{id}/delete  | Delete department (`ROLE_ADMIN` only) |
 | GET    | /admin/chatbots                 | Chatbot list |
-| POST   | /admin/chatbots/save            | Create or update chatbot (blank API key field retains stored key) |
+| POST   | /admin/chatbots/save            | Create or update chatbot (includes `ragEnabled` & `thinkingEnabled`) |
 | POST   | /admin/chatbots/{id}/toggle     | Enable/disable chatbot |
 | POST   | /admin/chatbots/{id}/delete     | Delete chatbot + its sessions |
 

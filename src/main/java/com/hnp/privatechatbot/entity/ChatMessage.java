@@ -37,13 +37,20 @@ public class ChatMessage {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
-    /** Number of prompt tokens consumed (reserved for future billing/analytics). */
+    /** Number of prompt tokens consumed (estimated or provider-reported for analytics). */
     @Column(name = "input_tokens")
     private Integer inputTokens;
 
-    /** Number of completion tokens produced (reserved for future billing/analytics). */
+    /** Number of completion tokens produced (estimated or provider-reported for analytics). */
     @Column(name = "output_tokens")
     private Integer outputTokens;
+
+    /**
+     * Serialized JSON array of {@code RagCitationDto} records listing the knowledge base chunks
+     * retrieved to ground an assistant response. Null when no RAG sources were used.
+     */
+    @Column(name = "rag_sources", columnDefinition = "TEXT")
+    private String ragSources;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "session_id", nullable = false)

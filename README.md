@@ -6,14 +6,13 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 
 ## Features
 
-- **Enterprise authentication (Local + Active Directory / LDAPS)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), and brute-force account lockout
-- **Department-scoped access** — each chatbot is assigned to one department; only users in that department can use it
-- **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides, or Ollama
-- **ArvanCloud support** — custom `apikey <key>` Authorization header handled transparently
-- **RAG (Retrieval-Augmented Generation)** — optional vector search via pgVector; tag-based filtering per chatbot
-- **Persian/RTL UI** — modern, responsive right-to-left Bootstrap 5.3 interface in Farsi
-- **Conversation history** — chat sessions are persisted; users can switch and delete sessions
-- **Admin panel** — create/edit/toggle users, departments, and chatbots without restarting
+- **Real-time SSE token streaming** — word-by-word live response generation (`POST /api/chat/stream`) with live `<think>` reasoning accordion, incremental Markdown/code rendering, **"Stop Generating"** abort control, and per-chatbot / per-turn **Thinking** and **RAG** toggles
+- **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed strictly **one file at a time in FIFO order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
+- **Grounded RAG source citations** — assistant replies display interactive source pills (`filename • page/chunk`) with expandable chunk snippet previews
+- **Enterprise authentication (Local + Active Directory / LDAPS)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), brute-force account lockout, and department-scoped `ROLE_DEPT_ADMIN` management
+- **Hierarchical department-scoped access** — departments support multi-level parent/child hierarchies (e.g., `IT › Helpdesk`); members and department admins of a parent unit automatically inherit access to chatbots of all its child sub-departments
+- **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides (vLLM, OpenAI, ArvanCloud `apikey <key>`), or local Ollama
+- **Bespoke 100% Offline Persian/RTL Enterprise Workspace** — custom high-density RTL design system (no Bootstrap CSS/JS template dependency) with Light/Dark themes, `Ctrl+K` global quick switcher, GFM tables, offline code syntax highlighting, session pinning, inline rename, full-text conversation search, regenerate, and Markdown export
 - **100% Offline-ready** — all UI assets, styles, scripts, and icons are bundled locally via WebJars and static resources; zero CDN or internet access required
 - **Daily log rotation** — Logback writes to `ProdLogs/app.log`, archives to `ProdLogs/ArchiveLog/`
 
@@ -111,6 +110,15 @@ Default credentials (change immediately in production):
 | `OLLAMA_MODEL`          | `llama3`                                         | Default Ollama model name |
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
 | `RAG_TOP_K`             | `5`                                              | Maximum number of documents retrieved from pgVector per query |
+| `RAG_CHUNK_SIZE`        | `700`                                            | Target maximum characters per extracted RAG text chunk |
+| `RAG_CHUNK_OVERLAP`     | `100`                                            | Character overlap carried between consecutive chunks |
+| `APP_DATA_DIR`          | `./data`                                         | Local git-ignored disk directory storing uploaded RAG documents |
+| `UPLOAD_MAX_FILE_SIZE`  | `50MB`                                           | Maximum size per uploaded document |
+| `TIKA_ENABLED`          | `true`                                           | Enable Apache Tika 4.1 extraction for PDFs, Office documents, and images |
+| `TIKA_TEXT_URL`         | `http://127.0.0.1:9998`                          | Fast non-OCR Tika container URL (`tika-text`) |
+| `TIKA_OCR_URL`          | `http://127.0.0.1:9999`                          | Persian/English Tesseract OCR Tika container URL (`tika-ocr`) |
+| `TIKA_OCR_ENABLED`      | `true`                                           | Enable OCR lane for images and scanned/corrupted-encoding PDFs |
+| `TIKA_RETRY_DELAY_SECONDS` | `15`                                         | Automatic retry interval (seconds) while queued files wait for Tika to come online |
 | `LOG_PATH`              | `ProdLogs`                                       | Directory for the active log file and daily archives |
 | `SERVER_PORT`           | `8081`                                           | HTTP server port |
 | `AUTH_MAX_FAILED_ATTEMPTS` | `5`                                           | Consecutive failed password attempts before locking a username |
@@ -156,9 +164,37 @@ AI_BASE_URL=https://api.arvancloud.ir/ai/v1
 
 ### How it works
 
-1. Documents are embedded and stored in PostgreSQL via pgVector (`vector_store` table).
-2. When a user sends a message, the system embeds the last few user messages and searches for similar documents.
-3. Matching documents are prepended to the LLM system prompt as context.
+1. Documents are uploaded directly through the Admin Panel (`/admin/documents`) — or inserted externally — and embedded into PostgreSQL via pgVector (`vector_store` table).
+2. When a user sends a message to a RAG-enabled chatbot, the system embeds the last few user turns and retrieves matching chunks authorized for that chatbot.
+3. Retrieved chunks are injected into the LLM system prompt, and grounded **source citation pills** (`filename • page/chunk` with expandable excerpt preview) are rendered beneath the assistant's reply.
+
+### In-App Document Upload (`data/`), Sequential Apache Tika 4.1 Queue & Per-Chatbot Scoping
+
+Administrators (`ROLE_ADMIN`) and Department Administrators (`ROLE_DEPT_ADMIN`) can upload and manage RAG documents directly at **`/admin/documents`**:
+
+1. **Local Disk Storage (`./data`):**
+   - Uploaded files are streamed onto local disk under `data/documents/<uuid>/<filename>` (configured via `APP_DATA_DIR`, default `./data`, excluded in `.gitignore` and `.dockerignore`, and volume-mounted in `deploy/docker/app/docker-compose.yml`).
+   - Deleting a document from `/admin/documents` removes its vector chunks from `vector_store`, deletes its physical file from `data/`, and deletes its database record.
+2. **Strict Single-File FIFO Queue & Automatic Tika Outage Recovery:**
+   - All uploads enter a **single-threaded FIFO queue (`rag-tika-fifo-worker`)** protected by a mutual-exclusion lock so **at most one file is sent to Apache Tika at any time**. When multiple users upload multiple files concurrently, they are processed **strictly one by one in turn**.
+   - If the Apache Tika containers are offline, restarting, or temporarily saturated (`HTTP 429`), documents are **never marked failed** — they remain in **`QUEUED`** status and the background scheduler automatically retries every `TIKA_RETRY_DELAY_SECONDS` (default `15s`), indexing the backlog in order as soon as Tika comes back online.
+3. **Smart Two-Lane Extraction & Persian PDF Quality Repair:**
+   - **Direct UTF-8 Fast Path:** Plain-text files (`.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.log`, `.yml`) are read directly from disk without requiring Tika.
+   - **Text Lane (`tika-text:9998`):** Word, Excel, PowerPoint, OpenDocument, RTF, and digital-text PDFs. Visual-order **reversed Persian PDF text layers** are detected via lexical scoring and repaired in memory without OCR overhead.
+   - **OCR Lane (`tika-ocr:9999`):** Images (`.png`, `.jpg`, `.tiff`, `.webp`) and scanned or corrupted-font (`GARBAGE`) PDFs are automatically routed to Tesseract OCR (`fas+eng`).
+4. **Per-Document Chatbot Assignment:**
+   - Each uploaded file can be marked **Global / Shared** (searchable by all RAG-enabled chatbots) or restricted to **one or multiple specific chatbots**. Re-assigning chatbots on an existing file updates its vector scope cleanly.
+
+## Hierarchical Organizational Departments
+
+Organizational departments (`/admin/departments`) support **multi-level parent/child hierarchies** (`parent_id`):
+
+- **Example structure:** `Information Technology (IT)` → `Helpdesk`, `Network & Infrastructure`, `Cybersecurity`.
+- **Downward Access Inheritance:**
+  - Users assigned to a **parent department** (e.g., `IT`) automatically inherit access to chatbots of `IT` **and all of its child/descendant sub-departments** (`IT › Helpdesk`, `IT › Network & Infrastructure`, etc.).
+  - Department Administrators (`ROLE_DEPT_ADMIN`) assigned to `IT` likewise inherit management permissions over chatbots and RAG documents across `IT` and all its sub-departments.
+  - Conversely, users assigned only to a child department (`Helpdesk`) can only access `Helpdesk` (and any sub-units beneath `Helpdesk`), never parent-only or sibling departments.
+- **Cycle & Deletion Guards:** Circular parent assignments are blocked automatically, and parent departments with active sub-departments cannot be deleted until their sub-departments are reassigned or removed.
 
 ### Document metadata and filtering
 
@@ -601,71 +637,78 @@ A bare key without a prefix is automatically sent as `Bearer <key>`.
 
 ---
 
-### Embedding model
+### Embedding model (Ollama, vLLM, or OpenAI-Compatible)
 
-The embedding model is used globally for RAG document search. It is selected by `AI_EMBEDDING_PROVIDER`:
+The embedding model is configured **globally** via environment variables (or `application.properties`) because every vector stored and queried in PostgreSQL's `vector_store` table must share the **same embedding model and fixed vector dimension (`PGVECTOR_DIMENSIONS`)**.
 
-#### Option A — OpenAI-compatible (default)
+Select the backend with `AI_EMBEDDING_PROVIDER`:
 
-Use any OpenAI-compatible `/v1/embeddings` endpoint:
+#### Option A — Ollama (Recommended for Local Persian & Multilingual RAG)
+
+Multilingual **`bge-m3`** (`1024` dimensions) provides strong Persian + English retrieval accuracy on modest hardware. **`nomic-embed-text`** (`768` dimensions) is an even lighter alternative.
+
+1. Pull the embedding model in Ollama:
+   ```bash
+   ollama pull bge-m3
+   ```
+2. Configure the application environment variables:
+   ```bash
+   AI_EMBEDDING_PROVIDER=OLLAMA
+   AI_EMBEDDING_BASE_URL=http://localhost:11434   # optional — falls back to OLLAMA_BASE_URL
+   AI_EMBEDDING_MODEL=bge-m3
+   PGVECTOR_DIMENSIONS=1024
+   ```
+
+> **URL rule for `OLLAMA`:** Provide **only `http://host:port`** (or `http://host.docker.internal:11434` when the app runs in Docker). Do **not** append `/v1`, `/api/embed`, or `/api/embeddings` — Spring AI appends `/api/embed` automatically.
+
+Common Ollama embedding models and their exact dimensions:
+
+| Model | `PGVECTOR_DIMENSIONS` | Notes |
+|---|---|---|
+| `bge-m3` | `1024` | Best multilingual & Persian retrieval accuracy |
+| `mxbai-embed-large` | `1024` | High quality (primarily English) |
+| `nomic-embed-text` | `768` | Fast, small memory footprint |
+| `all-minilm` | `384` | Ultra-lightweight CPU model |
+
+---
+
+#### Option B — vLLM (or Local OpenAI-Compatible Embedding Server such as TEI / LocalAI)
+
+If you serve an embedding model via **vLLM** (for example on port `8001`):
 
 ```bash
-AI_EMBEDDING_PROVIDER=OPENAI_COMPATIBLE   # default, can be omitted
+# Example vLLM embedding server command
+vllm serve BAAI/bge-m3 --task embed --port 8001
+```
 
-# If your embedding endpoint is the same host as chat:
-AI_EMBEDDING_MODEL=text-embedding-ada-002
+Configure the application to use `OPENAI_COMPATIBLE`:
 
-# If your embedding endpoint is a different host (e.g. ArvanCloud separate URL):
+```bash
+AI_EMBEDDING_PROVIDER=OPENAI_COMPATIBLE
+AI_EMBEDDING_BASE_URL=http://localhost:8001/v1   # MUST end with /v1
+AI_EMBEDDING_API_KEY=EMPTY                       # any non-empty placeholder if vLLM has no auth
+AI_EMBEDDING_MODEL=BAAI/bge-m3
+PGVECTOR_DIMENSIONS=1024
+```
+
+> **URL rule for `OPENAI_COMPATIBLE`:** `AI_EMBEDDING_BASE_URL` **must end with `/v1`** so the client sends requests to `/v1/embeddings`.
+
+---
+
+#### Option C — Cloud OpenAI-Compatible / ArvanCloud
+
+```bash
+AI_EMBEDDING_PROVIDER=OPENAI_COMPATIBLE
 AI_EMBEDDING_BASE_URL=https://api.arvancloud.ir/ai/v1
 AI_EMBEDDING_API_KEY=apikey 283de96a-...
 AI_EMBEDDING_MODEL=Embedding-3-Small
-
-PGVECTOR_DIMENSIONS=1024   # must match the model's output dimension
+PGVECTOR_DIMENSIONS=1024
 ```
 
-If `AI_EMBEDDING_BASE_URL` is not set, it falls back to `AI_BASE_URL`.
-If `AI_EMBEDDING_API_KEY` is not set, it falls back to `AI_API_KEY`.
+*(If `AI_EMBEDDING_BASE_URL` or `AI_EMBEDDING_API_KEY` is left blank in `OPENAI_COMPATIBLE` mode, it falls back to `AI_BASE_URL` / `AI_API_KEY`.)*
 
-#### Option B — Ollama
-
-Use a locally running Ollama model for embeddings:
-
-```bash
-AI_EMBEDDING_PROVIDER=OLLAMA
-AI_EMBEDDING_MODEL=nomic-embed-text      # or any Ollama embedding model you have pulled
-AI_EMBEDDING_BASE_URL=http://localhost:11434   # optional — falls back to OLLAMA_BASE_URL
-
-PGVECTOR_DIMENSIONS=768   # must match the model's output dimension
-```
-
-> **`AI_EMBEDDING_BASE_URL` must be only the host and port — do NOT include any path.**
-> Spring AI 2.0 uses the `/api/embed` endpoint and appends it automatically.
-> Setting this to `http://localhost:11434/api/embeddings` (full path) causes a 404 error.
->
-> Correct: `AI_EMBEDDING_BASE_URL=http://localhost:11434`
-> Wrong:   `AI_EMBEDDING_BASE_URL=http://localhost:11434/api/embeddings`
-
-> **API endpoint note:** Spring AI 2.0 calls `/api/embed` (Ollama ≥ 0.1.31), not the older `/api/embeddings`.
-> If you test with curl using the old endpoint, that's fine — both work in recent Ollama versions.
-> The Spring AI client always uses the newer endpoint regardless of your curl test command.
-
-Pull the model in Ollama before starting the app:
-
-```bash
-ollama pull nomic-embed-text
-```
-
-Common Ollama embedding models and their dimensions:
-
-| Model | Dimension | Notes |
-|---|---|---|
-| `nomic-embed-text` | 768 | Good general-purpose, small |
-| `mxbai-embed-large` | 1024 | Higher quality |
-| `all-minilm` | 384 | Very fast, lightweight |
-| `bge-m3` | 1024 | Multilingual, good for Persian |
-
-> **Important:** `PGVECTOR_DIMENSIONS` must match the model's actual output dimension.
-> Changing this after the `vector_store` table has been created requires dropping and recreating the table.
+> **Important — Changing `PGVECTOR_DIMENSIONS` Later:**
+> `PGVECTOR_DIMENSIONS` must match the exact vector length produced by `AI_EMBEDDING_MODEL`. If the `vector_store` table was already created with a different dimension (e.g., `1024`) and you switch to a model with another dimension (e.g., `768`), run `DROP TABLE IF EXISTS vector_store;` once in PostgreSQL so Spring AI recreates the table with the new dimension on startup, then click **Re-index** on your documents in `/admin/documents`.
 
 ---
 
@@ -787,27 +830,38 @@ private-chatbot/
 | GET    | /chat               | Chat home (no bot selected)       |
 | GET    | /chat/{chatbotId}   | Open bot; optional `?sessionId=X` |
 
-### Chat REST API (consumed by frontend JS)
-| Method | Path                        | Description                              |
-|--------|-----------------------------|------------------------------------------|
-| POST   | /api/chat/send              | Send a message; creates session if needed |
-| POST   | /api/chat/session/new       | Create an empty session                  |
-| DELETE | /api/chat/session/{id}      | Delete a session and its messages        |
+### Chat REST & SSE API (consumed by frontend JS)
+| Method | Path                            | Description |
+|--------|---------------------------------|-------------|
+| POST   | /api/chat/stream                | Real-time SSE token stream (`meta`, `citations`, `token`, `done`, `error`); supports `?regenerate=true` |
+| POST   | /api/chat/send                  | Synchronous JSON message send; creates session if needed |
+| POST   | /api/chat/session/new           | Create an empty session |
+| PATCH  | /api/chat/session/{id}/rename   | Rename a conversation session |
+| PATCH  | /api/chat/session/{id}/pin      | Pin or unpin a conversation session |
+| GET    | /api/chat/sessions/search       | Search session titles and message contents |
+| GET    | /api/chat/session/{id}/export   | Export a conversation as a UTF-8 Markdown file |
+| DELETE | /api/chat/session/{id}          | Delete a session and its messages |
 
-### Admin Panel
-| Method | Path                            | Description                  |
-|--------|---------------------------------|------------------------------|
-| GET    | /admin                          | Dashboard with stats         |
-| GET    | /admin/users                    | User management              |
-| POST   | /admin/users/create             | Create a user                |
-| POST   | /admin/users/{id}/toggle        | Enable/disable a user        |
-| GET    | /admin/departments              | Department management        |
-| POST   | /admin/departments/save         | Create or update a dept      |
-| POST   | /admin/departments/{id}/delete  | Delete a department          |
-| GET    | /admin/chatbots                 | Chatbot management           |
-| POST   | /admin/chatbots/save            | Create or update a chatbot   |
-| POST   | /admin/chatbots/{id}/toggle     | Enable/disable a chatbot     |
-| POST   | /admin/chatbots/{id}/delete     | Delete a chatbot             |
+### Admin Panel (`ROLE_ADMIN` full access; `ROLE_DEPT_ADMIN` scoped to dashboard, chatbots & documents)
+| Method | Path                            | Description |
+|--------|---------------------------------|-------------|
+| GET    | /admin                          | Dashboard with entity & token usage analytics |
+| GET    | /admin/documents                | RAG Knowledge Base upload & per-chatbot assignment UI |
+| GET    | /admin/documents/status         | Live JSON status polling for sequential Tika/embedding queue |
+| POST   | /admin/documents/upload         | Upload files to `data/` and enqueue RAG extraction |
+| POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG scope |
+| POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction & embedding |
+| POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
+| GET    | /admin/users                    | User management (`ROLE_ADMIN`) |
+| POST   | /admin/users/create             | Create a user (`ROLE_ADMIN`) |
+| POST   | /admin/users/{id}/toggle        | Enable/disable a user (`ROLE_ADMIN`) |
+| GET    | /admin/departments              | Hierarchical department management (`ROLE_ADMIN`) |
+| POST   | /admin/departments/save         | Create or update a department & optional parent (`ROLE_ADMIN`) |
+| POST   | /admin/departments/{id}/delete  | Delete a leaf department (`ROLE_ADMIN`) |
+| GET    | /admin/chatbots                 | Chatbot management |
+| POST   | /admin/chatbots/save            | Create or update a chatbot (`ragEnabled`, `thinkingEnabled`, LLM config) |
+| POST   | /admin/chatbots/{id}/toggle     | Enable/disable a chatbot |
+| POST   | /admin/chatbots/{id}/delete     | Delete a chatbot |
 
 ## Logging
 

@@ -55,10 +55,25 @@ public class ChatBot {
     /**
      * Metadata filter key used when querying pgVector for relevant documents.
      * Matches the "chatbot_id" field stored in vector document metadata.
-     * Falls back to the chatbot's numeric ID when blank.
+     * Falls back to global / explicitly assigned documents when blank.
      */
     @Column(name = "rag_filter_key", length = 100)
     private String ragFilterKey;
+
+    /**
+     * Controls whether pgVector RAG similarity search is executed before calling the LLM.
+     * Disabling RAG on general-purpose assistants eliminates embedding round-trip latency.
+     */
+    @Column(name = "rag_enabled", nullable = false, columnDefinition = "boolean default true")
+    private boolean ragEnabled = true;
+
+    /**
+     * Controls whether reasoning/thinking mode is allowed for reasoning-capable models
+     * (e.g., Qwen3, DeepSeek-R1). When false, the prompt instructs the model to answer directly
+     * without extended chain-of-thought blocks.
+     */
+    @Column(name = "thinking_enabled", nullable = false, columnDefinition = "boolean default true")
+    private boolean thinkingEnabled = true;
 
     // ── Per-chatbot LLM overrides (only used when llmProvider != GLOBAL) ──
 

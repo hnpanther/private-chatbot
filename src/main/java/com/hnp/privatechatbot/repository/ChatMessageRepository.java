@@ -20,4 +20,12 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
      */
     @Query("SELECT m FROM ChatMessage m WHERE m.session = :session ORDER BY m.createdAt DESC LIMIT :limit")
     List<ChatMessage> findLastNBySession(@Param("session") ChatSession session, @Param("limit") int limit);
+
+    /** Sums all recorded prompt input tokens across conversations for admin analytics. */
+    @Query("SELECT COALESCE(SUM(m.inputTokens), 0) FROM ChatMessage m")
+    long sumTotalInputTokens();
+
+    /** Sums all recorded completion output tokens across conversations for admin analytics. */
+    @Query("SELECT COALESCE(SUM(m.outputTokens), 0) FROM ChatMessage m")
+    long sumTotalOutputTokens();
 }

@@ -6,19 +6,26 @@ import com.hnp.privatechatbot.repository.ChatBotRepository;
 import com.hnp.privatechatbot.repository.ChatMessageRepository;
 import com.hnp.privatechatbot.repository.ChatSessionRepository;
 import com.hnp.privatechatbot.repository.DepartmentRepository;
+import com.hnp.privatechatbot.repository.KnowledgeDocumentRepository;
 import com.hnp.privatechatbot.repository.UserRepository;
+import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
- * Business logic for the admin panel: department and chatbot lifecycle management
- * plus a dashboard statistics aggregation.
+ * Business logic for the admin panel: department and chatbot lifecycle management,
+ * department-scoped queries for {@code ROLE_DEPT_ADMIN}, and dashboard analytics aggregation.
  */
 @Service
 @RequiredArgsConstructor
@@ -32,26 +39,77 @@ public class AdminService {
     private final ChatMessageRepository messageRepository;
     private final LlmService llmService;
 
-    // ── Department ────────────────────────────────────────────────────────────
+    private KnowledgeDocumentRepository knowledgeDocumentRepository;
+    private KnowledgeDocumentService knowledgeDocumentService;
+
+    @Autowired(required = false)
+    public void setKnowledgeDocumentRepository(KnowledgeDocumentRepository knowledgeDocumentRepository) {
+        this.knowledgeDocumentRepository = knowledgeDocumentRepository;
+    }
+
+    @Autowired(required = false)
+    public void setKnowledgeDocumentService(KnowledgeDocumentService knowledgeDocumentService) {
+        this.knowledgeDocumentService = knowledgeDocumentService;
+    }
+
+    // ── Department (Hierarchical) ─────────────────────────────────────────────
 
     @Transactional(readOnly = true)
     public List<Department> getAllDepartments() {
-        log.debug("Fetching all departments");
-        return departmentRepository.findAll();
+        log.debug("Fetching all departments in hierarchical order");
+        return DepartmentHierarchyUtil.sortHierarchically(departmentRepository.findAll());
+    }
+
+    /**
+     * Expands a set of directly assigned departments downward to include all child and deeper
+     * descendant sub-departments (used for {@code ROLE_DEPT_ADMIN} authorization boundaries).
+     */
+    @Transactional(readOnly = true)
+    public Set<Department> expandDepartmentsWithDescendants(Collection<Department> directDepartments) {
+        if (directDepartments == null || directDepartments.isEmpty()) {
+            return Collections.emptySet();
+        }
+        return DepartmentHierarchyUtil.expandWithDescendants(
+                directDepartments, departmentRepository.findAll(), false);
     }
 
     @Transactional
     public Department saveDepartment(Department department) {
         boolean isNew = department.getId() == null;
         log.info("{} department: name={}", isNew ? "Creating" : "Updating", department.getName());
+        if (department.getParent() != null && DepartmentHierarchyUtil.createsCycle(department.getId(), department.getParent())) {
+            throw new IllegalArgumentException("امکان ایجاد حلقه در ساختار سلسله‌مراتبی واحدها وجود ندارد");
+        }
         Department saved = departmentRepository.save(department);
         log.info("Department saved: id={}, name={}", saved.getId(), saved.getName());
         return saved;
     }
 
+    /**
+     * Creates or updates a department with an optional parent department ID, enforcing cycle safety.
+     */
+    @Transactional
+    public Department saveDepartment(Department department, Long parentId) {
+        if (parentId != null) {
+            Department parent = departmentRepository.findById(parentId)
+                    .orElseThrow(() -> new IllegalArgumentException("واحد والد انتخاب‌شده یافت نشد: " + parentId));
+            if (DepartmentHierarchyUtil.createsCycle(department.getId(), parent)) {
+                throw new IllegalArgumentException("امکان انتخاب خود واحد یا زیرمجموعه‌های آن به عنوان واحد والد وجود ندارد");
+            }
+            department.setParent(parent);
+        } else {
+            department.setParent(null);
+        }
+        return saveDepartment(department);
+    }
+
     @Transactional
     public void deleteDepartment(Long id) {
         log.info("Deleting department: id={}", id);
+        List<Department> children = departmentRepository.findByParentId(id);
+        if (children != null && !children.isEmpty()) {
+            throw new IllegalStateException("این واحد دارای زیرمجموعه است؛ ابتدا واحدهای زیرمجموعه را حذف یا واحد والد آن‌ها را تغییر دهید");
+        }
         departmentRepository.deleteById(id);
         log.info("Department deleted: id={}", id);
     }
@@ -64,6 +122,15 @@ public class AdminService {
         return chatBotRepository.findAll();
     }
 
+    /** Returns chatbots belonging exclusively to the given departments (used for {@code ROLE_DEPT_ADMIN}). */
+    @Transactional(readOnly = true)
+    public List<ChatBot> getChatBotsForDepartments(Collection<Department> departments) {
+        if (departments == null || departments.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return chatBotRepository.findByDepartmentIn(departments);
+    }
+
     @Transactional(readOnly = true)
     public Optional<ChatBot> getChatBotById(Long id) {
         log.debug("Looking up chatbot by id={}", id);
@@ -73,14 +140,15 @@ public class AdminService {
     @Transactional
     public ChatBot saveChatBot(ChatBot chatBot) {
         boolean isNew = chatBot.getId() == null;
-        log.info("{} chatbot: name={}, department={}, provider={}",
+        log.info("{} chatbot: name={}, department={}, provider={}, ragEnabled={}, thinkingEnabled={}",
                 isNew ? "Creating" : "Updating",
                 chatBot.getName(),
                 chatBot.getDepartment() != null ? chatBot.getDepartment().getName() : "null",
-                chatBot.getLlmProvider());
+                chatBot.getLlmProvider(),
+                chatBot.isRagEnabled(),
+                chatBot.isThinkingEnabled());
 
         ChatBot saved = chatBotRepository.save(chatBot);
-        // Evict cached LLM client so the new configuration takes effect immediately
         llmService.evictCache(saved.getId());
         log.info("ChatBot saved: id={}, name={}", saved.getId(), saved.getName());
         return saved;
@@ -91,6 +159,9 @@ public class AdminService {
         log.info("Deleting chatbot: id={}", id);
         llmService.evictCache(id);
         chatBotRepository.findById(id).ifPresent(chatBot -> {
+            if (knowledgeDocumentService != null) {
+                knowledgeDocumentService.detachChatBotFromDocuments(chatBot);
+            }
             List<com.hnp.privatechatbot.entity.ChatSession> sessions = sessionRepository.findByChatBot(chatBot);
             sessionRepository.deleteAll(sessions);
             log.info("Deleted {} session(s) for chatbot id={}", sessions.size(), id);
@@ -109,17 +180,20 @@ public class AdminService {
         log.info("ChatBot id={} is now active={}", id, bot.isActive());
     }
 
-    // ── Dashboard ─────────────────────────────────────────────────────────────
+    // ── Dashboard & Analytics ─────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
     public Map<String, Long> getDashboardStats() {
         log.debug("Collecting dashboard statistics");
-        return Map.of(
-                "users", userRepository.count(),
-                "departments", departmentRepository.count(),
-                "chatbots", chatBotRepository.count(),
-                "sessions", sessionRepository.count(),
-                "messages", messageRepository.count()
-        );
+        Map<String, Long> stats = new LinkedHashMap<>();
+        stats.put("users", userRepository.count());
+        stats.put("departments", departmentRepository.count());
+        stats.put("chatbots", chatBotRepository.count());
+        stats.put("sessions", sessionRepository.count());
+        stats.put("messages", messageRepository.count());
+        stats.put("documents", knowledgeDocumentRepository != null ? knowledgeDocumentRepository.count() : 0L);
+        stats.put("inputTokens", messageRepository.sumTotalInputTokens());
+        stats.put("outputTokens", messageRepository.sumTotalOutputTokens());
+        return stats;
     }
 }

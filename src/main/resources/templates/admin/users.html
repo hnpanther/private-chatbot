@@ -1,9 +1,6 @@
 <!DOCTYPE html>
 <!--
-  Admin User Management View
-  Supports listing, instant client-side filtering, creating, editing, enabling/disabling users,
-  configuring per-user authentication backend (loginType: Any / Local / Active Directory),
-  and unlocking accounts temporarily locked by brute-force protection.
+  Admin User & Active Directory Management View (100% Offline Bespoke RTL Design System)
 -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
 <head>
@@ -11,293 +8,238 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>مدیریت کاربران | پنل مدیریت</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
     <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
     <link rel="stylesheet" th:href="@{/css/style.css}">
 </head>
 <body>
 
-<!-- Top Application Navbar -->
 <div th:replace="~{fragments/navbar :: navbar}"></div>
 
-<div class="container-fluid py-4 px-3 px-lg-4">
-    <div class="row g-4">
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('users')}"></div>
 
-        <!-- Admin Navigation Sidebar -->
-        <div class="col-lg-2 col-md-3">
-            <div th:replace="~{fragments/navbar :: adminSidebar('users')}"></div>
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-people" style="color:var(--brand);"></i>
+                    <span>مدیریت کاربران و دسترسی‌ها</span>
+                </h1>
+                <p class="page-subtitle">تعریف کاربران، تعیین شیوه احراز هویت (داخلی / Active Directory)، نقش‌ها و واحدهای سازمانی</p>
+            </div>
+            <button class="pcb-btn pcb-btn-primary" type="button" onclick="openNewUserModal()">
+                <i class="bi bi-person-plus"></i>
+                <span>افزودن کاربر جدید</span>
+            </button>
         </div>
 
-        <!-- Main Users Management Content -->
-        <div class="col-lg-10 col-md-9">
-            <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
-                <div>
-                    <h4 class="fw-bold mb-1 d-flex align-items-center gap-2">
-                        <i class="bi bi-people text-primary"></i>
-                        <span>مدیریت کاربران</span>
-                    </h4>
-                    <p class="text-muted small mb-0">تعریف کاربران، تعیین شیوه احراز هویت (داخلی / Active Directory)، مدیریت نقش‌ها و واحدهای سازمانی</p>
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
+                    <i class="bi bi-search"></i>
+                    <input type="text" id="userSearchInput" class="pcb-input"
+                           placeholder="جستجوی نام کاربری، نام کامل، ایمیل، نقش یا واحد...">
                 </div>
-                <button class="btn btn-primary rounded-3 px-3 py-2" onclick="openNewUserModal()">
-                    <i class="bi bi-person-plus me-1"></i> افزودن کاربر جدید
-                </button>
+                <span style="font-size:0.82rem;color:var(--text-muted);">
+                    تعداد کل: <strong th:text="${users != null ? users.size() : 0}">0</strong> کاربر
+                </span>
             </div>
 
-            <!-- Flash Status Alerts -->
-            <div th:if="${success}" class="alert alert-success alert-dismissible fade show d-flex align-items-center gap-2">
-                <i class="bi bi-check-circle-fill"></i>
-                <span th:text="${success}"></span>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            </div>
-            <div th:if="${error}" class="alert alert-danger alert-dismissible fade show d-flex align-items-center gap-2">
-                <i class="bi bi-exclamation-triangle-fill"></i>
-                <span th:text="${error}"></span>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            </div>
-
-            <!-- Users Table Card -->
-            <div class="surface-card overflow-hidden">
-                <!-- Search Toolbar -->
-                <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <div class="sidebar-search-wrap" style="min-width: 260px; max-width: 360px; flex: 1;">
-                        <i class="bi bi-search"></i>
-                        <input type="text" id="userSearchInput" class="form-control form-control-sm sidebar-search-input"
-                               placeholder="جستجوی نام کاربری، نام کامل، ایمیل، نوع ورود یا واحد...">
-                    </div>
-                    <span class="text-muted small">
-                        تعداد کل: <strong th:text="${users != null ? users.size() : 0}">0</strong> کاربر
-                    </span>
-                </div>
-
-                <div class="table-responsive">
-                    <table class="table table-hover pcb-table align-middle mb-0" id="usersTable">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>نام کاربری</th>
-                                <th>نام کامل</th>
-                                <th>نوع ورود</th>
-                                <th>نقش‌ها</th>
-                                <th>واحدهای سازمانی</th>
-                                <th>وضعیت</th>
-                                <th>عملیات</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr th:each="u, stat : ${users}">
-                                <td th:text="${stat.index + 1}" class="text-muted small"></td>
-                                <td>
-                                    <div class="d-flex align-items-center gap-2">
-                                        <span class="user-avatar-sm">
-                                            <i class="bi bi-person"></i>
-                                        </span>
-                                        <div>
-                                            <div class="fw-semibold font-monospace" dir="ltr" th:text="${u.username}"></div>
-                                            <div class="text-muted font-monospace" style="font-size: 0.72rem;"
-                                                 th:if="${u.email != null and !u.email.isBlank()}"
-                                                 th:text="${u.email}"></div>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td th:text="${u.fullName}"></td>
-                                <td>
-                                    <span th:if="${u.loginType == 0}"
-                                          class="badge rounded-pill bg-info-subtle text-info-emphasis">
-                                        بدون محدودیت
-                                    </span>
-                                    <span th:if="${u.loginType == 1}"
-                                          class="badge rounded-pill bg-secondary-subtle text-secondary">
-                                        فقط احراز هویت داخلی
-                                    </span>
-                                    <span th:if="${u.loginType == 2}"
-                                          class="badge rounded-pill bg-primary-subtle text-primary">
-                                        فقط <span class="font-monospace" dir="ltr">Active Directory</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span th:each="r : ${u.roles}"
-                                          class="badge rounded-pill bg-primary-subtle text-primary me-1"
+            <div class="pcb-table-wrap">
+                <table class="pcb-table" id="usersTable">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>نام کاربری</th>
+                            <th>نام کامل</th>
+                            <th>نوع ورود</th>
+                            <th>نقش‌ها</th>
+                            <th>واحدهای سازمانی</th>
+                            <th>وضعیت</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="u, stat : ${users}">
+                            <td th:text="${stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
+                            <td>
+                                <div class="mono" style="font-weight:700;" dir="ltr" th:text="${u.username}"></div>
+                                <div class="mono" style="font-size:0.74rem;color:var(--text-muted);" dir="ltr"
+                                     th:if="${u.email != null and !u.email.isBlank()}" th:text="${u.email}"></div>
+                            </td>
+                            <td th:text="${u.fullName}"></td>
+                            <td>
+                                <span th:if="${u.loginType == 0}" class="pcb-badge pcb-badge-info">بدون محدودیت</span>
+                                <span th:if="${u.loginType == 1}" class="pcb-badge pcb-badge-neutral">فقط داخلی</span>
+                                <span th:if="${u.loginType == 2}" class="pcb-badge pcb-badge-brand">فقط <span class="mono" dir="ltr">AD</span></span>
+                            </td>
+                            <td>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.25rem;">
+                                    <span th:each="r : ${u.roles}" class="pcb-badge pcb-badge-brand"
                                           th:text="${r.description ?: r.name}"></span>
-                                    <span th:if="${u.roles.isEmpty()}" class="text-muted small">—</span>
-                                </td>
-                                <td>
-                                    <span th:each="d : ${u.departments}"
-                                          class="badge rounded-pill bg-success-subtle text-success me-1"
-                                          th:text="${d.name}"></span>
-                                    <span th:if="${u.departments.isEmpty()}" class="text-muted small">—</span>
-                                </td>
-                                <td>
-                                    <div class="d-flex flex-wrap align-items-center gap-1">
-                                        <span th:if="${u.enabled}" class="status-pill status-pill-active">
-                                            <span class="status-pill-dot"></span> فعال
-                                        </span>
-                                        <span th:unless="${u.enabled}" class="status-pill status-pill-inactive">
-                                            <span class="status-pill-dot"></span> غیرفعال
-                                        </span>
-                                        <span th:if="${lockedUserKeys != null and lockedUserKeys.contains(u.username.toLowerCase())}"
-                                              class="badge rounded-pill bg-warning-subtle text-warning-emphasis"
-                                              title="موقتاً به دلیل تلاش‌های ناموفق قفل شده است">
-                                            <i class="bi bi-lock-fill"></i> قفل موقت
-                                        </span>
-                                    </div>
-                                </td>
-                                <td>
-                                    <div class="d-flex align-items-center gap-1">
-                                        <!-- Edit user button bound via safe data-* attributes -->
-                                        <button type="button" class="btn btn-sm btn-outline-primary rounded-3"
-                                                onclick="editUser(this)"
-                                                title="ویرایش اطلاعات کاربر"
-                                                th:data-id="${u.id}"
-                                                th:data-username="${u.username}"
-                                                th:data-fullname="${u.fullName}"
-                                                th:data-email="${u.email ?: ''}"
-                                                th:data-logintype="${u.loginType}"
-                                                th:data-roleids="${u.roles.![id]}"
-                                                th:data-deptids="${u.departments.![id]}">
-                                            <i class="bi bi-pencil-square"></i>
+                                    <span th:if="${u.roles.isEmpty()}" style="color:var(--text-muted);">—</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.25rem;">
+                                    <span th:each="d : ${u.departments}" class="pcb-badge pcb-badge-success"
+                                          th:text="${d.fullHierarchyName}"></span>
+                                    <span th:if="${u.departments.isEmpty()}" style="color:var(--text-muted);">—</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.3rem;align-items:center;">
+                                    <span th:if="${u.enabled}" class="pcb-badge pcb-badge-success">
+                                        <span class="status-dot"></span> فعال
+                                    </span>
+                                    <span th:unless="${u.enabled}" class="pcb-badge pcb-badge-neutral">
+                                        <span class="status-dot"></span> غیرفعال
+                                    </span>
+                                    <span th:if="${lockedUserKeys != null and lockedUserKeys.contains(u.username.toLowerCase())}"
+                                          class="pcb-badge pcb-badge-warning" title="قفل موقت ورود">
+                                        <i class="bi bi-lock-fill"></i> قفل موقت
+                                    </span>
+                                </div>
+                            </td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.35rem;">
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm"
+                                            onclick="editUser(this)"
+                                            title="ویرایش اطلاعات کاربر"
+                                            th:data-id="${u.id}"
+                                            th:data-username="${u.username}"
+                                            th:data-fullname="${u.fullName}"
+                                            th:data-email="${u.email ?: ''}"
+                                            th:data-logintype="${u.loginType}"
+                                            th:data-roleids="${u.roles.![id]}"
+                                            th:data-deptids="${u.departments.![id]}">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+
+                                    <form th:action="@{/admin/users/{id}/toggle(id=${u.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm"
+                                                th:title="${u.enabled} ? 'غیرفعال کردن کاربر' : 'فعال کردن کاربر'">
+                                            <i th:class="${u.enabled} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
                                         </button>
+                                    </form>
 
-                                        <!-- Enable / Disable user account -->
-                                        <form th:action="@{/admin/users/{id}/toggle(id=${u.id})}" method="post" class="d-inline">
-                                            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                                            <button type="submit" class="btn btn-sm btn-outline-warning rounded-3"
-                                                    th:title="${u.enabled} ? 'غیرفعال کردن کاربر' : 'فعال کردن کاربر'">
-                                                <i th:class="${u.enabled} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
-                                            </button>
-                                        </form>
-
-                                        <!-- Early Unlock button shown only when the username is currently locked -->
-                                        <form th:if="${lockedUserKeys != null and lockedUserKeys.contains(u.username.toLowerCase())}"
-                                              th:action="@{/admin/users/unlock}" method="post" class="d-inline">
-                                            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                                            <input type="hidden" name="username" th:value="${u.username}">
-                                            <button type="submit" class="btn btn-sm btn-outline-success rounded-3"
-                                                    title="باز کردن قفل موقت ورود">
-                                                <i class="bi bi-unlock"></i>
-                                            </button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr th:if="${users.isEmpty()}" data-empty-row>
-                                <td colspan="8" class="text-center text-muted py-5">
-                                    <i class="bi bi-people fs-2 d-block mb-2 opacity-50"></i>
-                                    هیچ کاربری ثبت نشده است
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+                                    <form th:if="${lockedUserKeys != null and lockedUserKeys.contains(u.username.toLowerCase())}"
+                                          th:action="@{/admin/users/unlock}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <input type="hidden" name="username" th:value="${u.username}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm" style="color:var(--success);"
+                                                title="باز کردن قفل موقت ورود">
+                                            <i class="bi bi-unlock"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${users.isEmpty()}" data-empty-row>
+                            <td colspan="8" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+                                <i class="bi bi-people" style="font-size:2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
+                                هیچ کاربری ثبت نشده است
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
+    </main>
+</div>
+
+<!-- User Create / Edit Dialog -->
+<div class="pcb-dialog-backdrop" id="userModal">
+    <div class="pcb-dialog">
+        <form id="userModalForm" th:action="@{/admin/users/create}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="userModalTitle">افزودن کاربر جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div id="usernameSection" class="pcb-field">
+                    <label class="pcb-label" for="editUsername">نام کاربری *</label>
+                    <input type="text" class="pcb-input mono" dir="ltr" id="editUsername" name="username"
+                           placeholder="نام کاربری (برای کاربران دامین مطابق نام کاربری AD)">
+                </div>
+
+                <div id="usernameDisplay" class="pcb-field" style="display:none;padding:0.6rem 0.8rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);">
+                    <span style="font-size:0.74rem;color:var(--text-muted);display:block;">نام کاربری</span>
+                    <strong class="mono" dir="ltr" id="usernameDisplayText"></strong>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="editFullName">نام و نام خانوادگی *</label>
+                        <input type="text" class="pcb-input" id="editFullName" name="fullName" required>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="editEmail">ایمیل سازمانی</label>
+                        <input type="email" class="pcb-input mono" dir="ltr" id="editEmail" name="email" placeholder="user@company.local">
+                    </div>
+                </div>
+
+                <div class="pcb-field">
+                    <label class="pcb-label" for="editLoginType">نوع ورود (شیوه احراز هویت)</label>
+                    <select class="pcb-select" id="editLoginType" name="loginType" onchange="syncPasswordRequirement()">
+                        <option value="0">بدون محدودیت (Active Directory یا رمز داخلی)</option>
+                        <option value="1">فقط احراز هویت داخلی (رمز عبور پایگاه داده)</option>
+                        <option value="2">فقط Active Directory</option>
+                    </select>
+                </div>
+
+                <div class="pcb-field" id="passwordGroup">
+                    <label class="pcb-label" id="passwordLabel" for="editPassword">رمز عبور *</label>
+                    <input type="password" class="pcb-input mono" dir="ltr" id="editPassword" name="password">
+                    <small id="passwordHint" class="pcb-hint" style="display:none;"></small>
+                </div>
+
+                <div class="form-grid-2">
+                    <div>
+                        <label class="pcb-label">نقش‌های دسترسی</label>
+                        <div style="padding:0.6rem;border:1px solid var(--border-default);border-radius:var(--radius-md);max-height:155px;overflow-y:auto;background:var(--bg-subtle);">
+                            <label th:each="role : ${roles}" style="display:flex;align-items:center;gap:0.45rem;margin-bottom:0.35rem;font-size:0.83rem;cursor:pointer;">
+                                <input class="role-check" type="checkbox" name="roleIds" th:value="${role.id}">
+                                <span th:text="${role.description ?: role.name}"></span>
+                            </label>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="pcb-label">واحدهای سازمانی</label>
+                        <div style="padding:0.6rem;border:1px solid var(--border-default);border-radius:var(--radius-md);max-height:155px;overflow-y:auto;background:var(--bg-subtle);">
+                            <div th:if="${departments.isEmpty()}" style="font-size:0.8rem;color:var(--text-muted);">واحدی تعریف نشده است</div>
+                            <label th:each="dept : ${departments}" style="display:flex;align-items:center;gap:0.45rem;margin-bottom:0.35rem;font-size:0.83rem;cursor:pointer;">
+                                <input class="dept-check" type="checkbox" name="departmentIds" th:value="${dept.id}">
+                                <span th:text="${dept.fullHierarchyName}"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره تغییرات</button>
+            </div>
+        </form>
     </div>
 </div>
 
-<!-- ==================== User Create / Edit Modal ==================== -->
-<div class="modal fade" id="userModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title fw-bold" id="userModalTitle">افزودن کاربر جدید</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="بستن"></button>
-            </div>
-            <form id="userModalForm" th:action="@{/admin/users/create}" method="post">
-                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                <div class="modal-body">
-
-                    <!-- Editable username field (visible only during creation) -->
-                    <div id="usernameSection" class="mb-3">
-                        <label class="form-label small fw-semibold" for="editUsername">نام کاربری *</label>
-                        <input type="text" class="form-control font-monospace" dir="ltr" id="editUsername" name="username"
-                               placeholder="نام کاربری (برای کاربران دامین دقیقاً مطابق نام کاربری AD)">
-                    </div>
-
-                    <!-- Read-only username badge (visible during editing) -->
-                    <div id="usernameDisplay" class="mb-3 p-2 rounded-3 border" style="display:none; background: var(--pcb-bg-subtle);">
-                        <span class="text-muted small d-block">نام کاربری</span>
-                        <span class="fw-bold font-monospace" dir="ltr" id="usernameDisplayText"></span>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold" for="editFullName">نام و نام خانوادگی *</label>
-                        <input type="text" class="form-control" id="editFullName" name="fullName" required>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold" for="editEmail">ایمیل سازمانی</label>
-                        <input type="email" class="form-control font-monospace" dir="ltr" id="editEmail" name="email"
-                               placeholder="user@company.local">
-                    </div>
-
-                    <!-- Authentication Backend Restriction (loginType: 0 = Any, 1 = Local Only, 2 = AD Only) -->
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold" for="editLoginType">نوع ورود (شیوه احراز هویت)</label>
-                        <select class="form-select" id="editLoginType" name="loginType" onchange="syncPasswordRequirement()">
-                            <option value="0">بدون محدودیت (Active Directory یا رمز داخلی)</option>
-                            <option value="1">فقط احراز هویت داخلی (رمز عبور پایگاه داده)</option>
-                            <option value="2">فقط Active Directory</option>
-                        </select>
-                    </div>
-
-                    <div class="mb-3" id="passwordGroup">
-                        <label class="form-label small fw-semibold" id="passwordLabel" for="editPassword">رمز عبور *</label>
-                        <input type="password" class="form-control font-monospace" dir="ltr" id="editPassword" name="password">
-                        <small id="passwordHint" class="text-muted d-block mt-1" style="display:none;"></small>
-                    </div>
-
-                    <div class="row g-3">
-                        <div class="col-sm-6">
-                            <label class="form-label small fw-semibold d-block">نقش‌های دسترسی</label>
-                            <div class="p-2 rounded-3 border" style="max-height: 150px; overflow-y: auto;">
-                                <div th:each="role : ${roles}" class="form-check mb-1">
-                                    <input class="form-check-input role-check" type="checkbox"
-                                           name="roleIds"
-                                           th:value="${role.id}"
-                                           th:id="'modal-role-' + ${role.id}">
-                                    <label class="form-check-label small"
-                                           th:for="'modal-role-' + ${role.id}"
-                                           th:text="${role.description ?: role.name}"></label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="col-sm-6">
-                            <label class="form-label small fw-semibold d-block">واحدهای سازمانی</label>
-                            <div class="p-2 rounded-3 border" style="max-height: 150px; overflow-y: auto;">
-                                <div th:if="${departments.isEmpty()}" class="text-muted small">واحدی تعریف نشده است</div>
-                                <div th:each="dept : ${departments}" class="form-check mb-1">
-                                    <input class="form-check-input dept-check" type="checkbox"
-                                           name="departmentIds"
-                                           th:value="${dept.id}"
-                                           th:id="'modal-dept-' + ${dept.id}">
-                                    <label class="form-check-label small"
-                                           th:for="'modal-dept-' + ${dept.id}"
-                                           th:text="${dept.name}"></label>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">انصراف</button>
-                    <button type="submit" class="btn btn-primary rounded-3 px-4">ذخیره تغییرات</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<script th:src="@{/webjars/bootstrap/5.3.9/dist/js/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const contextPath = /*[[@{/}]]*/ '/';
     let isEditMode = false;
 
-    /**
-     * Adjusts password requirement and helper text based on modal mode (Create vs Edit)
-     * and selected loginType (2 = Active Directory only does not require a local password).
-     */
     function syncPasswordRequirement() {
         const loginType = document.getElementById('editLoginType').value;
         const pwdInput  = document.getElementById('editPassword');
@@ -318,38 +260,28 @@
             pwdLabel.textContent = isAdOnly ? 'رمز عبور داخلی (اختیاری)' : 'رمز عبور *';
             pwdInput.placeholder = isAdOnly ? 'بررسی رمز توسط Active Directory انجام می‌شود' : 'حداقل ۶ کاراکتر';
             pwdHint.style.display = isAdOnly ? '' : 'none';
-            pwdHint.textContent = isAdOnly
-                ? 'در حالت «فقط Active Directory» نیازی به تعیین رمز داخلی نیست.'
-                : '';
+            pwdHint.textContent = isAdOnly ? 'در حالت «فقط Active Directory» نیازی به تعیین رمز داخلی نیست.' : '';
         }
     }
 
-    /** Opens the modal in "Create User" mode with blank fields. */
     function openNewUserModal() {
         isEditMode = false;
         document.getElementById('userModalTitle').textContent = 'افزودن کاربر جدید';
         document.getElementById('userModalForm').action = contextPath + 'admin/users/create';
-
         document.getElementById('usernameSection').style.display = '';
         document.getElementById('editUsername').required = true;
         document.getElementById('editUsername').value = '';
-
         document.getElementById('usernameDisplay').style.display = 'none';
-
         document.getElementById('editFullName').value = '';
         document.getElementById('editEmail').value = '';
         document.getElementById('editLoginType').value = '0';
         document.getElementById('editPassword').value = '';
-
         syncPasswordRequirement();
-
         document.querySelectorAll('.role-check').forEach(cb => cb.checked = false);
         document.querySelectorAll('.dept-check').forEach(cb => cb.checked = false);
-
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
+        window.PcbUI.openDialog('userModal');
     }
 
-    /** Populates and opens the modal in "Edit User" mode from button data-* attributes. */
     function editUser(btn) {
         isEditMode = true;
         const userId    = btn.dataset.id;
@@ -360,28 +292,22 @@
 
         document.getElementById('userModalTitle').textContent = 'ویرایش کاربر';
         document.getElementById('userModalForm').action = contextPath + 'admin/users/' + userId + '/update';
-
         document.getElementById('usernameSection').style.display = 'none';
         document.getElementById('editUsername').required = false;
-
         document.getElementById('usernameDisplay').style.display = '';
         document.getElementById('usernameDisplayText').textContent = username;
-
         document.getElementById('editFullName').value  = btn.dataset.fullname || '';
         document.getElementById('editEmail').value     = btn.dataset.email    || '';
         document.getElementById('editLoginType').value = String(loginType);
         document.getElementById('editPassword').value  = '';
-
         syncPasswordRequirement();
-
         document.querySelectorAll('.role-check').forEach(cb => {
             cb.checked = roleIds.includes(String(cb.value));
         });
         document.querySelectorAll('.dept-check').forEach(cb => {
             cb.checked = deptIds.includes(String(cb.value));
         });
-
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
+        window.PcbUI.openDialog('userModal');
     }
 
     document.addEventListener('DOMContentLoaded', () => {

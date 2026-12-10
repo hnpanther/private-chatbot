@@ -98,6 +98,10 @@ public class SecurityConfig {
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
                 .requestMatchers("/login", "/error").permitAll()
+                // System-wide user and department management is restricted strictly to ROLE_ADMIN
+                .requestMatchers("/admin/users/**", "/admin/departments/**").hasRole("ADMIN")
+                // Dashboard, chatbots, and RAG knowledge base documents allow both ROLE_ADMIN and scoped ROLE_DEPT_ADMIN
+                .requestMatchers("/admin", "/admin/", "/admin/chatbots/**", "/admin/documents/**").hasAnyRole("ADMIN", "DEPT_ADMIN")
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )

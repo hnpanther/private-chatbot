@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<!--
+  Admin RAG Knowledge Base & Document Ingestion View (100% Offline Bespoke RTL Design System)
+  Supports multi-file upload onto local disk (data/), two-lane Apache Tika 4.1 extraction + Persian OCR,
+  per-chatbot or global RAG scoping, live background job status polling, re-indexing, and clean deletion.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>پایگاه دانش و اسناد RAG | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
+    <link rel="stylesheet" th:href="@{/css/style.css}">
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('documents')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-file-earmark-richtext" style="color:var(--brand);"></i>
+                    <span>پایگاه دانش و بارگذاری اسناد (RAG)</span>
+                </h1>
+                <p class="page-subtitle">
+                    ذخیره فایل‌ها در پوشه محلی <code class="mono">data/</code>، استخراج متن با Apache Tika 4.1 (شامل OCR فارسی) و اختصاص دقیق هر سند به چت‌بات‌های مرتبط
+                </p>
+            </div>
+            <button class="pcb-btn pcb-btn-primary" type="button" onclick="openUploadDialog()">
+                <i class="bi bi-cloud-arrow-up"></i>
+                <span>بارگذاری سند جدید</span>
+            </button>
+        </div>
+
+        <!-- Status Summary Tiles -->
+        <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--brand-soft);color:var(--brand);">
+                    <i class="bi bi-files"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" th:text="${documents != null ? documents.size() : 0}">0</div>
+                    <div class="stat-tile-label">کل اسناد بارگذاری‌شده</div>
+                </div>
+            </div>
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--success-soft);color:var(--success);">
+                    <i class="bi bi-check2-circle"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" id="statIndexedCount" th:text="${indexedCount ?: 0}">0</div>
+                    <div class="stat-tile-label">ایندکس‌شده در pgVector</div>
+                </div>
+            </div>
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--info-soft);color:var(--info);">
+                    <i class="bi bi-hourglass-split"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" id="statQueueCount" th:text="${activeQueueCount ?: 0}">0</div>
+                    <div class="stat-tile-label">در حال استخراج / امبدینگ</div>
+                </div>
+            </div>
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--danger-soft);color:var(--danger);">
+                    <i class="bi bi-exclamation-octagon"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" id="statFailedCount" th:text="${failedCount ?: 0}">0</div>
+                    <div class="stat-tile-label">نیازمند بررسی / خطادار</div>
+                </div>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <!-- Documents Table -->
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <div class="search-box" style="min-width:260px;max-width:400px;flex:1;">
+                    <i class="bi bi-search"></i>
+                    <input type="text" id="docSearchInput" class="pcb-input"
+                           placeholder="جستجوی نام فایل، چت‌بات‌های متصل یا وضعیت...">
+                </div>
+                <span style="font-size:0.8rem;color:var(--text-muted);">
+                    قالب‌های پشتیبانی‌شده: PDF، Word، Excel، PowerPoint، TXT، Markdown، CSV و تصاویر (OCR)
+                </span>
+            </div>
+
+            <div class="pcb-table-wrap">
+                <table class="pcb-table" id="documentsTable">
+                    <thead>
+                        <tr>
+                            <th>نام فایل و مشخصات</th>
+                            <th>چت‌بات‌های متصل (دامنه جستجوی RAG)</th>
+                            <th>وضعیت پردازش</th>
+                            <th>قطعات (Chunks)</th>
+                            <th>تاریخ بارگذاری</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="doc : ${documents}" th:data-doc-row="${doc.id}">
+                            <td>
+                                <div style="display:flex;align-items:flex-start;gap:0.65rem;">
+                                    <span class="stat-tile-icon" style="width:36px;height:36px;font-size:1.05rem;background:var(--brand-soft);color:var(--brand);">
+                                        <i class="bi bi-file-earmark-text"></i>
+                                    </span>
+                                    <div>
+                                        <div style="font-weight:700;word-break:break-all;" dir="auto" th:text="${doc.originalFilename}"></div>
+                                        <div style="font-size:0.73rem;color:var(--text-muted);display:flex;gap:0.5rem;flex-wrap:wrap;">
+                                            <span class="mono" th:text="${#numbers.formatDecimal(doc.fileSize / 1024.0, 1, 1) + ' KB'}"></span>
+                                            <span th:if="${doc.uploadedBy != null}" th:text="${'• توسط ' + doc.uploadedBy}"></span>
+                                            <span th:data-doc-ocr="${doc.id}"
+                                                  th:style="${doc.ocrUsed ? '' : 'display:none;'}"
+                                                  class="pcb-badge pcb-badge-warning" style="padding:0.05rem 0.45rem;font-size:0.68rem;">
+                                                OCR فارسی
+                                            </span>
+                                        </div>
+                                        <div th:data-doc-err="${doc.id}"
+                                             th:style="${(doc.errorMessage != null and !doc.errorMessage.isBlank() ? '' : 'display:none;') + (doc.status.name() == 'QUEUED' ? 'color:var(--warning);' : 'color:var(--danger);')}"
+                                             th:text="${doc.errorMessage}"
+                                             style="font-size:0.74rem;margin-top:0.25rem;max-width:360px;"></div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                <span th:if="${doc.globalScope}" class="pcb-badge pcb-badge-info">
+                                    <i class="bi bi-globe2"></i> عمومی (مشترک همه چت‌بات‌ها)
+                                </span>
+                                <div th:unless="${doc.globalScope}" style="display:flex;flex-wrap:wrap;gap:0.28rem;">
+                                    <span th:each="cb : ${doc.assignedChatBots}" class="pcb-badge pcb-badge-brand">
+                                        <i class="bi bi-robot"></i>
+                                        <span th:text="${cb.name}"></span>
+                                    </span>
+                                    <span th:if="${doc.assignedChatBots.isEmpty()}" class="pcb-badge pcb-badge-neutral">بدون چت‌بات</span>
+                                </div>
+                            </td>
+                            <td th:data-doc-status-cell="${doc.id}">
+                                <span th:if="${doc.status.name() == 'INDEXED'}" class="pcb-badge pcb-badge-success">
+                                    <span class="status-dot"></span> آماده جستجو
+                                </span>
+                                <span th:if="${doc.status.name() == 'QUEUED'}" class="pcb-badge pcb-badge-neutral" data-active-job>
+                                    <span class="status-dot pulse"></span> در صف انتظار
+                                </span>
+                                <span th:if="${doc.status.name() == 'EXTRACTING'}" class="pcb-badge pcb-badge-info" data-active-job>
+                                    <span class="status-dot pulse"></span> در حال استخراج (Tika)
+                                </span>
+                                <span th:if="${doc.status.name() == 'EMBEDDING'}" class="pcb-badge pcb-badge-brand" data-active-job>
+                                    <span class="status-dot pulse"></span> در حال امبدینگ
+                                </span>
+                                <span th:if="${doc.status.name() == 'FAILED'}" class="pcb-badge pcb-badge-danger">
+                                    <i class="bi bi-exclamation-triangle"></i> خطا در پردازش
+                                </span>
+                            </td>
+                            <td>
+                                <span class="mono" style="font-weight:700;" th:data-doc-chunks="${doc.id}" th:text="${doc.chunkCount}">0</span>
+                                <span style="font-size:0.73rem;color:var(--text-muted);"
+                                      th:data-doc-pages="${doc.id}"
+                                      th:text="${doc.pageCount > 0 ? ' (' + doc.pageCount + ' واحد)' : ''}"></span>
+                            </td>
+                            <td style="font-size:0.78rem;color:var(--text-muted);" th:text="${@shamsi.format(doc.createdAt)}"></td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.35rem;">
+                                    <!-- Edit Chatbot Scope Button -->
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm"
+                                            title="تعیین چت‌بات‌های مرتبط با این سند"
+                                            th:data-id="${doc.id}"
+                                            th:data-filename="${doc.originalFilename}"
+                                            th:data-global="${doc.globalScope}"
+                                            th:data-botids="${doc.assignedChatBots.![id]}"
+                                            onclick="openAssignDialog(this)">
+                                        <i class="bi bi-sliders"></i>
+                                    </button>
+
+                                    <!-- Manual Re-index Button -->
+                                    <form th:action="@{/admin/documents/{id}/reindex(id=${doc.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm" title="استخراج و امبدینگ مجدد">
+                                            <i class="bi bi-arrow-clockwise"></i>
+                                        </button>
+                                    </form>
+
+                                    <!-- Delete from Disk + VectorStore Button -->
+                                    <form th:action="@{/admin/documents/{id}/delete(id=${doc.id})}" method="post"
+                                          style="margin:0;"
+                                          onsubmit="return confirm('آیا از حذف کامل این سند از پوشه data و حذف بردارهای آن از پایگاه دانش اطمینان دارید؟')">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف کامل سند">
+                                            <i class="bi bi-trash3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${documents == null or documents.isEmpty()}" data-empty-row>
+                            <td colspan="6" style="text-align:center;padding:3.2rem 1rem;color:var(--text-muted);">
+                                <i class="bi bi-cloud-arrow-up" style="font-size:2.2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
+                                هنوز سندی در پایگاه دانش بارگذاری نشده است. روی دکمه «بارگذاری سند جدید» کلیک کنید.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- ==================== Upload Multi-File RAG Document Dialog ==================== -->
+<div class="pcb-dialog-backdrop" id="uploadDocModal">
+    <div class="pcb-dialog lg">
+        <form th:action="@{/admin/documents/upload}" method="post" enctype="multipart/form-data">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">بارگذاری اسناد در پایگاه دانش (RAG)</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <!-- Drag-and-Drop Zone -->
+                <div class="pcb-field">
+                    <label class="pcb-label">انتخاب فایل‌ها *</label>
+                    <div class="upload-dropzone" id="uploadDropzone" onclick="document.getElementById('uploadFilesInput').click()">
+                        <i class="bi bi-cloud-arrow-up" style="font-size:2.1rem;color:var(--brand);display:block;margin-bottom:0.4rem;"></i>
+                        <div style="font-weight:700;font-size:0.9rem;">فایل‌ها را اینجا بکشید و رها کنید یا برای انتخاب کلیک نمایید</div>
+                        <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.25rem;">
+                            پشتیبانی از بارگذاری هم‌زمان چند فایل (PDF، DOCX، XLSX، PPTX، TXT، MD، CSV، PNG/JPG) — ذخیره در پوشه <code class="mono">data/</code>
+                        </div>
+                        <input type="file" id="uploadFilesInput" name="files" multiple required style="display:none;"
+                               onchange="renderSelectedFilesList(this)">
+                    </div>
+                    <div id="selectedFilesPreview" style="margin-top:0.55rem;font-size:0.8rem;color:var(--brand);font-weight:600;"></div>
+                </div>
+
+                <!-- Scope Assignment -->
+                <div class="pcb-field" th:if="${isFullAdmin}">
+                    <label class="pcb-switch-row" for="uploadGlobalScope">
+                        <input type="checkbox" name="globalScope" value="true" id="uploadGlobalScope"
+                               onchange="toggleBotChecklist('uploadGlobalScope', 'uploadBotsWrap')">
+                        <span style="font-size:0.86rem;font-weight:600;">
+                            سند عمومی و مشترک برای تمام چت‌بات‌های سامانه باشد
+                        </span>
+                    </label>
+                </div>
+
+                <div class="pcb-field" id="uploadBotsWrap">
+                    <label class="pcb-label">اختصاص به چت‌بات‌های مشخص (جستجوی RAG فقط برای چت‌بات‌های انتخابی):</label>
+                    <div class="chatbot-check-grid">
+                        <div th:if="${chatbots.isEmpty()}" style="font-size:0.8rem;color:var(--text-muted);">
+                            ابتدا حداقل یک چت‌بات در بخش «چت‌بات‌ها و مدل‌ها» ایجاد کنید.
+                        </div>
+                        <label th:each="bot : ${chatbots}" class="chatbot-check-card">
+                            <input type="checkbox" name="chatbotIds" th:value="${bot.id}" class="upload-bot-check">
+                            <div style="min-width:0;">
+                                <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" th:text="${bot.name}"></div>
+                                <div style="font-size:0.7rem;color:var(--text-muted);" th:text="${bot.department.name}"></div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">
+                    <i class="bi bi-upload"></i>
+                    <span>شروع بارگذاری و استخراج</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- ==================== Edit Document Chatbot Assignments Dialog ==================== -->
+<div class="pcb-dialog-backdrop" id="assignDocModal">
+    <div class="pcb-dialog">
+        <form id="assignDocForm" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">ویرایش چت‌بات‌های مرتبط با سند</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div style="padding:0.6rem 0.85rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);margin-bottom:0.95rem;">
+                    <div style="font-size:0.73rem;color:var(--text-muted);">نام سند</div>
+                    <strong id="assignDocFilename" dir="auto"></strong>
+                </div>
+
+                <div class="pcb-field" th:if="${isFullAdmin}">
+                    <label class="pcb-switch-row" for="assignGlobalScope">
+                        <input type="checkbox" name="globalScope" value="true" id="assignGlobalScope"
+                               onchange="toggleBotChecklist('assignGlobalScope', 'assignBotsWrap')">
+                        <span style="font-size:0.86rem;font-weight:600;">سند عمومی (قابل جستجو در تمام چت‌بات‌ها)</span>
+                    </label>
+                </div>
+
+                <div class="pcb-field" id="assignBotsWrap">
+                    <label class="pcb-label">چت‌بات‌های مجاز برای بازیابی RAG از این سند:</label>
+                    <div class="chatbot-check-grid">
+                        <label th:each="bot : ${chatbots}" class="chatbot-check-card">
+                            <input type="checkbox" name="chatbotIds" th:value="${bot.id}" class="assign-bot-check">
+                            <div style="min-width:0;">
+                                <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" th:text="${bot.name}"></div>
+                                <div style="font-size:0.7rem;color:var(--text-muted);" th:text="${bot.department.name}"></div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره و بروزرسانی بردارها</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:inline="javascript">
+    const contextPath = /*[[@{/}]]*/ '/';
+
+    function openUploadDialog() {
+        const input = document.getElementById('uploadFilesInput');
+        if (input) input.value = '';
+        document.getElementById('selectedFilesPreview').textContent = '';
+        const globalToggle = document.getElementById('uploadGlobalScope');
+        if (globalToggle) {
+            globalToggle.checked = false;
+            toggleBotChecklist('uploadGlobalScope', 'uploadBotsWrap');
+        }
+        document.querySelectorAll('.upload-bot-check').forEach(cb => cb.checked = false);
+        window.PcbUI.openDialog('uploadDocModal');
+    }
+
+    function renderSelectedFilesList(input) {
+        const preview = document.getElementById('selectedFilesPreview');
+        if (!input.files || input.files.length === 0) {
+            preview.textContent = '';
+            return;
+        }
+        const names = Array.from(input.files).map(f => f.name);
+        preview.textContent = names.length + ' فایل انتخاب شد: ' + names.join(' ، ');
+    }
+
+    function toggleBotChecklist(checkboxId, wrapId) {
+        const cb = document.getElementById(checkboxId);
+        const wrap = document.getElementById(wrapId);
+        if (!cb || !wrap) return;
+        wrap.style.opacity = cb.checked ? '0.45' : '1';
+        wrap.style.pointerEvents = cb.checked ? 'none' : 'auto';
+    }
+
+    function openAssignDialog(btn) {
+        const docId   = btn.dataset.id;
+        const name    = btn.dataset.filename || '';
+        const isGlob  = btn.dataset.global === 'true';
+        const botIds  = btn.dataset.botids ? btn.dataset.botids.replace(/[\[\] ]/g, '').split(',').filter(Boolean) : [];
+
+        document.getElementById('assignDocForm').action = contextPath + 'admin/documents/' + docId + '/assign';
+        document.getElementById('assignDocFilename').textContent = name;
+
+        const globalCb = document.getElementById('assignGlobalScope');
+        if (globalCb) {
+            globalCb.checked = isGlob;
+            toggleBotChecklist('assignGlobalScope', 'assignBotsWrap');
+        }
+
+        document.querySelectorAll('.assign-bot-check').forEach(cb => {
+            cb.checked = botIds.includes(String(cb.value));
+        });
+
+        window.PcbUI.openDialog('assignDocModal');
+    }
+
+    function renderStatusBadge(status) {
+        switch (status) {
+            case 'INDEXED':
+                return '<span class="pcb-badge pcb-badge-success"><span class="status-dot"></span> آماده جستجو</span>';
+            case 'QUEUED':
+                return '<span class="pcb-badge pcb-badge-neutral" data-active-job><span class="status-dot pulse"></span> در صف انتظار</span>';
+            case 'EXTRACTING':
+                return '<span class="pcb-badge pcb-badge-info" data-active-job><span class="status-dot pulse"></span> در حال استخراج (Tika)</span>';
+            case 'EMBEDDING':
+                return '<span class="pcb-badge pcb-badge-brand" data-active-job><span class="status-dot pulse"></span> در حال امبدینگ</span>';
+            default:
+                return '<span class="pcb-badge pcb-badge-danger"><i class="bi bi-exclamation-triangle"></i> خطا در پردازش</span>';
+        }
+    }
+
+    /** Polls GET /admin/documents/status while any background ingestion job is active. */
+    async function pollIngestionStatuses() {
+        if (!document.querySelector('[data-active-job]')) return;
+        try {
+            const res = await fetch(contextPath + 'admin/documents/status');
+            if (!res.ok) return;
+            const list = await res.json();
+            let indexed = 0, active = 0, failed = 0;
+
+            list.forEach(item => {
+                if (item.status === 'INDEXED') indexed++;
+                else if (item.status === 'FAILED') failed++;
+                else active++;
+
+                const statusCell = document.querySelector(`[data-doc-status-cell="${item.id}"]`);
+                if (statusCell) statusCell.innerHTML = renderStatusBadge(item.status);
+
+                const chunksEl = document.querySelector(`[data-doc-chunks="${item.id}"]`);
+                if (chunksEl) chunksEl.textContent = item.chunkCount;
+
+                const pagesEl = document.querySelector(`[data-doc-pages="${item.id}"]`);
+                if (pagesEl) pagesEl.textContent = item.pageCount > 0 ? ` (${item.pageCount} واحد)` : '';
+
+                const ocrEl = document.querySelector(`[data-doc-ocr="${item.id}"]`);
+                if (ocrEl) ocrEl.style.display = item.ocrUsed ? '' : 'none';
+
+                const errEl = document.querySelector(`[data-doc-err="${item.id}"]`);
+                if (errEl) {
+                    errEl.textContent = item.errorMessage || '';
+                    errEl.style.display = item.errorMessage ? '' : 'none';
+                    errEl.style.color = item.status === 'QUEUED' ? 'var(--warning)' : 'var(--danger)';
+                }
+            });
+
+            const idxStat = document.getElementById('statIndexedCount');
+            const qStat   = document.getElementById('statQueueCount');
+            const fStat   = document.getElementById('statFailedCount');
+            if (idxStat) idxStat.textContent = indexed;
+            if (qStat)   qStat.textContent   = active;
+            if (fStat)   fStat.textContent   = failed;
+
+            if (active > 0) {
+                setTimeout(pollIngestionStatuses, 2400);
+            }
+        } catch (e) {}
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        window.PcbUI.bindTableSearch('docSearchInput', 'documentsTable');
+
+        // Drag-and-drop file binding
+        const dropzone = document.getElementById('uploadDropzone');
+        const fileInput = document.getElementById('uploadFilesInput');
+        if (dropzone && fileInput) {
+            ['dragenter', 'dragover'].forEach(evt => {
+                dropzone.addEventListener(evt, e => {
+                    e.preventDefault();
+                    dropzone.classList.add('dragover');
+                });
+            });
+            ['dragleave', 'drop'].forEach(evt => {
+                dropzone.addEventListener(evt, e => {
+                    e.preventDefault();
+                    dropzone.classList.remove('dragover');
+                });
+            });
+            dropzone.addEventListener('drop', e => {
+                if (e.dataTransfer?.files?.length) {
+                    fileInput.files = e.dataTransfer.files;
+                    renderSelectedFilesList(fileInput);
+                }
+            });
+        }
+
+        if (document.querySelector('[data-active-job]')) {
+            setTimeout(pollIngestionStatuses, 1800);
+        }
+    });
+</script>
+</body>
+</html>

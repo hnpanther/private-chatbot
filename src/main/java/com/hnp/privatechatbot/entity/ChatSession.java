@@ -26,6 +26,10 @@ public class ChatSession {
     @Column(length = 300)
     private String title;
 
+    /** Pinned conversations appear at the top of the user's session history sidebar. */
+    @Column(name = "pinned", nullable = false, columnDefinition = "boolean default false")
+    private boolean pinned = false;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 

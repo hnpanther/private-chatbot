@@ -5,55 +5,81 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 
 /**
- * Converts Gregorian dates to Solar Hijri (Shamsi/Jalali) with Persian digits.
- * Registered as a Spring bean so Thymeleaf templates can call it via ${@shamsi.format(date)}.
+ * Converts Gregorian dates and timestamps into the Solar Hijri (Shamsi / Jalali) calendar
+ * formatted with Persian digits.
+ *
+ * <p>Registered as {@code @Component("shamsi")} so Thymeleaf views invoke it via
+ * {@code ${@shamsi.format(date)}} and {@code ${@shamsi.formatTime(date)}}.
  */
 @Component("shamsi")
 public class ShamsiDateUtil {
 
+    private static final int[] G_DAYS_IN_MONTH = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    private static final int[] J_DAYS_IN_MONTH = {31, 31, 31, 31, 31, 31, 30, 30, 30, 30, 30, 29};
+
+    /** Formats a {@link LocalDateTime} as {@code YYYY/MM/DD - HH:mm} in Persian digits. */
     public String format(LocalDateTime dt) {
-        if (dt == null) return "";
+        if (dt == null) {
+            return "";
+        }
         int[] j = toJalali(dt.getYear(), dt.getMonthValue(), dt.getDayOfMonth());
-        String s = String.format("%04d/%02d/%02d - %02d:%02d", j[0], j[1], j[2], dt.getHour(), dt.getMinute());
+        String s = String.format("%04d/%02d/%02d - %02d:%02d",
+                j[0], j[1], j[2], dt.getHour(), dt.getMinute());
         return toPersianDigits(s);
     }
 
+    /** Formats only the time portion ({@code HH:mm}) in Persian digits. */
     public String formatTime(LocalDateTime dt) {
-        if (dt == null) return "";
+        if (dt == null) {
+            return "";
+        }
         return toPersianDigits(String.format("%02d:%02d", dt.getHour(), dt.getMinute()));
     }
 
     /**
-     * Standard Gregorian-to-Jalali conversion algorithm (same as jalaali-js).
-     * Returns [year, month, day] in Jalali calendar.
+     * Canonical FarsiWeb Gregorian-to-Jalali calendar conversion algorithm.
+     *
+     * @param gy Gregorian year (e.g. 2026)
+     * @param gm Gregorian month (1..12)
+     * @param gd Gregorian day of month (1..31)
+     * @return {@code [jalaliYear, jalaliMonth, jalaliDay]}
      */
-    private int[] toJalali(int gy, int gm, int gd) {
-        int[] gDayNo = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
-        int[] jDayNo = {0, 31, 62, 93, 124, 155, 186, 216, 246, 276, 306, 337};
+    public static int[] toJalali(int gy, int gm, int gd) {
+        int gyOffset = gy - 1600;
+        int gmOffset = gm - 1;
+        int gdOffset = gd - 1;
 
-        int gy2 = (gm > 2) ? gy + 1 : gy;
-        int dayNo = 365 * (gy - 1600)
-                + (gy2 - 1601) / 4
-                - (gy2 - 1) / 100
-                + (gy2 + 299) / 400
-                + gDayNo[gm - 1] + gd - 1;
-        if (gm > 2 && ((gy % 4 == 0 && gy % 100 != 0) || gy % 400 == 0)) dayNo++;
+        int gDayNo = 365 * gyOffset
+                + (gyOffset + 3) / 4
+                - (gyOffset + 99) / 100
+                + (gyOffset + 399) / 400;
 
-        int jDay = dayNo - 79;
-        int np = jDay / 12053;
-        jDay %= 12053;
+        for (int i = 0; i < gmOffset; ++i) {
+            gDayNo += G_DAYS_IN_MONTH[i];
+        }
+        if (gmOffset > 1 && ((gy % 4 == 0 && gy % 100 != 0) || (gy % 400 == 0))) {
+            gDayNo++;
+        }
+        gDayNo += gdOffset;
 
-        int jy = 979 + 33 * np + 4 * (jDay / 1461);
-        jDay %= 1461;
+        int jDayNo = gDayNo - 79;
+        int jNp = jDayNo / 12053;
+        jDayNo %= 12053;
 
-        if (jDay >= 366) {
-            jy += (jDay - 1) / 365;
-            jDay = (jDay - 1) % 365;
+        int jy = 979 + 33 * jNp + 4 * (jDayNo / 1461);
+        jDayNo %= 1461;
+
+        if (jDayNo >= 366) {
+            jy += (jDayNo - 1) / 365;
+            jDayNo = (jDayNo - 1) % 365;
         }
 
         int jm = 0;
-        while (jm < 11 && jDay >= jDayNo[jm + 1]) jm++;
-        int jd = jDay - jDayNo[jm] + 1;
+        while (jm < 11 && jDayNo >= J_DAYS_IN_MONTH[jm]) {
+            jDayNo -= J_DAYS_IN_MONTH[jm];
+            jm++;
+        }
+        int jd = jDayNo + 1;
 
         return new int[]{jy, jm + 1, jd};
     }

@@ -4,14 +4,14 @@
 
 ---
 
-## Overview
+## Overview & Delivery Status
 
-| Phase | Milestone | Primary Goal |
-|---|---|---|
-| **Phase 1** | Real-Time Token Streaming & Latency Optimization | Stream LLM responses word-by-word (SSE) with live reasoning/Markdown rendering and zero wasted RAG overhead |
-| **Phase 2** | In-App Document Upload, Apache Tika Extraction & Scoped RAG | Upload documents directly in the app, extract Persian/English text & OCR via Apache Tika, chunk/embed into pgVector, and assign each file to specific chatbots |
-| **Phase 3** | Advanced Enterprise Chat Workspace | Source citations, stop/regenerate controls, session search/rename/pinning, and token usage analytics |
-| **Phase 4** | Complete UI/UX Overhaul (Beyond Bootstrap) | Replace Bootstrap with a purpose-built, locally bundled enterprise AI interface (e.g., Tailwind CSS + Alpine.js/HTMX or SPA) optimized for Persian RTL |
+| Phase | Milestone | Status | Primary Goal |
+|---|---|---|---|
+| **Phase 1** | Real-Time Token Streaming & Latency Optimization | **Completed** | Stream LLM responses word-by-word (SSE) with live reasoning/Markdown rendering, Stop Generating, RAG toggle, and Thinking toggle |
+| **Phase 2** | In-App Document Upload, Disk Storage (`data/`), Apache Tika Extraction & Scoped RAG | **Completed** | Upload documents onto git-ignored `data/` disk storage, extract Persian/English text & OCR via two-lane Apache Tika 4.1, normalize/chunk/embed into pgVector, and assign each file to specific chatbots |
+| **Phase 3** | Advanced Enterprise Chat Workspace & Scoped Admin | **Completed** | Grounded RAG source citations, regenerate controls, session search/rename/pinning/Markdown export, `ROLE_DEPT_ADMIN` enforcement, and token usage analytics |
+| **Phase 4** | Complete UI/UX Overhaul (Beyond Bootstrap) | **Completed** | Replaced Bootstrap CSS/JS across all templates with a bespoke, 100% offline Persian RTL Enterprise Design System (`Ctrl+K` quick switcher, custom scrollable dialogs, GFM tables, offline syntax highlighting, `dir="auto"`) |
 
 ---
 

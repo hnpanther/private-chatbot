@@ -40,6 +40,9 @@ ProdLogs/
 **/.env
 !**/.env.example
 
-### Local model caches & custom OCR tessdata under deploy/ ###
+### Local model caches, uploaded RAG documents & custom OCR tessdata ###
+/data/
+data/
 deploy/docker/tools/vllm/storage/
 deploy/docker/tools/tika/tessdata/
+src/main/resources/application-local.properties

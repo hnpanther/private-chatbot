@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
-  Admin Department Management View
-  Manages organizational units used to scope chatbot visibility per user.
+  Admin Hierarchical Organizational Departments View (100% Offline Bespoke RTL Design System)
+  Supports multi-level parent/child sub-departments with downward chatbot access inheritance.
 -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
 <head>
@@ -9,194 +9,218 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>مدیریت واحدهای سازمانی | پنل مدیریت</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
     <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
     <link rel="stylesheet" th:href="@{/css/style.css}">
 </head>
 <body>
 
-<!-- Top Application Navbar -->
 <div th:replace="~{fragments/navbar :: navbar}"></div>
 
-<div class="container-fluid py-4 px-3 px-lg-4">
-    <div class="row g-4">
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('departments')}"></div>
 
-        <!-- Admin Navigation Sidebar -->
-        <div class="col-lg-2 col-md-3">
-            <div th:replace="~{fragments/navbar :: adminSidebar('departments')}"></div>
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-diagram-3" style="color:var(--brand);"></i>
+                    <span>واحدهای سازمانی (سلسله‌مراتبی)</span>
+                </h1>
+                <p class="page-subtitle">
+                    تعریف واحدها و زیرمجموعه‌ها — کاربران هر واحد والد به‌صورت خودکار به چت‌بات‌های واحدهای زیرمجموعه آن نیز دسترسی دارند
+                </p>
+            </div>
+            <button class="pcb-btn pcb-btn-primary" type="button" onclick="openNewDeptModal()">
+                <i class="bi bi-plus-lg"></i>
+                <span>تعریف واحد جدید</span>
+            </button>
         </div>
 
-        <!-- Main Departments Management Content -->
-        <div class="col-lg-10 col-md-9">
-            <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
-                <div>
-                    <h4 class="fw-bold mb-1 d-flex align-items-center gap-2">
-                        <i class="bi bi-diagram-3 text-primary"></i>
-                        <span>واحدهای سازمانی</span>
-                    </h4>
-                    <p class="text-muted small mb-0">تعریف و سازمان‌دهی دپارتمان‌ها جهت تفکیک چت‌بات‌های تخصصی</p>
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
+                    <i class="bi bi-search"></i>
+                    <input type="text" id="deptSearchInput" class="pcb-input"
+                           placeholder="جستجوی نام واحد، واحد والد، نام انگلیسی یا توضیحات...">
                 </div>
-                <button class="btn btn-primary rounded-3 px-3 py-2" type="button" onclick="openNewDeptModal()">
-                    <i class="bi bi-plus-lg me-1"></i> تعریف واحد جدید
-                </button>
+                <span style="font-size:0.82rem;color:var(--text-muted);">
+                    تعداد کل: <strong th:text="${departments != null ? departments.size() : 0}">0</strong> واحد
+                </span>
             </div>
 
-            <!-- Flash Alerts -->
-            <div th:if="${success}" class="alert alert-success alert-dismissible fade show d-flex align-items-center gap-2">
-                <i class="bi bi-check-circle-fill"></i>
-                <span th:text="${success}"></span>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table" id="departmentsTable">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>نام واحد سازمانی</th>
+                            <th>جایگاه در سلسله‌مراتب</th>
+                            <th>شناسه / نام انگلیسی</th>
+                            <th>توضیحات</th>
+                            <th>وضعیت</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="d, stat : ${departments}">
+                            <td th:text="${stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
+                            <td>
+                                <div th:style="${'display:flex;align-items:center;gap:0.45rem;padding-right:' + (d.hierarchyDepth * 1.15) + 'rem;'}">
+                                    <i th:if="${d.parent != null}" class="bi bi-arrow-return-left" style="color:var(--brand);font-size:0.85rem;"></i>
+                                    <i th:if="${d.parent == null}" class="bi bi-building" style="color:var(--text-muted);font-size:0.85rem;"></i>
+                                    <strong th:text="${d.name}"></strong>
+                                </div>
+                            </td>
+                            <td>
+                                <span th:if="${d.parent == null}" class="pcb-badge pcb-badge-neutral">
+                                    واحد سطح اول (ریشه)
+                                </span>
+                                <span th:if="${d.parent != null}" class="pcb-badge pcb-badge-brand"
+                                      th:text="${d.fullHierarchyName}"></span>
+                            </td>
+                            <td class="mono" style="color:var(--text-muted);font-size:0.82rem;"
+                                th:text="${d.nameEn != null and !d.nameEn.isBlank() ? d.nameEn : '—'}"></td>
+                            <td style="color:var(--text-muted);font-size:0.83rem;"
+                                th:text="${d.description != null and !d.description.isBlank() ? d.description : '—'}"></td>
+                            <td>
+                                <span th:if="${d.active}" class="pcb-badge pcb-badge-success">
+                                    <span class="status-dot"></span> فعال
+                                </span>
+                                <span th:unless="${d.active}" class="pcb-badge pcb-badge-neutral">
+                                    <span class="status-dot"></span> غیرفعال
+                                </span>
+                            </td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.35rem;">
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm"
+                                            title="ویرایش واحد"
+                                            th:data-id="${d.id}"
+                                            th:data-name="${d.name}"
+                                            th:data-nameen="${d.nameEn}"
+                                            th:data-desc="${d.description}"
+                                            th:data-parentid="${d.parent != null ? d.parent.id : ''}"
+                                            th:data-active="${d.active}"
+                                            onclick="editDeptFromBtn(this)">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+                                    <form th:action="@{/admin/departments/{id}/delete(id=${d.id})}" method="post"
+                                          style="margin:0;"
+                                          onsubmit="return confirm('آیا از حذف این واحد سازمانی اطمینان دارید؟')">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف واحد">
+                                            <i class="bi bi-trash3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${departments.isEmpty()}" data-empty-row>
+                            <td colspan="7" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+                                <i class="bi bi-diagram-3" style="font-size:2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
+                                هنوز هیچ واحد سازمانی ثبت نشده است
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
-            <div th:if="${error}" class="alert alert-danger alert-dismissible fade show d-flex align-items-center gap-2">
-                <i class="bi bi-exclamation-triangle-fill"></i>
-                <span th:text="${error}"></span>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            </div>
+        </div>
+    </main>
+</div>
 
-            <!-- Departments Table Card -->
-            <div class="surface-card overflow-hidden">
-                <!-- Search Toolbar -->
-                <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <div class="sidebar-search-wrap" style="min-width: 260px; max-width: 360px; flex: 1;">
-                        <i class="bi bi-search"></i>
-                        <input type="text" id="deptSearchInput" class="form-control form-control-sm sidebar-search-input"
-                               placeholder="جستجوی نام فارسی، نام انگلیسی یا توضیحات...">
-                    </div>
-                    <span class="text-muted small">
-                        تعداد کل: <strong th:text="${departments != null ? departments.size() : 0}">0</strong> واحد
+<!-- Department Create / Edit Dialog -->
+<div class="pcb-dialog-backdrop" id="deptModal">
+    <div class="pcb-dialog">
+        <form th:action="@{/admin/departments/save}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" id="deptId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="deptModalTitle">تعریف واحد جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-field">
+                    <label class="pcb-label" for="deptName">نام فارسی واحد *</label>
+                    <input type="text" class="pcb-input" name="name" id="deptName" placeholder="مثال: پشتیبانی (Helpdesk)" required>
+                </div>
+
+                <div class="pcb-field">
+                    <label class="pcb-label" for="deptParentId">واحد والد (اختیاری — برای ایجاد زیرمجموعه)</label>
+                    <select class="pcb-select" name="parentId" id="deptParentId">
+                        <option value="">— بدون والد (واحد مستقل / سطح اول) —</option>
+                        <option th:each="p : ${departments}"
+                                th:value="${p.id}"
+                                th:text="${p.fullHierarchyName}"></option>
+                    </select>
+                    <span class="pcb-hint">
+                        اعضای واحد والد به‌طور خودکار به چت‌بات‌های این واحد زیرمجموعه نیز دسترسی خواهند داشت.
                     </span>
                 </div>
 
-                <div class="table-responsive">
-                    <table class="table table-hover pcb-table align-middle mb-0" id="departmentsTable">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>نام واحد</th>
-                                <th>شناسه / نام انگلیسی</th>
-                                <th>توضیحات</th>
-                                <th>وضعیت</th>
-                                <th>عملیات</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr th:each="d, stat : ${departments}">
-                                <td th:text="${stat.index + 1}" class="text-muted small"></td>
-                                <td>
-                                    <span class="fw-semibold" th:text="${d.name}"></span>
-                                </td>
-                                <td class="text-muted font-monospace small" th:text="${d.nameEn != null and !d.nameEn.isBlank() ? d.nameEn : '—'}"></td>
-                                <td class="text-muted small" th:text="${d.description != null and !d.description.isBlank() ? d.description : '—'}"></td>
-                                <td>
-                                    <span th:if="${d.active}" class="status-pill status-pill-active">
-                                        <span class="status-pill-dot"></span> فعال
-                                    </span>
-                                    <span th:unless="${d.active}" class="status-pill status-pill-inactive">
-                                        <span class="status-pill-dot"></span> غیرفعال
-                                    </span>
-                                </td>
-                                <td>
-                                    <div class="d-flex align-items-center gap-1">
-                                        <button type="button" class="btn btn-sm btn-outline-primary rounded-3"
-                                                title="ویرایش واحد"
-                                                th:data-id="${d.id}"
-                                                th:data-name="${d.name}"
-                                                th:data-nameen="${d.nameEn}"
-                                                th:data-desc="${d.description}"
-                                                th:data-active="${d.active}"
-                                                onclick="editDeptFromBtn(this)">
-                                            <i class="bi bi-pencil-square"></i>
-                                        </button>
-                                        <form th:action="@{/admin/departments/{id}/delete(id=${d.id})}" method="post"
-                                              class="d-inline"
-                                              onsubmit="return confirm('آیا از حذف این واحد سازمانی اطمینان دارید؟')">
-                                            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                                            <button type="submit" class="btn btn-sm btn-outline-danger rounded-3" title="حذف واحد">
-                                                <i class="bi bi-trash3"></i>
-                                            </button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr th:if="${departments.isEmpty()}" data-empty-row>
-                                <td colspan="6" class="text-center text-muted py-5">
-                                    <i class="bi bi-diagram-3 fs-2 d-block mb-2 opacity-50"></i>
-                                    هنوز هیچ واحد سازمانی ثبت نشده است
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="deptNameEn">نام انگلیسی</label>
+                    <input type="text" class="pcb-input mono" dir="ltr" name="nameEn" id="deptNameEn" placeholder="Helpdesk">
                 </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="deptDesc">توضیحات</label>
+                    <textarea class="pcb-textarea" name="description" id="deptDesc" rows="2"
+                              placeholder="توضیح کوتاه درباره حوزه فعالیت این واحد..."></textarea>
+                </div>
+                <label class="pcb-switch-row" for="deptActive">
+                    <input type="checkbox" name="active" value="true" id="deptActive" checked>
+                    <input type="hidden" name="_active" value="on">
+                    <span style="font-size:0.86rem;font-weight:500;">واحد سازمانی فعال باشد</span>
+                </label>
             </div>
-        </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره واحد</button>
+            </div>
+        </form>
     </div>
 </div>
 
-<!-- ==================== Department Create / Edit Modal ==================== -->
-<div class="modal fade" id="deptModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title fw-bold" id="deptModalTitle">تعریف واحد جدید</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="بستن"></button>
-            </div>
-            <form th:action="@{/admin/departments/save}" method="post">
-                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                <input type="hidden" name="id" id="deptId">
-                <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold" for="deptName">نام فارسی واحد *</label>
-                        <input type="text" class="form-control" name="name" id="deptName"
-                               placeholder="مثال: منابع انسانی" required>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold" for="deptNameEn">نام انگلیسی</label>
-                        <input type="text" class="form-control font-monospace" name="nameEn" id="deptNameEn"
-                               placeholder="Human Resources">
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label small fw-semibold" for="deptDesc">توضیحات</label>
-                        <textarea class="form-control" name="description" id="deptDesc" rows="2"
-                                  placeholder="توضیح کوتاه درباره حوزه فعالیت این واحد..."></textarea>
-                    </div>
-                    <div class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" name="active" value="true" id="deptActive" checked>
-                        <label class="form-check-label small fw-medium" for="deptActive">واحد فعال باشد</label>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">انصراف</button>
-                    <button type="submit" class="btn btn-primary rounded-3 px-4">ذخیره واحد</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<script th:src="@{/webjars/bootstrap/5.3.9/dist/js/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/js/app.js}"></script>
 <script>
-    /** Resets form fields and opens the modal to create a brand-new department. */
+    function syncParentOptions(editingId) {
+        const select = document.getElementById('deptParentId');
+        if (!select) return;
+        Array.from(select.options).forEach(opt => {
+            opt.disabled = Boolean(editingId && String(opt.value) === String(editingId));
+        });
+    }
+
     function openNewDeptModal() {
         document.getElementById('deptId').value = '';
         document.getElementById('deptName').value = '';
         document.getElementById('deptNameEn').value = '';
         document.getElementById('deptDesc').value = '';
+        document.getElementById('deptParentId').value = '';
         document.getElementById('deptActive').checked = true;
+        syncParentOptions(null);
         document.getElementById('deptModalTitle').textContent = 'تعریف واحد جدید';
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('deptModal')).show();
+        window.PcbUI.openDialog('deptModal');
     }
 
-    /** Populates the modal with existing department attributes for editing. */
     function editDeptFromBtn(btn) {
         const d = btn.dataset;
         document.getElementById('deptId').value = d.id || '';
         document.getElementById('deptName').value = d.name || '';
         document.getElementById('deptNameEn').value = (d.nameen && d.nameen !== 'null') ? d.nameen : '';
         document.getElementById('deptDesc').value = (d.desc && d.desc !== 'null') ? d.desc : '';
+        syncParentOptions(d.id);
+        document.getElementById('deptParentId').value = d.parentid || '';
         document.getElementById('deptActive').checked = d.active === 'true';
         document.getElementById('deptModalTitle').textContent = 'ویرایش واحد سازمانی';
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('deptModal')).show();
+        window.PcbUI.openDialog('deptModal');
     }
 
     document.addEventListener('DOMContentLoaded', () => {

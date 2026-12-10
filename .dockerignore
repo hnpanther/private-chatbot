@@ -18,6 +18,7 @@ target/*
 target/*.jar.original
 build/
 ProdLogs/
+data/
 deploy/
 
 *.iml

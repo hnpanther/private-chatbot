@@ -1,61 +1,96 @@
 /**
- * Private Chatbot — Shared Offline UI Utilities
+ * Private Chatbot — Offline Enterprise UI Runtime (Zero External Dependencies)
  *
- * All features in this file run 100% locally in the browser without external libraries:
- *   1. Light / Dark theme persistence and Bootstrap 5.3 [data-bs-theme] synchronization
- *   2. Offline clipboard helper (supports both navigator.clipboard and HTTP LAN fallback)
- *   3. Safe XSS-protected Markdown + <think> reasoning + code block renderer for AI replies
- *   4. Instant client-side search filter for Admin tables
+ * Capabilities:
+ *   1. Light / Dark theme state synced across [data-theme] and [data-bs-theme]
+ *   2. Accessible modal dialog controller (window.PcbUI.openDialog / closeDialog), dropdowns, and toasts
+ *   3. Global Ctrl+K / Cmd+K Quick Switcher across conversations and navigation
+ *   4. Offline clipboard helper with LAN HTTP fallback
+ *   5. Incremental streaming-safe Markdown renderer supporting:
+ *      - Live unclosed <think> reasoning blocks and fenced ``` code blocks during token streaming
+ *      - GitHub-Flavored Markdown (GFM) pipe tables
+ *      - Local regex-based code syntax highlighting (Java, Python, SQL, JS/TS, JSON, Bash)
+ *      - Automatic bidirectional paragraph direction (dir="auto") for mixed Persian/English prose
+ *   6. Client-side table filtering
  */
 (function () {
     'use strict';
 
     const THEME_STORAGE_KEY = 'pcb-theme';
 
-    // ── 1. Theme Management ──────────────────────────────────────────────────
+    // ── 1. Theme Controller ──────────────────────────────────────────────────
 
-    /**
-     * Resolves the preferred theme ('light' or 'dark') from localStorage or OS media query.
-     */
     function getPreferredTheme() {
-        const saved = localStorage.getItem(THEME_STORAGE_KEY);
-        if (saved === 'dark' || saved === 'light') {
-            return saved;
-        }
+        try {
+            const saved = localStorage.getItem(THEME_STORAGE_KEY);
+            if (saved === 'dark' || saved === 'light') {
+                return saved;
+            }
+        } catch (e) {}
         return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
             ? 'dark'
             : 'light';
     }
 
-    /**
-     * Applies the chosen theme to the root <html> element and updates all toggle icons.
-     */
     function applyTheme(theme) {
+        document.documentElement.setAttribute('data-theme', theme);
         document.documentElement.setAttribute('data-bs-theme', theme);
         document.querySelectorAll('[data-theme-toggle-icon]').forEach((icon) => {
             icon.className = theme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars';
         });
     }
 
-    /**
-     * Toggles between light and dark mode and persists the user's choice.
-     */
     function toggleTheme() {
-        const current = document.documentElement.getAttribute('data-bs-theme') || 'light';
+        const current = document.documentElement.getAttribute('data-theme')
+            || document.documentElement.getAttribute('data-bs-theme')
+            || 'light';
         const next = current === 'dark' ? 'light' : 'dark';
-        localStorage.setItem(THEME_STORAGE_KEY, next);
+        try {
+            localStorage.setItem(THEME_STORAGE_KEY, next);
+        } catch (e) {}
         applyTheme(next);
     }
 
-    // Apply immediately when script loads to keep icons synced
     applyTheme(getPreferredTheme());
 
-    // ── 2. Offline-Safe Clipboard Helper ─────────────────────────────────────
+    // ── 2. Dialogs, Dropdowns & Toasts ───────────────────────────────────────
 
-    /**
-     * Copies plain text to the clipboard. Falls back to an off-screen textarea
-     * when running over plain HTTP on internal air-gapped LAN addresses.
-     */
+    function openDialog(dialogId) {
+        const backdrop = document.getElementById(dialogId);
+        if (!backdrop) return;
+        backdrop.classList.add('open');
+        const firstInput = backdrop.querySelector('input:not([type="hidden"]):not([disabled]), select, textarea');
+        if (firstInput) {
+            setTimeout(() => firstInput.focus(), 40);
+        }
+    }
+
+    function closeDialog(dialogId) {
+        const backdrop = typeof dialogId === 'string' ? document.getElementById(dialogId) : dialogId;
+        if (backdrop) {
+            backdrop.classList.remove('open');
+        }
+    }
+
+    function toast(message, type) {
+        let stack = document.getElementById('pcbToastStack');
+        if (!stack) {
+            stack = document.createElement('div');
+            stack.id = 'pcbToastStack';
+            stack.className = 'toast-stack';
+            document.body.appendChild(stack);
+        }
+        const item = document.createElement('div');
+        item.className = 'pcb-toast ' + (type || 'info');
+        item.textContent = message;
+        stack.appendChild(item);
+        setTimeout(() => {
+            item.remove();
+        }, 3200);
+    }
+
+    // ── 3. Offline Clipboard Helper ──────────────────────────────────────────
+
     async function copyToClipboard(text) {
         if (navigator.clipboard && window.isSecureContext) {
             await navigator.clipboard.writeText(text);
@@ -75,11 +110,8 @@
         }
     }
 
-    // ── 3. Safe Offline Markdown & Reasoning Renderer ────────────────────────
+    // ── 4. Offline Code Syntax Highlighter & Streaming Markdown Renderer ─────
 
-    /**
-     * Escapes raw HTML characters to guarantee XSS safety before applying Markdown rules.
-     */
     function escapeHtml(raw) {
         if (!raw) return '';
         return String(raw)
@@ -91,10 +123,45 @@
     }
 
     /**
-     * Formats inline Markdown tokens (inline code, bold, italic) on already-escaped text.
+     * Lightweight offline syntax highlighter operating on HTML-escaped code text.
      */
+    function highlightCode(escapedCode, lang) {
+        const l = (lang || '').toLowerCase();
+        if (!l || l === 'text' || l === 'txt') {
+            return escapedCode;
+        }
+
+        const tokens = [];
+        const stash = (cls, match) => {
+            const id = tokens.length;
+            tokens.push(`<span class="${cls}">${match}</span>`);
+            return `@@HLTOK_${id}@@`;
+        };
+
+        let out = escapedCode;
+
+        // 1. Comments & strings first so keywords inside them are never touched
+        if (l === 'python' || l === 'py' || l === 'bash' || l === 'sh' || l === 'yaml' || l === 'yml') {
+            out = out.replace(/(#[^\n]*)/g, (m) => stash('tok-com', m));
+        } else if (l === 'sql') {
+            out = out.replace(/(--[^\n]*)/g, (m) => stash('tok-com', m));
+        } else {
+            out = out.replace(/(\/\/[^\n]*|\/\*[\s\S]*?\*\/)/g, (m) => stash('tok-com', m));
+        }
+
+        out = out.replace(/(&quot;(?:\\.|[^&])*?&quot;|&#39;(?:\\.|[^&])*?&#39;)/g, (m) => stash('tok-str', m));
+
+        // 2. Language keywords
+        const kwPattern = /\b(public|private|protected|class|interface|record|enum|extends|implements|return|if|else|for|while|switch|case|break|continue|new|try|catch|finally|throw|throws|void|int|long|boolean|double|float|String|var|let|const|function|async|await|import|from|export|default|def|None|True|False|self|SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|ON|GROUP|BY|ORDER|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|AND|OR|NOT|NULL|AS|LIMIT|true|false|null)\b/g;
+        out = out.replace(kwPattern, (m) => stash('tok-kw', m));
+
+        // 3. Numbers
+        out = out.replace(/\b(\d+(?:\.\d+)?)\b/g, (m) => stash('tok-num', m));
+
+        return out.replace(/@@HLTOK_(\d+)@@/g, (_, idx) => tokens[Number(idx)]);
+    }
+
     function formatInlineMarkdown(escapedLine) {
-        // Protect inline code spans first so bold/italic regexes do not touch code contents
         const codeSpans = [];
         let processed = escapedLine.replace(/`([^`]+)`/g, (_, code) => {
             const idx = codeSpans.length;
@@ -102,25 +169,36 @@
             return `@@INLINECODE_${idx}@@`;
         });
 
-        // Bold (**text**) and Italic (*text*)
         processed = processed
             .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
             .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
 
-        // Restore protected inline code spans
         return processed.replace(/@@INLINECODE_(\d+)@@/g, (_, idx) => codeSpans[Number(idx)]);
     }
 
+    function parsePipeCells(line) {
+        let trimmed = line.trim();
+        if (trimmed.startsWith('|')) trimmed = trimmed.substring(1);
+        if (trimmed.endsWith('|')) trimmed = trimmed.substring(0, trimmed.length - 1);
+        return trimmed.split('|').map((c) => c.trim());
+    }
+
+    function isTableSeparatorLine(line) {
+        const trimmed = line.trim();
+        if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
+        const cells = parsePipeCells(trimmed);
+        return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+    }
+
     /**
-     * Converts raw LLM text (including optional <think>...</think> blocks and fenced code blocks)
-     * into safe, readable HTML without any external runtime dependencies.
+     * Converts raw or partially streamed LLM text into safe HTML.
      */
-    function renderMarkdown(rawText) {
+    function renderMarkdown(rawText, isStreaming) {
         if (!rawText) return '';
 
         let working = String(rawText).replace(/\r\n/g, '\n');
 
-        // Step A: Extract <think>...</think> reasoning blocks (used by DeepSeek-R1, QwQ, etc.)
+        // Step A: Handle closed <think>...</think> blocks AND live unclosed <think>... during streaming
         const thinkBlocks = [];
         working = working.replace(/<think>([\s\S]*?)<\/think>/gi, (_, thought) => {
             const cleanThought = thought.trim();
@@ -128,38 +206,69 @@
             const idx = thinkBlocks.length;
             thinkBlocks.push(
                 `<details class="ai-think-box">` +
-                    `<summary><i class="bi bi-lightbulb me-1"></i> فرآیند استدلال مدل</summary>` +
-                    `<div class="ai-think-content">${escapeHtml(cleanThought)}</div>` +
+                    `<summary><i class="bi bi-cpu"></i><span>فرآیند استدلال مدل</span></summary>` +
+                    `<div class="ai-think-content" dir="auto">${escapeHtml(cleanThought)}</div>` +
                 `</details>`
             );
             return `\n@@THINKBLOCK_${idx}@@\n`;
         });
 
-        // Step B: Extract fenced code blocks (```lang ... ```) before line-by-line processing
+        const openThinkIdx = working.search(/<think>/i);
+        if (openThinkIdx !== -1) {
+            const liveThought = working.substring(openThinkIdx + 7).trim();
+            working = working.substring(0, openThinkIdx);
+            const idx = thinkBlocks.length;
+            thinkBlocks.push(
+                `<details class="ai-think-box" open>` +
+                    `<summary><span class="status-dot pulse"></span><span>در حال استدلال مدل...</span></summary>` +
+                    `<div class="ai-think-content" dir="auto">${escapeHtml(liveThought)}</div>` +
+                `</details>`
+            );
+            working += `\n@@THINKBLOCK_${idx}@@\n`;
+        }
+
+        // Step B: Handle closed ```lang ... ``` code blocks AND live unclosed ``` during streaming
         const codeBlocks = [];
         working = working.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
             const idx = codeBlocks.length;
-            const label = escapeHtml((lang || 'code').trim());
+            const rawLang = (lang || 'code').trim();
+            const label = escapeHtml(rawLang);
             const trimmedCode = code.replace(/\n$/, '');
             const encodedRaw = encodeURIComponent(trimmedCode);
+            const highlighted = highlightCode(escapeHtml(trimmedCode), rawLang);
             codeBlocks.push(
                 `<div class="code-block-wrap">` +
                     `<div class="code-block-header">` +
-                        `<span class="font-monospace">${label}</span>` +
+                        `<span class="mono">${label}</span>` +
                         `<button type="button" class="code-copy-btn" data-raw-code="${encodedRaw}" onclick="window.PcbUI.copyCodeButton(this)">` +
-                            `<i class="bi bi-clipboard me-1"></i>کپی` +
+                            `<i class="bi bi-clipboard"></i> کپی` +
                         `</button>` +
                     `</div>` +
-                    `<pre><code>${escapeHtml(trimmedCode)}</code></pre>` +
+                    `<pre><code>${highlighted}</code></pre>` +
                 `</div>`
             );
             return `\n@@CODEBLOCK_${idx}@@\n`;
         });
 
-        // Step C: Escape all remaining text and parse block-level structures
+        // Unclosed code fence while streaming
+        const openFenceMatch = working.match(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*)$/);
+        if (openFenceMatch && isStreaming) {
+            const rawLang = (openFenceMatch[1] || 'code').trim();
+            const partialCode = openFenceMatch[2] || '';
+            const idx = codeBlocks.length;
+            codeBlocks.push(
+                `<div class="code-block-wrap">` +
+                    `<div class="code-block-header"><span class="mono">${escapeHtml(rawLang)}</span><span>...</span></div>` +
+                    `<pre><code>${highlightCode(escapeHtml(partialCode), rawLang)}</code></pre>` +
+                `</div>`
+            );
+            working = working.substring(0, openFenceMatch.index) + `\n@@CODEBLOCK_${idx}@@\n`;
+        }
+
+        // Step C: Line-by-line block structures (GFM tables, headings, lists, blockquotes, paragraphs)
         const lines = working.split('\n');
         const htmlParts = [];
-        let listType = null; // 'ul' | 'ol' | null
+        let listType = null;
 
         const closeList = () => {
             if (listType) {
@@ -172,7 +281,6 @@
             const rawLine = lines[i];
             const trimmed = rawLine.trim();
 
-            // Restore placeholders directly as block elements
             const thinkMatch = trimmed.match(/^@@THINKBLOCK_(\d+)@@$/);
             if (thinkMatch) {
                 closeList();
@@ -191,33 +299,59 @@
                 continue;
             }
 
+            // GFM Pipe Table detection
+            if (trimmed.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+                closeList();
+                const headers = parsePipeCells(rawLine);
+                i += 2; // skip header and separator lines
+                const bodyRows = [];
+                while (i < lines.length && lines[i].trim().includes('|') && !lines[i].trim().startsWith('@@')) {
+                    bodyRows.push(parsePipeCells(lines[i]));
+                    i++;
+                }
+                i--; // step back one line for outer loop increment
+
+                let tableHtml = '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
+                headers.forEach((h) => {
+                    tableHtml += `<th dir="auto">${formatInlineMarkdown(escapeHtml(h))}</th>`;
+                });
+                tableHtml += '</tr></thead><tbody>';
+                bodyRows.forEach((row) => {
+                    tableHtml += '<tr>';
+                    headers.forEach((_, colIdx) => {
+                        const cell = row[colIdx] !== undefined ? row[colIdx] : '';
+                        tableHtml += `<td dir="auto">${formatInlineMarkdown(escapeHtml(cell))}</td>`;
+                    });
+                    tableHtml += '</tr>';
+                });
+                tableHtml += '</tbody></table></div>';
+                htmlParts.push(tableHtml);
+                continue;
+            }
+
             const escaped = escapeHtml(rawLine);
 
-            // Headings (# to ####)
             const headingMatch = escaped.match(/^\s*(#{1,4})\s+(.+)$/);
             if (headingMatch) {
                 closeList();
                 const level = headingMatch[1].length;
-                htmlParts.push(`<h${level}>${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
+                htmlParts.push(`<h${level} dir="auto">${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
                 continue;
             }
 
-            // Horizontal rule
             if (/^\s*(---|\*\*\*)\s*$/.test(escaped)) {
                 closeList();
-                htmlParts.push('<hr class="my-2">');
+                htmlParts.push('<hr style="border:0;border-top:1px solid var(--border-subtle);margin:0.75rem 0;">');
                 continue;
             }
 
-            // Blockquote (> ...)
             const quoteMatch = escaped.match(/^\s*&gt;\s?(.*)$/);
             if (quoteMatch) {
                 closeList();
-                htmlParts.push(`<blockquote>${formatInlineMarkdown(quoteMatch[1])}</blockquote>`);
+                htmlParts.push(`<blockquote dir="auto">${formatInlineMarkdown(quoteMatch[1])}</blockquote>`);
                 continue;
             }
 
-            // Unordered list (- or *)
             const ulMatch = escaped.match(/^\s*[-*•]\s+(.+)$/);
             if (ulMatch) {
                 if (listType !== 'ul') {
@@ -225,11 +359,10 @@
                     listType = 'ul';
                     htmlParts.push('<ul>');
                 }
-                htmlParts.push(`<li>${formatInlineMarkdown(ulMatch[1])}</li>`);
+                htmlParts.push(`<li dir="auto">${formatInlineMarkdown(ulMatch[1])}</li>`);
                 continue;
             }
 
-            // Ordered list (1. or ۱.)
             const olMatch = escaped.match(/^\s*(?:\d+|[۰-۹]+)[.)]\s+(.+)$/);
             if (olMatch) {
                 if (listType !== 'ol') {
@@ -237,54 +370,44 @@
                     listType = 'ol';
                     htmlParts.push('<ol>');
                 }
-                htmlParts.push(`<li>${formatInlineMarkdown(olMatch[1])}</li>`);
+                htmlParts.push(`<li dir="auto">${formatInlineMarkdown(olMatch[1])}</li>`);
                 continue;
             }
 
-            // Standard paragraph line
             closeList();
-            htmlParts.push(`<p>${formatInlineMarkdown(escaped)}</p>`);
+            htmlParts.push(`<p dir="auto">${formatInlineMarkdown(escaped)}</p>`);
         }
 
         closeList();
         return htmlParts.join('');
     }
 
-    /**
-     * Handles click on a fenced code block's "Copy" button with visual confirmation.
-     */
     async function copyCodeButton(btn) {
         const raw = decodeURIComponent(btn.getAttribute('data-raw-code') || '');
         const ok = await copyToClipboard(raw);
         if (ok) {
             const original = btn.innerHTML;
-            btn.innerHTML = '<i class="bi bi-check2 me-1"></i>کپی شد';
+            btn.innerHTML = '<i class="bi bi-check2"></i> کپی شد';
             setTimeout(() => { btn.innerHTML = original; }, 1800);
         }
     }
 
-    /**
-     * Copies the raw content of a full AI message bubble.
-     */
     async function copyMessageBubble(btn) {
         const raw = btn.getAttribute('data-raw-msg') || '';
         const ok = await copyToClipboard(raw);
         if (ok) {
+            toast('متن پاسخ در حافظه کپی شد', 'success');
             const icon = btn.querySelector('i');
             if (icon) {
                 const prev = icon.className;
-                icon.className = 'bi bi-check2 text-success';
+                icon.className = 'bi bi-check2';
                 setTimeout(() => { icon.className = prev; }, 1800);
             }
         }
     }
 
-    // ── 4. Client-Side Admin Table Search ────────────────────────────────────
+    // ── 5. Client-Side Admin Table Search ────────────────────────────────────
 
-    /**
-     * Attaches live text filtering to an HTML table body.
-     * Rows tagged with [data-empty-row] are ignored during search.
-     */
     function bindTableSearch(inputId, tableId) {
         const input = document.getElementById(inputId);
         const table = document.getElementById(tableId);
@@ -300,17 +423,139 @@
         });
     }
 
-    // Bind global theme toggle buttons once DOM is ready
+    // ── 6. Global Event Wiring (Dropdowns, Modals, Alerts, Ctrl+K Palette) ───
+
+    let cmdSearchTimer = null;
+
+    async function runCommandPaletteSearch(query) {
+        const listEl = document.getElementById('cmdPaletteResults');
+        if (!listEl) return;
+
+        const staticLinks = Array.from(document.querySelectorAll('[data-cmd-nav]')).map((el) => ({
+            title: el.getAttribute('data-cmd-label') || el.textContent.trim(),
+            sub: el.getAttribute('data-cmd-sub') || 'ناوبری سریع',
+            href: el.getAttribute('href'),
+            icon: el.getAttribute('data-cmd-icon') || 'bi bi-arrow-left-circle'
+        }));
+
+        const q = (query || '').trim().toLowerCase();
+        const filteredStatic = staticLinks.filter((item) =>
+            !q || item.title.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)
+        );
+
+        let sessionItems = [];
+        try {
+            const res = await fetch('/api/chat/sessions/search?q=' + encodeURIComponent(query || ''));
+            if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+                const sessions = await res.json();
+                sessionItems = (sessions || []).slice(0, 12).map((s) => ({
+                    title: s.title || 'مکالمه',
+                    sub: (s.chatbotName || '') + (s.updatedAtShamsi ? ' • ' + s.updatedAtShamsi : ''),
+                    href: '/chat/' + s.chatbotId + '?sessionId=' + s.id,
+                    icon: s.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-chat-text'
+                }));
+            }
+        } catch (e) {}
+
+        const combined = [...filteredStatic, ...sessionItems];
+        if (combined.length === 0) {
+            listEl.innerHTML = '<div style="padding:1.5rem;text-align:center;color:var(--text-muted);font-size:0.84rem;">موردی یافت نشد</div>';
+            return;
+        }
+
+        listEl.innerHTML = combined.map((it) => (
+            `<a class="cmd-item" href="${escapeHtml(it.href)}">` +
+                `<div style="display:flex;align-items:center;gap:0.6rem;min-width:0;">` +
+                    `<i class="${escapeHtml(it.icon)}"></i>` +
+                    `<span style="font-weight:600;font-size:0.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(it.title)}</span>` +
+                `</div>` +
+                `<span style="font-size:0.73rem;color:var(--text-muted);flex-shrink:0;">${escapeHtml(it.sub)}</span>` +
+            `</a>`
+        )).join('');
+    }
+
+    function openCommandPalette() {
+        const dialog = document.getElementById('cmdPaletteDialog');
+        if (!dialog) return;
+        openDialog('cmdPaletteDialog');
+        const input = document.getElementById('cmdPaletteInput');
+        if (input) {
+            input.value = '';
+            runCommandPaletteSearch('');
+        }
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         applyTheme(getPreferredTheme());
+
         document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
             btn.addEventListener('click', toggleTheme);
         });
+
+        // Dismissible alerts
+        document.querySelectorAll('[data-dismiss-alert]').forEach((btn) => {
+            btn.addEventListener('click', () => btn.closest('.pcb-alert')?.remove());
+        });
+
+        // Dialog close buttons & backdrop click
+        document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+            btn.addEventListener('click', () => closeDialog(btn.closest('.pcb-dialog-backdrop')));
+        });
+        document.querySelectorAll('.pcb-dialog-backdrop').forEach((backdrop) => {
+            backdrop.addEventListener('click', (e) => {
+                if (e.target === backdrop) {
+                    closeDialog(backdrop);
+                }
+            });
+        });
+
+        // Dropdown toggles
+        document.querySelectorAll('[data-dropdown-toggle]').forEach((toggle) => {
+            toggle.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const parent = toggle.closest('.pcb-dropdown');
+                const wasOpen = parent?.classList.contains('open');
+                document.querySelectorAll('.pcb-dropdown.open').forEach((d) => d.classList.remove('open'));
+                if (parent && !wasOpen) {
+                    parent.classList.add('open');
+                }
+            });
+        });
+        document.addEventListener('click', () => {
+            document.querySelectorAll('.pcb-dropdown.open').forEach((d) => d.classList.remove('open'));
+        });
+
+        // Command palette input & Ctrl+K shortcut
+        document.querySelectorAll('[data-action="open-cmd-palette"]').forEach((btn) => {
+            btn.addEventListener('click', openCommandPalette);
+        });
+        const cmdInput = document.getElementById('cmdPaletteInput');
+        if (cmdInput) {
+            cmdInput.addEventListener('input', () => {
+                clearTimeout(cmdSearchTimer);
+                cmdSearchTimer = setTimeout(() => runCommandPaletteSearch(cmdInput.value), 140);
+            });
+        }
+        document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                if (document.getElementById('cmdPaletteDialog')) {
+                    e.preventDefault();
+                    openCommandPalette();
+                }
+            } else if (e.key === 'Escape') {
+                document.querySelectorAll('.pcb-dialog-backdrop.open').forEach((d) => closeDialog(d));
+                document.querySelectorAll('.pcb-dropdown.open').forEach((d) => d.classList.remove('open'));
+            }
+        });
     });
 
-    // Expose public helper namespace
     window.PcbUI = {
         toggleTheme,
+        openDialog,
+        closeDialog,
+        openCommandPalette,
+        toast,
         copyToClipboard,
         escapeHtml,
         renderMarkdown,

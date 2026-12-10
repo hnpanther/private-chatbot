@@ -1,8 +1,7 @@
 <!DOCTYPE html>
 <!--
-  Admin Overview Dashboard
-  Displays real-time entity counters (users, departments, chatbots, sessions, messages)
-  and quick-navigation cards to all administrative modules.
+  Admin Overview Dashboard & Token Analytics View
+  Displays system entity counters, uploaded RAG knowledge document count, and aggregate token usage.
 -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org"
       xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
@@ -11,167 +10,175 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>داشبورد مدیریت | دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
     <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
     <link rel="stylesheet" th:href="@{/css/style.css}">
 </head>
 <body>
 
-<!-- Top Application Navbar -->
 <div th:replace="~{fragments/navbar :: navbar}"></div>
 
-<div class="container-fluid py-4 px-3 px-lg-4">
-    <div class="row g-4">
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('dashboard')}"></div>
 
-        <!-- Admin Navigation Sidebar -->
-        <div class="col-lg-2 col-md-3">
-            <div th:replace="~{fragments/navbar :: adminSidebar('dashboard')}"></div>
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-grid-1x2" style="color:var(--brand);"></i>
+                    <span>داشبورد مدیریت و تحلیل سامانه</span>
+                </h1>
+                <p class="page-subtitle">نمای کلی کاربران، چت‌بات‌ها، اسناد پایگاه دانش RAG و مصرف توکن مدل‌ها</p>
+            </div>
+            <a th:href="@{/chat}" class="pcb-btn">
+                <i class="bi bi-chat-dots"></i>
+                <span>ورود به محیط گفتگو</span>
+            </a>
         </div>
 
-        <!-- Main Dashboard Content -->
-        <div class="col-lg-10 col-md-9">
-            <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <!-- Primary Entity & Analytics Counters -->
+        <div class="stats-grid">
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--brand-soft);color:var(--brand);">
+                    <i class="bi bi-people-fill"></i>
+                </div>
                 <div>
-                    <h4 class="fw-bold mb-1 d-flex align-items-center gap-2">
-                        <i class="bi bi-grid-1x2 text-primary"></i>
-                        <span>داشبورد مدیریت سامانه</span>
-                    </h4>
-                    <p class="text-muted small mb-0">نمای کلی از وضعیت کاربران، واحدهای سازمانی، چت‌بات‌ها و آمار گفتگوها</p>
-                </div>
-                <a th:href="@{/chat}" class="btn btn-outline-primary btn-sm rounded-3 px-3 py-2">
-                    <i class="bi bi-chat-dots me-1"></i> بازگشت به محیط گفتگو
-                </a>
-            </div>
-
-            <!-- 5 System Statistics Cards -->
-            <div class="row g-3 mb-4">
-                <div class="col-6 col-md-4 col-xl">
-                    <div class="stat-card p-3 h-100 d-flex align-items-center gap-3">
-                        <div class="stat-icon bg-primary-subtle text-primary">
-                            <i class="bi bi-people-fill fs-4"></i>
-                        </div>
-                        <div>
-                            <div class="fs-3 fw-bold lh-1 mb-1" th:text="${stats['users'] ?: 0}">0</div>
-                            <div class="text-muted small">کاربران ثبت‌شده</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-6 col-md-4 col-xl">
-                    <div class="stat-card p-3 h-100 d-flex align-items-center gap-3">
-                        <div class="stat-icon bg-success-subtle text-success">
-                            <i class="bi bi-diagram-3-fill fs-4"></i>
-                        </div>
-                        <div>
-                            <div class="fs-3 fw-bold lh-1 mb-1" th:text="${stats['departments'] ?: 0}">0</div>
-                            <div class="text-muted small">واحدهای سازمانی</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-6 col-md-4 col-xl">
-                    <div class="stat-card p-3 h-100 d-flex align-items-center gap-3">
-                        <div class="stat-icon bg-info-subtle text-info">
-                            <i class="bi bi-robot fs-4"></i>
-                        </div>
-                        <div>
-                            <div class="fs-3 fw-bold lh-1 mb-1" th:text="${stats['chatbots'] ?: 0}">0</div>
-                            <div class="text-muted small">چت‌بات‌ها</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-6 col-md-6 col-xl">
-                    <div class="stat-card p-3 h-100 d-flex align-items-center gap-3">
-                        <div class="stat-icon bg-danger-subtle text-danger">
-                            <i class="bi bi-collection-fill fs-4"></i>
-                        </div>
-                        <div>
-                            <div class="fs-3 fw-bold lh-1 mb-1" th:text="${stats['sessions'] ?: 0}">0</div>
-                            <div class="text-muted small">جلسات گفتگو</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-12 col-md-6 col-xl">
-                    <div class="stat-card p-3 h-100 d-flex align-items-center gap-3">
-                        <div class="stat-icon bg-warning-subtle text-warning">
-                            <i class="bi bi-chat-right-text-fill fs-4"></i>
-                        </div>
-                        <div>
-                            <div class="fs-3 fw-bold lh-1 mb-1" th:text="${stats['messages'] ?: 0}">0</div>
-                            <div class="text-muted small">کل پیام‌های تبادل‌شده</div>
-                        </div>
-                    </div>
+                    <div class="stat-tile-val" th:text="${stats['users'] ?: 0}">0</div>
+                    <div class="stat-tile-label">کاربران سامانه</div>
                 </div>
             </div>
 
-            <!-- Quick Management Action Cards -->
-            <h6 class="fw-bold text-muted mb-3">دسترسی سریع مدیریتی</h6>
-            <div class="row g-3">
-                <div class="col-md-4">
-                    <div class="quick-action-card p-4 h-100 d-flex flex-column justify-content-between">
-                        <div>
-                            <div class="stat-icon bg-primary-subtle text-primary mb-3">
-                                <i class="bi bi-person-gear fs-4"></i>
-                            </div>
-                            <h6 class="fw-bold">مدیریت کاربران و دسترسی‌ها</h6>
-                            <p class="text-muted small mb-3">
-                                ایجاد حساب‌های کاربری جدید، تخصیص نقش‌ها و تعیین واحدهای مجاز هر کاربر برای دسترسی به چت‌بات‌ها.
-                            </p>
-                        </div>
-                        <div>
-                            <a th:href="@{/admin/users}" class="btn btn-sm btn-outline-primary rounded-3 px-3">
-                                ورود به بخش کاربران <i class="bi bi-arrow-left ms-1"></i>
-                            </a>
-                        </div>
-                    </div>
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--success-soft);color:var(--success);">
+                    <i class="bi bi-diagram-3-fill"></i>
                 </div>
-
-                <div class="col-md-4">
-                    <div class="quick-action-card p-4 h-100 d-flex flex-column justify-content-between">
-                        <div>
-                            <div class="stat-icon bg-success-subtle text-success mb-3">
-                                <i class="bi bi-buildings fs-4"></i>
-                            </div>
-                            <h6 class="fw-bold">ساختار واحدهای سازمانی</h6>
-                            <p class="text-muted small mb-3">
-                                تعریف و ویرایش دپارتمان‌های سازمان جهت تفکیک حوزه‌های دانش و کنترل سطح دسترسی چت‌بات‌ها.
-                            </p>
-                        </div>
-                        <div>
-                            <a th:href="@{/admin/departments}" class="btn btn-sm btn-outline-success rounded-3 px-3">
-                                مدیریت واحدها <i class="bi bi-arrow-left ms-1"></i>
-                            </a>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-md-4">
-                    <div class="quick-action-card p-4 h-100 d-flex flex-column justify-content-between">
-                        <div>
-                            <div class="stat-icon bg-info-subtle text-info mb-3">
-                                <i class="bi bi-cpu fs-4"></i>
-                            </div>
-                            <h6 class="fw-bold">پیکربندی چت‌بات‌ها و LLM</h6>
-                            <p class="text-muted small mb-3">
-                                ساخت دستیارهای تخصصی، تنظیم System Prompt، کلید فیلتر RAG و اتصال به مدل‌های OpenAI یا Ollama.
-                            </p>
-                        </div>
-                        <div>
-                            <a th:href="@{/admin/chatbots}" class="btn btn-sm btn-outline-info rounded-3 px-3">
-                                مدیریت چت‌بات‌ها <i class="bi bi-arrow-left ms-1"></i>
-                            </a>
-                        </div>
-                    </div>
+                <div>
+                    <div class="stat-tile-val" th:text="${stats['departments'] ?: 0}">0</div>
+                    <div class="stat-tile-label">واحدهای سازمانی</div>
                 </div>
             </div>
 
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--info-soft);color:var(--info);">
+                    <i class="bi bi-robot"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" th:text="${stats['chatbots'] ?: 0}">0</div>
+                    <div class="stat-tile-label">چت‌بات‌های تعریف‌شده</div>
+                </div>
+            </div>
+
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--warning-soft);color:var(--warning);">
+                    <i class="bi bi-file-earmark-richtext-fill"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" th:text="${stats['documents'] ?: 0}">0</div>
+                    <div class="stat-tile-label">اسناد پایگاه دانش (RAG)</div>
+                </div>
+            </div>
+
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--danger-soft);color:var(--danger);">
+                    <i class="bi bi-collection-fill"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" th:text="${stats['sessions'] ?: 0}">0</div>
+                    <div class="stat-tile-label">جلسات مکالمه</div>
+                </div>
+            </div>
+
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--brand-soft);color:var(--brand);">
+                    <i class="bi bi-chat-right-text-fill"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" th:text="${stats['messages'] ?: 0}">0</div>
+                    <div class="stat-tile-label">کل پیام‌های مبادله‌شده</div>
+                </div>
+            </div>
+
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--info-soft);color:var(--info);">
+                    <i class="bi bi-arrow-up-right-circle-fill"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val mono" th:text="${stats['inputTokens'] ?: 0}">0</div>
+                    <div class="stat-tile-label">توکن‌های ورودی (Prompt)</div>
+                </div>
+            </div>
+
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--success-soft);color:var(--success);">
+                    <i class="bi bi-lightning-charge-fill"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val mono" th:text="${stats['outputTokens'] ?: 0}">0</div>
+                    <div class="stat-tile-label">توکن‌های خروجی (Completion)</div>
+                </div>
+            </div>
         </div>
-    </div>
+
+        <!-- Quick Module Cards -->
+        <h2 style="font-size:0.92rem;font-weight:700;color:var(--text-muted);margin:0 0 0.8rem 0;">ماژول‌های عملیاتی</h2>
+        <div class="action-cards-grid">
+            <div class="pcb-card" style="padding:1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:1rem;">
+                <div>
+                    <div class="stat-tile-icon" style="background:var(--warning-soft);color:var(--warning);margin-bottom:0.85rem;">
+                        <i class="bi bi-database-up"></i>
+                    </div>
+                    <h3 style="margin:0 0 0.35rem 0;font-size:0.98rem;">پایگاه دانش و بارگذاری اسناد (RAG)</h3>
+                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                        بارگذاری فایل‌های PDF، Word، Excel، متن و تصاویر اسکن‌شده در پوشه محلی <code>data/</code>، استخراج متن با Apache Tika و اختصاص به چت‌بات‌های دلخواه.
+                    </p>
+                </div>
+                <div>
+                    <a th:href="@{/admin/documents}" class="pcb-btn pcb-btn-primary pcb-btn-sm">
+                        <span>مدیریت اسناد RAG</span>
+                        <i class="bi bi-arrow-left"></i>
+                    </a>
+                </div>
+            </div>
+
+            <div class="pcb-card" style="padding:1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:1rem;">
+                <div>
+                    <div class="stat-tile-icon" style="background:var(--info-soft);color:var(--info);margin-bottom:0.85rem;">
+                        <i class="bi bi-cpu"></i>
+                    </div>
+                    <h3 style="margin:0 0 0.35rem 0;font-size:0.98rem;">پیکربندی چت‌بات‌ها و مدل‌ها</h3>
+                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                        تنظیم System Prompt، اتصال به Ollama یا vLLM / OpenAI، کنترل فعال‌سازی RAG و کلید استدلال (Thinking) به ازای هر دستیار.
+                    </p>
+                </div>
+                <div>
+                    <a th:href="@{/admin/chatbots}" class="pcb-btn pcb-btn-sm">
+                        <span>مدیریت چت‌بات‌ها</span>
+                        <i class="bi bi-arrow-left"></i>
+                    </a>
+                </div>
+            </div>
+
+            <div class="pcb-card" sec:authorize="hasRole('ADMIN')"
+                 style="padding:1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:1rem;">
+                <div>
+                    <div class="stat-tile-icon" style="background:var(--brand-soft);color:var(--brand);margin-bottom:0.85rem;">
+                        <i class="bi bi-person-gear"></i>
+                    </div>
+                    <h3 style="margin:0 0 0.35rem 0;font-size:0.98rem;">مدیریت کاربران و Active Directory</h3>
+                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
+                        ایجاد حساب‌های کاربری، تعیین شیوه ورود (داخلی یا LDAPS)، تخصیص نقش مدیر واحد (<code>DEPT_ADMIN</code>) و باز کردن قفل موقت.
+                    </p>
+                </div>
+                <div>
+                    <a th:href="@{/admin/users}" class="pcb-btn pcb-btn-sm">
+                        <span>مدیریت کاربران</span>
+                        <i class="bi bi-arrow-left"></i>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </main>
 </div>
 
-<script th:src="@{/webjars/bootstrap/5.3.9/dist/js/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/js/app.js}"></script>
 </body>
 </html>

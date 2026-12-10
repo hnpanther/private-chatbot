@@ -9,4 +9,7 @@ import java.util.List;
 public interface DepartmentRepository extends JpaRepository<Department, Long> {
 
     List<Department> findByActiveTrue();
+
+    /** Finds direct child sub-departments whose parent has the given ID. */
+    List<Department> findByParentId(Long parentId);
 }

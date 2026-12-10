@@ -1,320 +1,318 @@
 <!DOCTYPE html>
 <!--
-  Admin Chatbot & LLM Configuration View
-  Manages department chatbots, system prompts, pgVector RAG filter tags,
-  and per-chatbot LLM provider overrides (GLOBAL, OPENAI_COMPATIBLE, OLLAMA).
+  Admin Chatbot & LLM Configuration View (100% Offline Bespoke RTL Design System)
+  Supports per-chatbot LLM overrides (GLOBAL, OPENAI_COMPATIBLE, OLLAMA), RAG toggle, and Thinking toggle.
 -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>مدیریت چت‌بات‌ها | پنل مدیریت</title>
+    <title>مدیریت چت‌بات‌ها و مدل‌ها | پنل مدیریت</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
     <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
     <link rel="stylesheet" th:href="@{/css/style.css}">
 </head>
 <body>
 
-<!-- Top Application Navbar -->
 <div th:replace="~{fragments/navbar :: navbar}"></div>
 
-<div class="container-fluid py-4 px-3 px-lg-4">
-    <div class="row g-4">
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('chatbots')}"></div>
 
-        <!-- Admin Navigation Sidebar -->
-        <div class="col-lg-2 col-md-3">
-            <div th:replace="~{fragments/navbar :: adminSidebar('chatbots')}"></div>
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-robot" style="color:var(--brand);"></i>
+                    <span>مدیریت چت‌بات‌ها و سرویس‌های LLM</span>
+                </h1>
+                <p class="page-subtitle">پیکربندی دستیارهای واحدها، دستورالعمل سیستمی، کلید فعال‌سازی RAG، حالت استدلال و اتصال به Ollama یا vLLM</p>
+            </div>
+            <button class="pcb-btn pcb-btn-primary" type="button" onclick="openNewBotModal()">
+                <i class="bi bi-plus-lg"></i>
+                <span>ساخت چت‌بات جدید</span>
+            </button>
         </div>
 
-        <!-- Main Chatbots Management Content -->
-        <div class="col-lg-10 col-md-9">
-            <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
-                <div>
-                    <h4 class="fw-bold mb-1 d-flex align-items-center gap-2">
-                        <i class="bi bi-robot text-primary"></i>
-                        <span>مدیریت چت‌بات‌ها و مدل‌ها</span>
-                    </h4>
-                    <p class="text-muted small mb-0">پیکربندی دستیارهای واحدها، دستورالعمل سیستمی، تگ‌های RAG و اتصال به سرویس‌های LLM</p>
-                </div>
-                <button class="btn btn-primary rounded-3 px-3 py-2" type="button" onclick="openNewBotModal()">
-                    <i class="bi bi-plus-lg me-1"></i> ساخت چت‌بات جدید
-                </button>
-            </div>
-
-            <!-- Flash Alerts -->
-            <div th:if="${success}" class="alert alert-success alert-dismissible fade show d-flex align-items-center gap-2">
-                <i class="bi bi-check-circle-fill"></i>
-                <span th:text="${success}"></span>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            </div>
-            <div th:if="${error}" class="alert alert-danger alert-dismissible fade show d-flex align-items-center gap-2">
-                <i class="bi bi-exclamation-triangle-fill"></i>
-                <span th:text="${error}"></span>
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            </div>
-
-            <!-- Chatbots Table Card -->
-            <div class="surface-card overflow-hidden">
-                <!-- Search Toolbar -->
-                <div class="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <div class="sidebar-search-wrap" style="min-width: 260px; max-width: 380px; flex: 1;">
-                        <i class="bi bi-search"></i>
-                        <input type="text" id="botTableSearchInput" class="form-control form-control-sm sidebar-search-input"
-                               placeholder="جستجوی نام چت‌بات، واحد، مدل یا تگ RAG...">
-                    </div>
-                    <span class="text-muted small">
-                        تعداد کل: <strong th:text="${chatbots != null ? chatbots.size() : 0}">0</strong> چت‌بات
-                    </span>
-                </div>
-
-                <div class="table-responsive">
-                    <table class="table table-hover pcb-table align-middle mb-0" id="chatbotsTable">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>نام چت‌بات</th>
-                                <th>واحد سازمانی</th>
-                                <th>سرویس / مدل LLM</th>
-                                <th>فیلتر RAG</th>
-                                <th>وضعیت</th>
-                                <th>عملیات</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr th:each="b, stat : ${chatbots}">
-                                <td th:text="${stat.index + 1}" class="text-muted small"></td>
-                                <td>
-                                    <div class="d-flex align-items-center gap-2">
-                                        <span class="message-avatar message-avatar-ai" style="width: 34px; height: 34px;">
-                                            <i th:class="${b.icon ?: 'bi bi-robot'}"></i>
-                                        </span>
-                                        <div>
-                                            <div class="fw-semibold" th:text="${b.name}"></div>
-                                            <div class="text-muted text-truncate" style="font-size: 0.73rem; max-width: 240px;"
-                                                 th:if="${b.description != null and !b.description.isBlank()}"
-                                                 th:text="${b.description}"></div>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill bg-success-subtle text-success" th:text="${b.department.name}"></span>
-                                </td>
-                                <td>
-                                    <span th:if="${b.llmProvider == null or b.llmProvider.name() == 'GLOBAL'}"
-                                          class="badge rounded-pill bg-secondary-subtle text-secondary">تنظیمات سراسری (Global)</span>
-                                    <span th:if="${b.llmProvider != null and b.llmProvider.name() == 'OPENAI_COMPATIBLE'}"
-                                          class="badge rounded-pill bg-primary-subtle text-primary font-monospace"
-                                          th:text="${'OpenAI: ' + (b.llmModel != null and !b.llmModel.isBlank() ? b.llmModel : 'default')}"></span>
-                                    <span th:if="${b.llmProvider != null and b.llmProvider.name() == 'OLLAMA'}"
-                                          class="badge rounded-pill bg-warning-subtle text-warning-emphasis font-monospace"
-                                          th:text="${'Ollama: ' + (b.llmModel != null and !b.llmModel.isBlank() ? b.llmModel : 'default')}"></span>
-                                </td>
-                                <td>
-                                    <span th:if="${b.ragFilterKey != null and !b.ragFilterKey.isBlank()}"
-                                          class="badge bg-info-subtle text-info-emphasis font-monospace"
-                                          th:text="${b.ragFilterKey}"></span>
-                                    <span th:if="${b.ragFilterKey == null or b.ragFilterKey.isBlank()}"
-                                          class="text-muted small">همه اسناد</span>
-                                </td>
-                                <td>
-                                    <span th:if="${b.active}" class="status-pill status-pill-active">
-                                        <span class="status-pill-dot"></span> فعال
-                                    </span>
-                                    <span th:unless="${b.active}" class="status-pill status-pill-inactive">
-                                        <span class="status-pill-dot"></span> غیرفعال
-                                    </span>
-                                </td>
-                                <td>
-                                    <div class="d-flex align-items-center gap-1">
-                                        <!-- Safe data-* binding for Thymeleaf 3.1+ -->
-                                        <button type="button" class="btn btn-sm btn-outline-primary rounded-3"
-                                                title="ویرایش چت‌بات"
-                                                th:data-id="${b.id}"
-                                                th:data-name="${b.name}"
-                                                th:data-description="${b.description}"
-                                                th:data-systemprompt="${b.systemPrompt}"
-                                                th:data-icon="${b.icon}"
-                                                th:data-ragfilterkey="${b.ragFilterKey}"
-                                                th:data-departmentid="${b.department.id}"
-                                                th:data-llmprovider="${b.llmProvider != null ? b.llmProvider.name() : 'GLOBAL'}"
-                                                th:data-llmbaseurl="${b.llmBaseUrl}"
-                                                th:data-llmmodel="${b.llmModel}"
-                                                th:data-active="${b.active}"
-                                                onclick="editBot(this)">
-                                            <i class="bi bi-pencil-square"></i>
-                                        </button>
-                                        <form th:action="@{/admin/chatbots/{id}/toggle(id=${b.id})}" method="post" class="d-inline">
-                                            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                                            <button type="submit" class="btn btn-sm btn-outline-warning rounded-3"
-                                                    th:title="${b.active} ? 'غیرفعال کردن' : 'فعال کردن'">
-                                                <i th:class="${b.active} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
-                                            </button>
-                                        </form>
-                                        <form th:action="@{/admin/chatbots/{id}/delete(id=${b.id})}" method="post"
-                                              class="d-inline"
-                                              onsubmit="return confirm('آیا از حذف این چت‌بات و تمام جلسات گفتگوی آن اطمینان دارید؟')">
-                                            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                                            <button type="submit" class="btn btn-sm btn-outline-danger rounded-3" title="حذف چت‌بات">
-                                                <i class="bi bi-trash3"></i>
-                                            </button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr th:if="${chatbots.isEmpty()}" data-empty-row>
-                                <td colspan="7" class="text-center text-muted py-5">
-                                    <i class="bi bi-robot fs-2 d-block mb-2 opacity-50"></i>
-                                    هیچ چت‌باتی تعریف نشده است
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
         </div>
-    </div>
-</div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
 
-<!-- ==================== Chatbot Create / Edit Modal ==================== -->
-<div class="modal fade" id="botModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <form class="modal-content" th:action="@{/admin/chatbots/save}" method="post">
-            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-            <input type="hidden" name="id" id="botId">
-            <div class="modal-header">
-                <h5 class="modal-title fw-bold" id="botModalTitle">ساخت چت‌بات جدید</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="بستن"></button>
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
+                    <i class="bi bi-search"></i>
+                    <input type="text" id="botTableSearchInput" class="pcb-input"
+                           placeholder="جستجوی نام چت‌بات، واحد، مدل یا تگ RAG...">
+                </div>
+                <span style="font-size:0.82rem;color:var(--text-muted);">
+                    تعداد کل: <strong th:text="${chatbots != null ? chatbots.size() : 0}">0</strong> چت‌بات
+                </span>
             </div>
-            <div class="modal-body">
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold" for="botName">نام چت‌بات *</label>
-                            <input type="text" class="form-control" name="name" id="botName"
-                                   placeholder="مثال: دستیار منابع انسانی" required>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold" for="botDeptId">واحد سازمانی *</label>
-                            <select class="form-select" name="departmentId" id="botDeptId" required>
-                                <option value="">انتخاب واحد...</option>
-                                <option th:each="d : ${departments}"
-                                        th:value="${d.id}"
-                                        th:text="${d.name}"></option>
-                            </select>
-                        </div>
 
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold" for="botIcon">کلاس آیکون (Bootstrap Icons)</label>
-                            <div class="input-group">
-                                <span class="input-group-text">
-                                    <i id="botIconPreview" class="bi bi-robot text-primary"></i>
-                                </span>
-                                <input type="text" class="form-control font-monospace" name="icon" id="botIcon"
-                                       placeholder="bi bi-robot" oninput="updateBotIconPreview(this.value)">
-                            </div>
-                        </div>
-
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold" for="botRagKey">کلید فیلتر پایگاه دانش (RAG Filter Key)</label>
-                            <input type="text" class="form-control font-monospace" name="ragFilterKey" id="botRagKey"
-                                   placeholder="مثال: hr,contract (خالی = جستجو در همه اسناد)">
-                        </div>
-
-                        <div class="col-12">
-                            <label class="form-label small fw-semibold" for="botDesc">توضیح کوتاه</label>
-                            <input type="text" class="form-control" name="description" id="botDesc"
-                                   placeholder="توضیح مختصر نمایش داده‌شده در بالای صفحه گفتگو">
-                        </div>
-
-                        <div class="col-12">
-                            <label class="form-label small fw-semibold" for="botSystemPrompt">دستورالعمل سیستمی (System Prompt)</label>
-                            <textarea class="form-control" name="systemPrompt" id="botSystemPrompt" rows="3"
-                                      placeholder="نقش، لحن و چارچوب پاسخ‌گویی دستیار را مشخص کنید..."></textarea>
-                        </div>
-
-                        <!-- Per-Chatbot LLM Provider Selection -->
-                        <div class="col-12">
-                            <hr class="my-1">
-                            <label class="form-label small fw-bold mt-2" for="llmProviderSelect">
-                                <i class="bi bi-cpu text-primary me-1"></i> تنظیمات سرویس هوش مصنوعی (LLM Provider)
-                            </label>
-                            <select class="form-select" name="llmProvider" id="llmProviderSelect"
-                                    onchange="toggleLlmFields(this)">
-                                <option value="GLOBAL">تنظیمات سراسری سیستم (Global)</option>
-                                <option value="OPENAI_COMPATIBLE">سرویس اختصاصی سازگار با OpenAI / آروان‌کلاد</option>
-                                <option value="OLLAMA">سرور محلی Ollama</option>
-                            </select>
-                        </div>
-
-                        <!-- Conditional Custom LLM Endpoint Fields -->
-                        <div id="llmCustomFields" class="col-12 d-none">
-                            <div class="p-3 rounded-3 border" style="background: var(--pcb-bg-subtle);">
-                                <div class="row g-3">
-                                    <div class="col-12">
-                                        <label class="form-label small fw-semibold" for="botLlmBaseUrl">آدرس سرویس (Base URL)</label>
-                                        <input type="text" class="form-control font-monospace" name="llmBaseUrl" id="botLlmBaseUrl"
-                                               placeholder="https://my-llm-host/v1  یا  http://localhost:11434">
-                                    </div>
-                                    <div class="col-md-6" id="llmApiKeyGroup">
-                                        <label class="form-label small fw-semibold" for="botLlmApiKey">کلید دسترسی (API Key)</label>
-                                        <input type="password" class="form-control font-monospace" name="llmApiKey" id="botLlmApiKey"
-                                               placeholder="خالی = حفظ کلید قبلی">
-                                        <div class="form-text" style="font-size: 0.72rem;">
-                                            برای آروان‌کلاد با پیشوند <code>apikey &lt;key&gt;</code> وارد شود.
-                                        </div>
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label small fw-semibold" for="botLlmModel">نام مدل (Model Name)</label>
-                                        <input type="text" class="form-control font-monospace" name="llmModel" id="botLlmModel"
-                                               placeholder="llama3  یا  DeepSeek-R1-qwen-7b-awq">
+            <div class="pcb-table-wrap">
+                <table class="pcb-table" id="chatbotsTable">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>نام چت‌بات</th>
+                            <th>واحد سازمانی</th>
+                            <th>سرویس / مدل LLM</th>
+                            <th>قابلیت‌ها (RAG / استدلال)</th>
+                            <th>وضعیت</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="b, stat : ${chatbots}">
+                            <td th:text="${stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.65rem;">
+                                    <span class="turn-avatar ai" style="width:34px;height:34px;">
+                                        <i th:class="${b.icon ?: 'bi bi-robot'}"></i>
+                                    </span>
+                                    <div>
+                                        <div style="font-weight:700;" th:text="${b.name}"></div>
+                                        <div style="font-size:0.75rem;color:var(--text-muted);max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                                             th:if="${b.description != null and !b.description.isBlank()}"
+                                             th:text="${b.description}"></div>
                                     </div>
                                 </div>
-                            </div>
-                        </div>
+                            </td>
+                            <td>
+                                <span class="pcb-badge pcb-badge-success" th:text="${b.department.fullHierarchyName}"></span>
+                            </td>
+                            <td>
+                                <span th:if="${b.llmProvider == null or b.llmProvider.name() == 'GLOBAL'}"
+                                      class="pcb-badge pcb-badge-neutral">سراسری (Global)</span>
+                                <span th:if="${b.llmProvider != null and b.llmProvider.name() == 'OPENAI_COMPATIBLE'}"
+                                      class="pcb-badge pcb-badge-brand mono" dir="ltr"
+                                      th:text="${'OpenAI: ' + (b.llmModel != null and !b.llmModel.isBlank() ? b.llmModel : 'default')}"></span>
+                                <span th:if="${b.llmProvider != null and b.llmProvider.name() == 'OLLAMA'}"
+                                      class="pcb-badge pcb-badge-warning mono" dir="ltr"
+                                      th:text="${'Ollama: ' + (b.llmModel != null and !b.llmModel.isBlank() ? b.llmModel : 'default')}"></span>
+                            </td>
+                            <td>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.3rem;align-items:center;">
+                                    <span th:if="${b.ragEnabled}" class="pcb-badge pcb-badge-info" title="جستجوی پایگاه دانش فعال است">
+                                        <i class="bi bi-database-check"></i>
+                                        <span th:text="${b.ragFilterKey != null and !b.ragFilterKey.isBlank() ? 'RAG: ' + b.ragFilterKey : 'RAG فعال'}"></span>
+                                    </span>
+                                    <span th:unless="${b.ragEnabled}" class="pcb-badge pcb-badge-neutral" title="بدون تأخیر امبدینگ RAG">
+                                        RAG خاموش
+                                    </span>
+                                    <span th:if="${b.thinkingEnabled}" class="pcb-badge pcb-badge-brand" title="استدلال مدل فعال است">
+                                        <i class="bi bi-cpu"></i> Thinking
+                                    </span>
+                                    <span th:unless="${b.thinkingEnabled}" class="pcb-badge pcb-badge-neutral" title="پاسخ مستقیم (/no_think)">
+                                        پاسخ سریع
+                                    </span>
+                                </div>
+                            </td>
+                            <td>
+                                <span th:if="${b.active}" class="pcb-badge pcb-badge-success">
+                                    <span class="status-dot"></span> فعال
+                                </span>
+                                <span th:unless="${b.active}" class="pcb-badge pcb-badge-neutral">
+                                    <span class="status-dot"></span> غیرفعال
+                                </span>
+                            </td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.35rem;">
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm"
+                                            title="ویرایش چت‌بات"
+                                            th:data-id="${b.id}"
+                                            th:data-name="${b.name}"
+                                            th:data-description="${b.description}"
+                                            th:data-systemprompt="${b.systemPrompt}"
+                                            th:data-icon="${b.icon}"
+                                            th:data-ragfilterkey="${b.ragFilterKey}"
+                                            th:data-ragenabled="${b.ragEnabled}"
+                                            th:data-thinkingenabled="${b.thinkingEnabled}"
+                                            th:data-departmentid="${b.department.id}"
+                                            th:data-llmprovider="${b.llmProvider != null ? b.llmProvider.name() : 'GLOBAL'}"
+                                            th:data-llmbaseurl="${b.llmBaseUrl}"
+                                            th:data-llmmodel="${b.llmModel}"
+                                            th:data-active="${b.active}"
+                                            onclick="editBot(this)">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+                                    <form th:action="@{/admin/chatbots/{id}/toggle(id=${b.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm"
+                                                th:title="${b.active} ? 'غیرفعال کردن' : 'فعال کردن'">
+                                            <i th:class="${b.active} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
+                                        </button>
+                                    </form>
+                                    <form th:action="@{/admin/chatbots/{id}/delete(id=${b.id})}" method="post"
+                                          style="margin:0;"
+                                          onsubmit="return confirm('آیا از حذف این چت‌بات و تمام جلسات گفتگوی آن اطمینان دارید؟')">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف چت‌بات">
+                                            <i class="bi bi-trash3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${chatbots.isEmpty()}" data-empty-row>
+                            <td colspan="7" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+                                <i class="bi bi-robot" style="font-size:2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
+                                هیچ چت‌باتی تعریف نشده است
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
 
-                        <div class="col-12">
-                            <div class="form-check form-switch">
-                                <input class="form-check-input" type="checkbox" name="active" value="true" id="botActive" checked>
-                                <label class="form-check-label small fw-medium" for="botActive">چت‌بات فعال و قابل مشاهده برای کاربران واحد باشد</label>
-                            </div>
+<!-- Chatbot Create / Edit Scrollable Dialog -->
+<div class="pcb-dialog-backdrop" id="botModal">
+    <div class="pcb-dialog lg">
+        <form th:action="@{/admin/chatbots/save}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" id="botId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="botModalTitle">ساخت چت‌بات جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="botName">نام چت‌بات *</label>
+                        <input type="text" class="pcb-input" name="name" id="botName"
+                               placeholder="مثال: دستیار منابع انسانی" required>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="botDeptId">واحد سازمانی *</label>
+                        <select class="pcb-select" name="departmentId" id="botDeptId" required>
+                            <option value="">انتخاب واحد...</option>
+                            <option th:each="d : ${departments}" th:value="${d.id}" th:text="${d.fullHierarchyName}"></option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="botIcon">کلاس آیکون (Bootstrap Icons)</label>
+                        <div class="pcb-input-group">
+                            <span class="pcb-input-addon">
+                                <i id="botIconPreview" class="bi bi-robot" style="color:var(--brand);"></i>
+                            </span>
+                            <input type="text" class="pcb-input mono" dir="ltr" name="icon" id="botIcon"
+                                   placeholder="bi bi-robot" oninput="updateBotIconPreview(this.value)">
+                        </div>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="botRagKey">تگ فیلتر RAG (اختیاری)</label>
+                        <input type="text" class="pcb-input mono" dir="ltr" name="ragFilterKey" id="botRagKey"
+                               placeholder="hr,contract (خالی = اسناد اختصاصی و عمومی)">
+                    </div>
+                </div>
+
+                <div class="pcb-field">
+                    <label class="pcb-label" for="botDesc">توضیح کوتاه</label>
+                    <input type="text" class="pcb-input" name="description" id="botDesc"
+                           placeholder="توضیح مختصر نمایش داده‌شده در نوار بالای گفتگو">
+                </div>
+
+                <div class="pcb-field">
+                    <label class="pcb-label" for="botSystemPrompt">دستورالعمل سیستمی (System Prompt)</label>
+                    <textarea class="pcb-textarea" name="systemPrompt" id="botSystemPrompt" rows="3"
+                              placeholder="نقش، لحن و چارچوب پاسخ‌گویی دستیار را مشخص کنید..."></textarea>
+                </div>
+
+                <!-- Per-Chatbot LLM Provider Selection -->
+                <div class="pcb-field" style="padding-top:0.5rem;border-top:1px solid var(--border-subtle);">
+                    <label class="pcb-label" for="llmProviderSelect">
+                        <i class="bi bi-cpu" style="color:var(--brand);"></i>
+                        <span>تنظیمات سرویس هوش مصنوعی (LLM Provider)</span>
+                    </label>
+                    <select class="pcb-select" name="llmProvider" id="llmProviderSelect" onchange="toggleLlmFields(this)">
+                        <option value="GLOBAL">تنظیمات سراسری سیستم (Global)</option>
+                        <option value="OPENAI_COMPATIBLE">سرویس اختصاصی سازگار با OpenAI / vLLM / آروان‌کلاد</option>
+                        <option value="OLLAMA">سرور محلی Ollama</option>
+                    </select>
+                </div>
+
+                <!-- Conditional Custom LLM Endpoint Fields -->
+                <div id="llmCustomFields" style="display:none;padding:0.95rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);margin-bottom:0.95rem;">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="botLlmBaseUrl">آدرس سرویس (Base URL)</label>
+                        <input type="text" class="pcb-input mono" dir="ltr" name="llmBaseUrl" id="botLlmBaseUrl"
+                               placeholder="http://localhost:11434  یا  http://localhost:8000/v1">
+                    </div>
+                    <div class="form-grid-2">
+                        <div class="pcb-field" id="llmApiKeyGroup" style="margin-bottom:0;">
+                            <label class="pcb-label" for="botLlmApiKey">کلید دسترسی (API Key)</label>
+                            <input type="password" class="pcb-input mono" dir="ltr" name="llmApiKey" id="botLlmApiKey"
+                                   placeholder="خالی = حفظ کلید قبلی">
+                            <span class="pcb-hint">برای آروان‌کلاد با پیشوند <code>apikey &lt;key&gt;</code> وارد شود.</span>
+                        </div>
+                        <div class="pcb-field" style="margin-bottom:0;">
+                            <label class="pcb-label" for="botLlmModel">نام مدل (Model Name)</label>
+                            <input type="text" class="pcb-input mono" dir="ltr" name="llmModel" id="botLlmModel"
+                                   placeholder="qwen3.5:4b  یا  Qwen/Qwen3-4B-AWQ">
                         </div>
                     </div>
                 </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-outline-secondary rounded-3" data-bs-dismiss="modal">انصراف</button>
-                <button type="submit" class="btn btn-primary rounded-3 px-4">ذخیره تنظیمات</button>
+
+                <!-- Latency & Capability Controls -->
+                <div style="padding:0.8rem 0.95rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-subtle);">
+                    <div style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:0.35rem;">کنترل سرعت، پایگاه دانش و استدلال</div>
+
+                    <label class="pcb-switch-row" for="botRagEnabled">
+                        <input type="checkbox" name="ragEnabled" value="true" id="botRagEnabled" checked>
+                        <input type="hidden" name="_ragEnabled" value="on">
+                        <span style="font-size:0.85rem;">جستجوی پایگاه دانش (RAG) قبل از ارسال پیام انجام شود</span>
+                    </label>
+
+                    <label class="pcb-switch-row" for="botThinkingEnabled">
+                        <input type="checkbox" name="thinkingEnabled" value="true" id="botThinkingEnabled" checked>
+                        <input type="hidden" name="_thinkingEnabled" value="on">
+                        <span style="font-size:0.85rem;">فرآیند استدلال عمیق مدل (Thinking / <code>&lt;think&gt;</code>) به صورت پیش‌فرض فعال باشد</span>
+                    </label>
+
+                    <label class="pcb-switch-row" for="botActive">
+                        <input type="checkbox" name="active" value="true" id="botActive" checked>
+                        <input type="hidden" name="_active" value="on">
+                        <span style="font-size:0.85rem;">چت‌بات فعال و قابل استفاده برای کاربران واحد باشد</span>
+                    </label>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره تنظیمات</button>
             </div>
         </form>
     </div>
 </div>
 
-<script th:src="@{/webjars/bootstrap/5.3.9/dist/js/bootstrap.bundle.min.js}"></script>
 <script th:src="@{/js/app.js}"></script>
 <script>
-    /** Updates the live Bootstrap Icon preview inside the modal input group. */
     function updateBotIconPreview(val) {
         const preview = document.getElementById('botIconPreview');
         if (!preview) return;
         const clean = (val || '').trim();
-        preview.className = (clean ? clean : 'bi bi-robot') + ' text-primary';
+        preview.className = clean ? clean : 'bi bi-robot';
     }
 
-    /** Shows or hides custom endpoint fields depending on selected LlmProvider. */
     function toggleLlmFields(select) {
         const customFields = document.getElementById('llmCustomFields');
         const apiKeyGroup  = document.getElementById('llmApiKeyGroup');
         const isGlobal = select.value === 'GLOBAL';
         const isOllama = select.value === 'OLLAMA';
-        customFields.classList.toggle('d-none', isGlobal);
-        apiKeyGroup.classList.toggle('d-none', isOllama);
-        if (!isGlobal) {
-            requestAnimationFrame(() => {
-                customFields.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            });
-        }
+        customFields.style.display = isGlobal ? 'none' : 'block';
+        apiKeyGroup.style.display = isOllama ? 'none' : 'block';
     }
 
-    /** Clears all modal fields back to defaults. */
     function resetModal() {
         document.getElementById('botId').value = '';
         document.getElementById('botName').value = '';
@@ -327,44 +325,43 @@
         document.getElementById('botLlmBaseUrl').value = '';
         document.getElementById('botLlmApiKey').value = '';
         document.getElementById('botLlmModel').value = '';
+        document.getElementById('botRagEnabled').checked = true;
+        document.getElementById('botThinkingEnabled').checked = true;
         document.getElementById('botActive').checked = true;
         updateBotIconPreview('');
         toggleLlmFields(document.getElementById('llmProviderSelect'));
     }
 
-    /** Opens the modal for creating a new chatbot. */
     function openNewBotModal() {
         resetModal();
         document.getElementById('botModalTitle').textContent = 'ساخت چت‌بات جدید';
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('botModal')).show();
+        window.PcbUI.openDialog('botModal');
     }
 
-    /** Populates and opens the modal for editing an existing chatbot. */
     function editBot(btn) {
         resetModal();
-        document.getElementById('botId').value           = btn.dataset.id || '';
-        document.getElementById('botName').value         = btn.dataset.name || '';
-        document.getElementById('botDesc').value         = btn.dataset.description || '';
-        document.getElementById('botSystemPrompt').value = btn.dataset.systemprompt || '';
-        document.getElementById('botIcon').value         = btn.dataset.icon || '';
-        document.getElementById('botRagKey').value       = btn.dataset.ragfilterkey || '';
-        document.getElementById('botLlmBaseUrl').value   = btn.dataset.llmbaseurl || '';
-        document.getElementById('botLlmModel').value     = btn.dataset.llmmodel || '';
-        document.getElementById('botActive').checked     = btn.dataset.active === 'true';
+        document.getElementById('botId').value              = btn.dataset.id || '';
+        document.getElementById('botName').value            = btn.dataset.name || '';
+        document.getElementById('botDesc').value            = btn.dataset.description || '';
+        document.getElementById('botSystemPrompt').value    = btn.dataset.systemprompt || '';
+        document.getElementById('botIcon').value            = btn.dataset.icon || '';
+        document.getElementById('botRagKey').value          = btn.dataset.ragfilterkey || '';
+        document.getElementById('botLlmBaseUrl').value      = btn.dataset.llmbaseurl || '';
+        document.getElementById('botLlmModel').value        = btn.dataset.llmmodel || '';
+        document.getElementById('botRagEnabled').checked    = btn.dataset.ragenabled !== 'false';
+        document.getElementById('botThinkingEnabled').checked = btn.dataset.thinkingenabled !== 'false';
+        document.getElementById('botActive').checked        = btn.dataset.active === 'true';
 
         updateBotIconPreview(btn.dataset.icon || '');
-
         document.getElementById('botDeptId').value = btn.dataset.departmentid || '';
 
         const llmSelect = document.getElementById('llmProviderSelect');
         llmSelect.value = btn.dataset.llmprovider || 'GLOBAL';
         toggleLlmFields(llmSelect);
 
-        // API key intentionally left blank — backend retains stored key when empty
         document.getElementById('botLlmApiKey').placeholder = 'خالی بگذارید تا کلید فعلی حفظ شود';
-
         document.getElementById('botModalTitle').textContent = 'ویرایش چت‌بات';
-        bootstrap.Modal.getOrCreateInstance(document.getElementById('botModal')).show();
+        window.PcbUI.openDialog('botModal');
     }
 
     document.addEventListener('DOMContentLoaded', () => {

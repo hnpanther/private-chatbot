@@ -22,4 +22,8 @@ public interface ChatBotRepository extends JpaRepository<ChatBot, Long> {
      */
     @Query("SELECT cb FROM ChatBot cb WHERE cb.active = true AND cb.department IN :departments ORDER BY cb.department.name ASC")
     List<ChatBot> findByDepartmentsAndActiveTrue(@Param("departments") java.util.Set<Department> departments);
+
+    /** All chatbots (active and inactive) belonging to the given departments for ROLE_DEPT_ADMIN management. */
+    @Query("SELECT cb FROM ChatBot cb WHERE cb.department IN :departments ORDER BY cb.department.name ASC, cb.name ASC")
+    List<ChatBot> findByDepartmentIn(@Param("departments") java.util.Collection<Department> departments);
 }

@@ -1,23 +1,33 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.*;
 import com.hnp.privatechatbot.repository.*;
+import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
+import com.hnp.privatechatbot.util.ShamsiDateUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Core chat orchestration service.
  *
- * Responsibilities:
- * - Resolving which chatbots a user is allowed to access
- * - Creating and retrieving chat sessions
- * - Persisting user/assistant messages and delegating to {@link LlmService} for generation
+ * <p>Responsibilities:
+ * <ul>
+ *   <li>Resolving which chatbots a user is permitted to access based on department membership</li>
+ *   <li>Managing conversation sessions (creation, pinning, renaming, searching, Markdown export, deletion)</li>
+ *   <li>Coordinating synchronous ({@link #sendMessage}) and non-blocking streaming
+ *       ({@link #prepareStreamingTurn} / {@link #finalizeStreamingTurn}) LLM conversations</li>
+ *   <li>Recording grounded RAG source citations and estimated token metrics on each turn</li>
+ * </ul>
  */
 @Service
 @RequiredArgsConstructor
@@ -29,15 +39,47 @@ public class ChatService {
     private final ChatBotRepository chatBotRepository;
     private final LlmService llmService;
 
-    @Value("${app.chat.history-limit:20}")
-    private int historyLimit;
+    private DepartmentRepository departmentRepository;
 
-    /** Result record carrying both the session (possibly newly created) and the LLM reply. */
-    public record ChatResult(Long sessionId, String sessionTitle, String answer) {}
+    @Autowired(required = false)
+    public void setDepartmentRepository(DepartmentRepository departmentRepository) {
+        this.departmentRepository = departmentRepository;
+    }
+
+    @Value("${app.chat.history-limit:20}")
+    private int historyLimit = 20;
+
+    /** Result record carrying the session identity, LLM reply, and optional RAG source citations. */
+    public record ChatResult(Long sessionId, String sessionTitle, String answer, List<RagCitationDto> citations) {
+        public ChatResult(Long sessionId, String sessionTitle, String answer) {
+            this(sessionId, sessionTitle, answer, Collections.emptyList());
+        }
+    }
+
+    /** Snapshot returned after persisting the user turn before opening an asynchronous SSE token stream. */
+    public record PreparedTurn(
+            ChatBot chatBot,
+            Long sessionId,
+            String sessionTitle,
+            String userMessage,
+            List<ChatMessage> history
+    ) {}
+
+    /** Lightweight DTO used for JSON session search results in the sidebar and quick switcher. */
+    public record SessionSummaryDto(
+            Long id,
+            Long chatbotId,
+            String chatbotName,
+            String title,
+            boolean pinned,
+            String updatedAtShamsi
+    ) {}
 
     /**
      * Returns all active chatbots the user is permitted to use.
-     * Admins see every active bot; regular users see only bots in their departments.
+     * Full system administrators see every active bot; regular users and department admins see
+     * active bots belonging to their assigned departments AND any descendant sub-departments
+     * (e.g. a user in {@code IT} also sees chatbots of {@code Helpdesk} under {@code IT}).
      */
     @Transactional(readOnly = true)
     public List<ChatBot> getAccessibleChatBots(User user) {
@@ -45,13 +87,21 @@ public class ChatService {
         if (user.hasRole("ROLE_ADMIN")) {
             return chatBotRepository.findByActiveTrueOrderByDepartmentNameAsc();
         }
-        return chatBotRepository.findByDepartmentsAndActiveTrue(user.getDepartments());
+        Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
+        if (effectiveDepartments.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return chatBotRepository.findByDepartmentsAndActiveTrue(effectiveDepartments);
     }
 
-    /** Sessions for a specific user+chatbot combination, newest first. */
+    /** Sessions for a specific user + chatbot combination, pinned first then newest activity. */
     @Transactional(readOnly = true)
     public List<ChatSession> getUserSessions(User user, ChatBot chatBot) {
         log.debug("Fetching sessions for user={}, chatbot={}", user.getUsername(), chatBot.getId());
+        List<ChatSession> ordered = sessionRepository.findByUserAndChatBotOrderByPinnedDescUpdatedAtDesc(user, chatBot);
+        if (ordered != null) {
+            return ordered;
+        }
         return sessionRepository.findByUserAndChatBotOrderByUpdatedAtDesc(user, chatBot);
     }
 
@@ -76,7 +126,6 @@ public class ChatService {
 
     /**
      * Creates a blank session with a placeholder title.
-     * Used when the JS requests an explicit new-session endpoint.
      */
     @Transactional
     public ChatSession createSession(User user, Long chatbotId) {
@@ -95,18 +144,22 @@ public class ChatService {
     }
 
     /**
-     * Main send-message flow:
-     * 1. Verify the user can access the chatbot.
-     * 2. Create a new session if sessionId is null (first message).
-     * 3. Persist the user message.
-     * 4. Build conversation history and call the LLM via LlmService.
-     * 5. Persist the assistant reply.
-     * 6. Update the session title from the first user message.
-     *
-     * @return a {@link ChatResult} with the (possibly new) session ID and the LLM answer.
+     * Synchronous send-message flow preserved for REST clients and existing API contracts.
      */
     @Transactional
     public ChatResult sendMessage(User user, Long chatbotId, Long sessionId, String userMessage) {
+        return sendMessage(user, chatbotId, sessionId, userMessage, null);
+    }
+
+    /**
+     * Synchronous send-message flow with optional per-request reasoning toggle override.
+     */
+    @Transactional
+    public ChatResult sendMessage(User user,
+                                  Long chatbotId,
+                                  Long sessionId,
+                                  String userMessage,
+                                  Boolean thinkingOverride) {
         log.info("sendMessage: user={}, chatbotId={}, sessionId={}, messageLength={}",
                 user.getUsername(), chatbotId, sessionId, userMessage.length());
 
@@ -134,41 +187,217 @@ public class ChatService {
         userMsg.setSession(session);
         userMsg.setRole(ChatMessage.Role.USER);
         userMsg.setContent(userMessage);
+        userMsg.setInputTokens(estimateTokens(userMessage));
         messageRepository.save(userMsg);
 
-        // Build the history window for the LLM prompt (last N messages, chronological)
-        List<ChatMessage> history = messageRepository.findLastNBySession(session, historyLimit);
-        Collections.reverse(history);
-        // Drop the message we just saved to avoid passing it twice to the LLM
-        if (!history.isEmpty()
-                && history.getLast().getRole() == ChatMessage.Role.USER
-                && history.getLast().getContent().equals(userMessage)) {
-            history.removeLast();
-        }
-        log.debug("History window size={} for session id={}", history.size(), session.getId());
+        List<ChatMessage> history = loadRecentHistoryExcludingLatestUserTurn(session, userMessage);
 
-        // Call the LLM
         long llmStart = System.currentTimeMillis();
-        String answer = llmService.chat(chatBot, history, userMessage);
+        LlmService.RagRetrievalResult rag = llmService.retrieveRag(chatBot, history, userMessage);
+        String answer;
+        List<RagCitationDto> citations;
+        if (rag != null) {
+            answer = llmService.chatWithRag(chatBot, history, userMessage, rag, thinkingOverride);
+            citations = rag.citations();
+        } else {
+            // Fallback branch when LlmService is a plain unit-test mock with only chat(...) stubbed
+            answer = llmService.chat(chatBot, history, userMessage);
+            citations = Collections.emptyList();
+        }
+        String safeAnswer = answer != null ? answer : "";
         log.info("LLM responded: chatbotId={}, sessionId={}, user={}, latencyMs={}, answerLength={}",
                 chatbotId, session.getId(), user.getUsername(),
-                System.currentTimeMillis() - llmStart, answer.length());
+                System.currentTimeMillis() - llmStart, safeAnswer.length());
 
-        // Persist the assistant turn
+        // Persist the assistant turn along with RAG citations and estimated token metrics
         ChatMessage assistantMsg = new ChatMessage();
         assistantMsg.setSession(session);
         assistantMsg.setRole(ChatMessage.Role.ASSISTANT);
-        assistantMsg.setContent(answer);
+        assistantMsg.setContent(safeAnswer);
+        assistantMsg.setInputTokens(estimatePromptTokens(history, userMessage, rag));
+        assistantMsg.setOutputTokens(estimateTokens(safeAnswer));
+        assistantMsg.setRagSources(RagCitationDto.toJson(citations));
         messageRepository.save(assistantMsg);
 
-        // Update title after the first real user message if still on placeholder
         if ("New conversation".equals(session.getTitle())) {
             session.setTitle(truncate(userMessage, 60));
             sessionRepository.save(session);
-            log.debug("Session title updated: id={}, title='{}'", session.getId(), session.getTitle());
+        } else {
+            // Mutate updatedAt on the managed entity so Hibernate flushes the fresh activity timestamp
+            session.setUpdatedAt(LocalDateTime.now());
         }
 
-        return new ChatResult(session.getId(), session.getTitle(), answer);
+        return new ChatResult(session.getId(), session.getTitle(), safeAnswer, citations);
+    }
+
+    /**
+     * Step 1 of SSE streaming: validates access, creates or loads the session, persists the user turn
+     * (or removes the last assistant reply when {@code regenerateLast} is true), and commits the short
+     * database transaction so no JDBC connection is held open during LLM token generation.
+     */
+    @Transactional
+    public PreparedTurn prepareStreamingTurn(User user,
+                                             Long chatbotId,
+                                             Long sessionId,
+                                             String userMessage,
+                                             boolean regenerateLast) {
+        ChatBot chatBot = chatBotRepository.findById(chatbotId)
+                .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
+        verifyAccess(user, chatBot);
+
+        ChatSession session;
+        if (sessionId != null) {
+            session = sessionRepository.findByIdAndUser(sessionId, user)
+                    .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
+        } else {
+            session = new ChatSession();
+            session.setUser(user);
+            session.setChatBot(chatBot);
+            session.setTitle(truncate(userMessage, 60));
+            session = sessionRepository.save(session);
+        }
+
+        String effectiveUserMessage = userMessage;
+        if (regenerateLast && sessionId != null) {
+            List<ChatMessage> allMsgs = messageRepository.findBySessionOrderByCreatedAtAsc(session);
+            if (!allMsgs.isEmpty() && allMsgs.getLast().getRole() == ChatMessage.Role.ASSISTANT) {
+                messageRepository.delete(allMsgs.removeLast());
+            }
+            if (!allMsgs.isEmpty() && allMsgs.getLast().getRole() == ChatMessage.Role.USER) {
+                effectiveUserMessage = allMsgs.getLast().getContent();
+            } else {
+                persistUserMessage(session, effectiveUserMessage);
+            }
+        } else {
+            persistUserMessage(session, effectiveUserMessage);
+        }
+
+        if ("New conversation".equals(session.getTitle())) {
+            session.setTitle(truncate(effectiveUserMessage, 60));
+        }
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionRepository.save(session);
+
+        List<ChatMessage> history = loadRecentHistoryExcludingLatestUserTurn(session, effectiveUserMessage);
+        return new PreparedTurn(chatBot, session.getId(), session.getTitle(), effectiveUserMessage, history);
+    }
+
+    /**
+     * Step 2 of SSE streaming: persists the completed (or user-aborted partial) assistant turn
+     * together with grounded RAG source citations and token metrics.
+     */
+    @Transactional
+    public ChatMessage finalizeStreamingTurn(Long sessionId,
+                                             User user,
+                                             String fullAnswer,
+                                             List<RagCitationDto> citations,
+                                             int estimatedInputTokens) {
+        ChatSession session = sessionRepository.findByIdAndUser(sessionId, user)
+                .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
+
+        ChatMessage assistantMsg = new ChatMessage();
+        assistantMsg.setSession(session);
+        assistantMsg.setRole(ChatMessage.Role.ASSISTANT);
+        assistantMsg.setContent(fullAnswer);
+        assistantMsg.setInputTokens(Math.max(1, estimatedInputTokens));
+        assistantMsg.setOutputTokens(estimateTokens(fullAnswer));
+        assistantMsg.setRagSources(RagCitationDto.toJson(citations));
+        ChatMessage saved = messageRepository.save(assistantMsg);
+
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionRepository.save(session);
+        return saved;
+    }
+
+    /** Renames an existing conversation owned by the user. */
+    @Transactional
+    public ChatSession renameSession(Long sessionId, User user, String newTitle) {
+        if (newTitle == null || newTitle.isBlank()) {
+            throw new IllegalArgumentException("Session title cannot be empty");
+        }
+        ChatSession session = getSession(sessionId, user);
+        session.setTitle(truncate(newTitle.trim(), 120));
+        session.setUpdatedAt(LocalDateTime.now());
+        return sessionRepository.save(session);
+    }
+
+    /** Toggles the pinned status of an existing conversation owned by the user. */
+    @Transactional
+    public ChatSession togglePinSession(Long sessionId, User user) {
+        ChatSession session = getSession(sessionId, user);
+        session.setPinned(!session.isPinned());
+        return sessionRepository.save(session);
+    }
+
+    /** Searches conversation titles and message contents for the user across one or all chatbots. */
+    @Transactional(readOnly = true)
+    public List<SessionSummaryDto> searchSessions(User user, Long chatbotId, String query, ShamsiDateUtil shamsi) {
+        ChatBot botFilter = null;
+        if (chatbotId != null) {
+            botFilter = chatBotRepository.findById(chatbotId).orElse(null);
+        }
+        String trimmed = query != null ? query.trim() : "";
+        List<ChatSession> matches;
+        if (trimmed.isEmpty()) {
+            matches = botFilter != null ? getUserSessions(user, botFilter) : getAllUserSessions(user);
+        } else {
+            matches = sessionRepository.searchUserSessions(user, botFilter, trimmed);
+        }
+        return matches.stream()
+                .limit(30)
+                .map(s -> new SessionSummaryDto(
+                        s.getId(),
+                        s.getChatBot().getId(),
+                        s.getChatBot().getName(),
+                        s.getTitle(),
+                        s.isPinned(),
+                        shamsi != null ? shamsi.format(s.getUpdatedAt()) : ""
+                ))
+                .toList();
+    }
+
+    /** Exports an entire conversation session into a clean, RTL-friendly Markdown transcript. */
+    @Transactional(readOnly = true)
+    public String exportSessionMarkdown(Long sessionId, User user, ShamsiDateUtil shamsi) {
+        ChatSession session = getSession(sessionId, user);
+        List<ChatMessage> messages = messageRepository.findBySessionOrderByCreatedAtAsc(session);
+
+        StringBuilder md = new StringBuilder();
+        md.append("# ").append(session.getTitle() != null ? session.getTitle() : "مکالمه").append("\n\n");
+        md.append("- **چت‌بات:** ").append(session.getChatBot().getName()).append("\n");
+        if (session.getChatBot().getDepartment() != null) {
+            md.append("- **واحد سازمانی:** ").append(session.getChatBot().getDepartment().getName()).append("\n");
+        }
+        if (shamsi != null) {
+            md.append("- **تاریخ ایجاد:** ").append(shamsi.format(session.getCreatedAt())).append("\n");
+        }
+        md.append("\n---\n\n");
+
+        for (ChatMessage msg : messages) {
+            String roleHeader = msg.getRole() == ChatMessage.Role.USER
+                    ? "### کاربر"
+                    : "### " + session.getChatBot().getName();
+            String time = shamsi != null ? " (" + shamsi.format(msg.getCreatedAt()) + ")" : "";
+            md.append(roleHeader).append(time).append("\n\n");
+            md.append(msg.getContent() != null ? msg.getContent() : "").append("\n\n");
+
+            List<RagCitationDto> citations = RagCitationDto.fromJson(msg.getRagSources());
+            if (!citations.isEmpty()) {
+                md.append("> **منابع بازیابی‌شده (RAG):** ");
+                for (int i = 0; i < citations.size(); i++) {
+                    RagCitationDto c = citations.get(i);
+                    if (i > 0) md.append(" ، ");
+                    md.append("`").append(c.source());
+                    if (c.location() != null && !c.location().isBlank()) {
+                        md.append(" (").append(c.location()).append(")");
+                    }
+                    md.append("`");
+                }
+                md.append("\n\n");
+            }
+            md.append("---\n\n");
+        }
+        return md.toString();
     }
 
     @Transactional
@@ -182,16 +411,83 @@ public class ChatService {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    /** Throws SecurityException if a non-admin user tries to use a chatbot from another department. */
+    private void persistUserMessage(ChatSession session, String userMessage) {
+        ChatMessage userMsg = new ChatMessage();
+        userMsg.setSession(session);
+        userMsg.setRole(ChatMessage.Role.USER);
+        userMsg.setContent(userMessage);
+        userMsg.setInputTokens(estimateTokens(userMessage));
+        messageRepository.save(userMsg);
+    }
+
+    private List<ChatMessage> loadRecentHistoryExcludingLatestUserTurn(ChatSession session, String userMessage) {
+        List<ChatMessage> history = messageRepository.findLastNBySession(session, Math.max(1, historyLimit));
+        if (history == null || history.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ChatMessage> mutable = new java.util.ArrayList<>(history);
+        Collections.reverse(mutable);
+        if (!mutable.isEmpty()
+                && mutable.getLast().getRole() == ChatMessage.Role.USER
+                && userMessage.equals(mutable.getLast().getContent())) {
+            mutable.removeLast();
+        }
+        return mutable;
+    }
+
+    /**
+     * Expands the user's directly assigned departments to include all active descendant sub-departments
+     * when {@link DepartmentRepository} is wired in the Spring context.
+     */
+    private Set<Department> resolveEffectiveDepartments(User user) {
+        if (user == null || user.getDepartments() == null || user.getDepartments().isEmpty()) {
+            return Collections.emptySet();
+        }
+        if (departmentRepository == null) {
+            return user.getDepartments();
+        }
+        return DepartmentHierarchyUtil.expandWithDescendants(
+                user.getDepartments(), departmentRepository.findAll(), true);
+    }
+
+    /** Throws {@link SecurityException} if a non-admin user tries to use a chatbot outside their effective department hierarchy. */
     private void verifyAccess(User user, ChatBot chatBot) {
-        if (user.hasRole("ROLE_ADMIN")) return;
-        boolean hasAccess = user.getDepartments().stream()
+        if (user.hasRole("ROLE_ADMIN")) {
+            return;
+        }
+        Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
+        boolean hasAccess = effectiveDepartments.stream()
                 .anyMatch(d -> d.getId().equals(chatBot.getDepartment().getId()));
         if (!hasAccess) {
             log.warn("Access denied: user={} tried to access chatbot={} (department={})",
                     user.getUsername(), chatBot.getId(), chatBot.getDepartment().getName());
             throw new SecurityException("Access denied to chatbot: " + chatBot.getId());
         }
+    }
+
+    /** Approximate token estimator (~3.2 characters/token across mixed Persian and English text). */
+    public static int estimateTokens(String text) {
+        if (text == null || text.isBlank()) {
+            return 0;
+        }
+        return Math.max(1, (int) Math.ceil(text.length() / 3.2));
+    }
+
+    public static int estimatePromptTokens(List<ChatMessage> history,
+                                           String userMessage,
+                                           LlmService.RagRetrievalResult rag) {
+        int chars = userMessage != null ? userMessage.length() : 0;
+        if (history != null) {
+            for (ChatMessage m : history) {
+                if (m.getContent() != null) {
+                    chars += m.getContent().length();
+                }
+            }
+        }
+        if (rag != null && rag.contextText() != null) {
+            chars += rag.contextText().length();
+        }
+        return Math.max(1, (int) Math.ceil(chars / 3.2));
     }
 
     private String truncate(String text, int maxLen) {

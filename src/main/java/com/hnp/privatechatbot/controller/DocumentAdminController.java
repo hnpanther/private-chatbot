@@ -1,0 +1,195 @@
+package com.hnp.privatechatbot.controller;
+
+import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.KnowledgeDocument;
+import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.service.AdminService;
+import com.hnp.privatechatbot.service.KnowledgeDocumentService;
+import com.hnp.privatechatbot.service.UserService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Admin controller for managing uploaded RAG Knowledge Base documents ({@code /admin/documents}).
+ *
+ * <p>Accessible by {@code ROLE_ADMIN} (system-wide, including global shared documents) and
+ * {@code ROLE_DEPT_ADMIN} (scoped strictly to chatbots and documents within their departments).
+ */
+@Controller
+@RequestMapping("/admin/documents")
+@RequiredArgsConstructor
+@Slf4j
+public class DocumentAdminController {
+
+    private final KnowledgeDocumentService documentService;
+    private final AdminService adminService;
+    private final UserService userService;
+
+    /** Renders the RAG Knowledge Base management page with multi-file upload and per-chatbot scoping. */
+    @GetMapping
+    public String documentsPage(Authentication authentication, Model model) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+
+        List<KnowledgeDocument> docs = documentService.listDocumentsForUser(actor, fullAdmin);
+        List<ChatBot> bots;
+        if (fullAdmin) {
+            bots = adminService.getAllChatBots();
+        } else {
+            var direct = actor != null && actor.getDepartments() != null
+                    ? actor.getDepartments()
+                    : Collections.<com.hnp.privatechatbot.entity.Department>emptySet();
+            var expanded = adminService.expandDepartmentsWithDescendants(direct);
+            bots = adminService.getChatBotsForDepartments(
+                    expanded != null && !expanded.isEmpty() ? expanded : direct);
+        }
+
+        long indexedCount = docs.stream()
+                .filter(d -> d.getStatus() == KnowledgeDocument.Status.INDEXED)
+                .count();
+        long activeQueueCount = docs.stream()
+                .filter(d -> d.getStatus() == KnowledgeDocument.Status.QUEUED
+                        || d.getStatus() == KnowledgeDocument.Status.EXTRACTING
+                        || d.getStatus() == KnowledgeDocument.Status.EMBEDDING)
+                .count();
+        long failedCount = docs.stream()
+                .filter(d -> d.getStatus() == KnowledgeDocument.Status.FAILED)
+                .count();
+
+        model.addAttribute("documents", docs);
+        model.addAttribute("chatbots", bots);
+        model.addAttribute("isFullAdmin", fullAdmin);
+        model.addAttribute("indexedCount", indexedCount);
+        model.addAttribute("activeQueueCount", activeQueueCount);
+        model.addAttribute("failedCount", failedCount);
+        return "admin/documents";
+    }
+
+    /**
+     * Lightweight JSON polling endpoint consumed by the Knowledge Base page while background
+     * Apache Tika extraction or vector embedding jobs are in progress.
+     */
+    @GetMapping("/status")
+    @ResponseBody
+    public List<Map<String, Object>> documentStatuses(Authentication authentication) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        return documentService.listDocumentsForUser(actor, fullAdmin).stream()
+                .map(d -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", d.getId());
+                    m.put("status", d.getStatus().name());
+                    m.put("chunkCount", d.getChunkCount());
+                    m.put("pageCount", d.getPageCount());
+                    m.put("ocrUsed", d.isOcrUsed());
+                    m.put("errorMessage", d.getErrorMessage() != null ? d.getErrorMessage() : "");
+                    return m;
+                })
+                .toList();
+    }
+
+    /** Uploads one or multiple files to local {@code data/} storage and queues RAG indexing. */
+    @PostMapping("/upload")
+    public String uploadDocuments(@RequestParam("files") MultipartFile[] files,
+                                  @RequestParam(defaultValue = "false") boolean globalScope,
+                                  @RequestParam(required = false) List<Long> chatbotIds,
+                                  Authentication authentication,
+                                  RedirectAttributes ra) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        try {
+            List<KnowledgeDocument> uploaded = documentService.uploadDocuments(
+                    files, globalScope, chatbotIds, actor, fullAdmin);
+            ra.addFlashAttribute("success",
+                    uploaded.size() + " سند در پوشه data ذخیره شد و به صف استخراج متن و امبدینگ RAG افزوده شد.");
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        } catch (Exception e) {
+            log.warn("Document upload failed: {}", e.getMessage());
+            ra.addFlashAttribute("error", "خطا در بارگذاری سند: " + e.getMessage());
+        }
+        return "redirect:/admin/documents";
+    }
+
+    /** Updates per-chatbot or global RAG scoping for an existing document and triggers re-indexing. */
+    @PostMapping("/{id}/assign")
+    public String updateDocumentAssignments(@PathVariable Long id,
+                                            @RequestParam(defaultValue = "false") boolean globalScope,
+                                            @RequestParam(required = false) List<Long> chatbotIds,
+                                            Authentication authentication,
+                                            RedirectAttributes ra) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        try {
+            documentService.updateAssignments(id, globalScope, chatbotIds, actor, fullAdmin);
+            ra.addFlashAttribute("success", "تخصیص چت‌بات‌های سند بروزرسانی شد و بازنمایی برداری در حال بروزرسانی است.");
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        } catch (Exception e) {
+            log.warn("Failed updating assignments for document id={}: {}", id, e.getMessage());
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin/documents";
+    }
+
+    /** Manually triggers background re-extraction and re-embedding for a document. */
+    @PostMapping("/{id}/reindex")
+    public String reindexDocument(@PathVariable Long id,
+                                  Authentication authentication,
+                                  RedirectAttributes ra) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        try {
+            documentService.triggerReindex(id, actor, fullAdmin);
+            ra.addFlashAttribute("success", "سند در صف پردازش و امبدینگ مجدد قرار گرفت.");
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        } catch (Exception e) {
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin/documents";
+    }
+
+    /** Deletes a document's vector chunks, physical disk file in {@code data/}, and database row. */
+    @PostMapping("/{id}/delete")
+    public String deleteDocument(@PathVariable Long id,
+                                 Authentication authentication,
+                                 RedirectAttributes ra) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        try {
+            documentService.deleteDocument(id, actor, fullAdmin);
+            ra.addFlashAttribute("success", "سند، فایل روی دیسک و تمام قطعات برداری آن از پایگاه دانش حذف شدند.");
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        } catch (Exception e) {
+            log.warn("Error deleting document id={}: {}", id, e.getMessage());
+            ra.addFlashAttribute("error", "خطا در حذف سند: " + e.getMessage());
+        }
+        return "redirect:/admin/documents";
+    }
+
+    private boolean isFullAdmin(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
+
+    private User resolveActor(Authentication auth) {
+        if (auth == null || auth.getName() == null) {
+            return null;
+        }
+        return userService.findByUsername(auth.getName());
+    }
+}
