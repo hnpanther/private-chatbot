@@ -2,12 +2,55 @@ package com.hnp.privatechatbot.service;
 
 import com.hnp.privatechatbot.dto.ReplyBlock;
 import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.ChatMessage;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Streaming grammar, limits and presentation policy independent of a particular LLM. */
 class RichReplyTest {
+    /** A model may emit a standalone language label with blank lines and node colors. */
+    @Test
+    void coloredPersianFlowchartsRenderInLiveAndHistoricalReplies() {
+        String source = """
+                flowchart TD
+
+                subgraph AppLayer[لایه نرم‌افزار]
+                direction LR
+                App[نرم‌افزار باسکول]
+                end
+                App -- "درخواست خواندن وزن" --> Svc
+                Svc -- "ارسال داده به نرم‌افزار" --> App
+                style Svc fill:#9cf,stroke:#333
+                style App fill:#ccf,stroke:#333333""";
+        for (String raw : new String[]{"mermaid\n\n" + source, "```mermaid\n" + source + "\n```"}) {
+            var parser = new RichReply(bot);
+            raw.chars().forEach(c -> parser.feed(String.valueOf((char) c)));
+            var blocks = parser.finish();
+            assertThat(blocks).containsExactly(new ReplyBlock("mermaid", 0, raw.length(), source));
+            var message = new ChatMessage();
+            message.setRole(ChatMessage.Role.ASSISTANT);
+            message.setContent(raw);
+            assertThat(RichReply.displayBlocks(bot, message)).isEqualTo(RichReply.serialize(blocks));
+            assertThat(message.getRichBlocks()).isNull();
+            bot.setDiagramsEnabled(false);
+            assertThat(RichReply.displayBlocks(bot, message)).isNull();
+            bot.setDiagramsEnabled(true);
+        }
+    }
+
+    @Test
+    void bareLabelsAndArbitraryNodeStylesDoNotBecomeWidgets() {
+        for (String invalid : new String[]{"mermaid\nordinary text", "mermaid\nflowchart TD\nstyle A fill:url(x)",
+                "mermaid\nflowchart TD\nstyle A fill:#fff,opacity:0",
+                "```mermaid\nflowchart TD\nstyle A fill:#fff; click A handler\n```",
+                "```mermaid\nflowchart TD\nA --> B", "<think>\nmermaid\nflowchart TD\nA --> B\n</think>"}) {
+            var parser = new RichReply(bot);
+            parser.feed(invalid);
+            assertThat(parser.finish()).as(invalid).isEmpty();
+        }
+    }
+
     private final ChatBot bot = new ChatBot();
     private static final String TABLE = """
             ```table

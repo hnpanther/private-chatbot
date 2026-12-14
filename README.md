@@ -142,6 +142,7 @@ Default credentials (change immediately in production):
 | `AI_EMBEDDING_BASE_URL` | *(falls back to `AI_BASE_URL` or `OLLAMA_BASE_URL`)* | Embedding API base URL. For OpenAI-compatible **must end with `/v1`**. For Ollama falls back to `OLLAMA_BASE_URL`. |
 | `AI_EMBEDDING_API_KEY`  | *(falls back to `AI_API_KEY`)*                   | Embedding API key (OpenAI-compatible only). Same `apikey`/`Bearer` prefix rules. |
 | `AI_EMBEDDING_MODEL`    | `text-embedding-ada-002`                         | Embedding model name. For Ollama use e.g. `nomic-embed-text`. |
+| `AI_EMBEDDING_SEND_DIMENSIONS` | `false` | Enable only for OpenAI-compatible endpoints that accept an explicit `dimensions` field. Set to `true` if an existing deployment depends on requesting a reduced output width. |
 | `PGVECTOR_DIMENSIONS`   | `1024`                                           | **Must match the output dimension of your embedding model.** Common values: 1024, 1536, 3072. Changing this requires recreating the `vector_store` table. |
 | `OLLAMA_BASE_URL`       | `http://localhost:11434`                         | Base URL for the global Ollama instance (used when chatbot provider is OLLAMA and no per-bot URL is set) |
 | `OLLAMA_MODEL`          | `llama3`                                         | Default Ollama model name |

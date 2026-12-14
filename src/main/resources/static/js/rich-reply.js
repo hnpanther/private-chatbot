@@ -192,6 +192,20 @@
                 const view = root.querySelector('svg');
                 view.style.maxWidth = 'none';
                 view.style.width = Math.max(150, view.viewBox.baseVal.width) + 'px';
+                // Custom node fills can be lighter than the dark theme's default text.
+                // Pick the higher-contrast foreground from the actual SVG background.
+                root.querySelectorAll('g.node').forEach(node => {
+                    const shape = node.querySelector('rect,polygon,circle,ellipse,path');
+                    if (!shape) return;
+                    const rgb = getComputedStyle(shape).fill.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+                    if (!rgb) return;
+                    const [r, g, b] = rgb.slice(1).map(channel => {
+                        const c = Number(channel) / 255;
+                        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+                    });
+                    const ink = .2126 * r + .7152 * g + .0722 * b > .179 ? '#000' : '#fff';
+                    node.querySelectorAll('text,tspan').forEach(t => t.style.setProperty('fill', ink, 'important'));
+                });
                 root.querySelectorAll('text,tspan').forEach(t => {
                     if (/[\u0600-\u06ff]/.test(t.textContent)) {
                         t.style.direction = 'rtl';

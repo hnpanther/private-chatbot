@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hnp.privatechatbot.dto.ReplyBlock;
 import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.ChatMessage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +28,12 @@ public final class RichReply {
     private static final Set<String> CHARTS = Set.of("bar", "line", "pie", "radar", "mixed");
     private static final Pattern DIAGRAM = Pattern.compile(
             "^(flowchart|graph|sequenceDiagram|erDiagram|classDiagram|gantt|mindmap|architecture-beta)\\s");
+    private static final String COLOR = "(?:fill|stroke)\\h*:\\h*#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?";
+    // Permit only a whole, single-node color declaration. Never admit free-form CSS.
+    private static final Pattern NODE_COLORS = Pattern.compile(
+            "(?m)^\\h*style\\h+[A-Za-z_][A-Za-z_0-9-]*\\h+" + COLOR
+                    + "(?:\\h*,\\h*" + COLOR + ")?\\h*;?\\h*$");
+    private static final Pattern MERMAID_MARKER = Pattern.compile("(?im)^\\h*(?:```\\h*)?mermaid\\h*$");
     private static final Pattern UNSAFE = Pattern.compile(
             "(?i)%%|[<>](?=[a-z/!])|\\b(click|href|link|links|callback|style|classDef|linkStyle|icon|img|image)\\b|(?:https?|javascript|data):|url\\s*\\(");
     private static final ObjectMapper JSON = new ObjectMapper()
@@ -45,10 +52,24 @@ public final class RichReply {
     private int start;
     private int offset;
     private boolean thinking;
+    private boolean bareDiagram;
 
     /** Keep all mutable state local to a single turn. */
     public RichReply(ChatBot bot) {
         this.bot = bot;
+    }
+
+    /** Recover previously rejected diagrams on read without rewriting stored answers. */
+    public static String displayBlocks(ChatBot bot, ChatMessage message) {
+        String stored = message.getRichBlocks();
+        if (message.getRole() != ChatMessage.Role.ASSISTANT || !bot.isDiagramsEnabled()
+                || stored != null || !MERMAID_MARKER.matcher(message.getContent()).find()) {
+            return stored;
+        }
+        RichReply parser = new RichReply(bot);
+        parser.feed(message.getContent());
+        var diagrams = parser.finish().stream().filter(b -> b.type().equals("mermaid")).toList();
+        return serialize(diagrams);
     }
 
     /** Consume arbitrary token boundaries. Return newly closed blocks only. */
@@ -72,36 +93,57 @@ public final class RichReply {
     public List<ReplyBlock> finish() {
         if (!line.isEmpty() && blocks.size() < MAX_BLOCKS) consumeLine();
         line.setLength(0);
+        if (bareDiagram && blocks.size() < MAX_BLOCKS) closeBlock();
         return List.copyOf(blocks);
     }
 
-    /** Recognize only standalone fences outside reasoning and ordinary code samples. */
+    /** Accept a standalone Mermaid label only when a diagram declaration follows it. */
     private void consumeLine() {
         String text = line.toString().strip();
+        if (bareDiagram && text.startsWith("```") && !text.equals("```")) {
+            int nextStart = offset - line.length();
+            if (body.length() <= MAX_PAYLOAD) validate(body.toString().strip(), nextStart);
+            bareDiagram = false;
+            fence = null;
+        }
+        if (bareDiagram && body.isEmpty()) {
+            if (text.isEmpty()) return;
+            if (!DIAGRAM.matcher(text).find()) {
+                bareDiagram = false;
+                fence = null;
+            }
+        }
         if (fence == null) {
             String lower = text.toLowerCase(Locale.ROOT);
             if (lower.contains("<think>")) thinking = true;
             if (lower.contains("</think>")) thinking = false;
-            if (!thinking && text.startsWith("```")) {
+            if (!thinking && (text.startsWith("```") || lower.equals("mermaid"))) {
                 start = offset - line.length();
-                fence = lower.substring(3).strip();
+                bareDiagram = lower.equals("mermaid");
+                fence = bareDiagram ? "mermaid" : lower.substring(3).strip();
                 body.setLength(0);
             }
         } else if (text.equals("```")) {
-            if (body.length() <= MAX_PAYLOAD) validate(body.toString().strip());
-            fence = null;
+            closeBlock();
         } else if (body.length() <= MAX_PAYLOAD) {
             body.append(line).append('\n');
         }
     }
 
+    /** Finalize a block at its closing fence or at the end of an unfenced diagram. */
+    private void closeBlock() {
+        if (body.length() <= MAX_PAYLOAD) validate(body.toString().strip(), offset);
+        fence = null;
+        bareDiagram = false;
+    }
+
     /** Fail closed to escaped Markdown for unsupported, disabled or malformed output. */
-    private void validate(String source) {
+    private void validate(String source, int end) {
         if (source.isEmpty() || source.indexOf('\0') >= 0) return;
         if ("mermaid".equals(fence) && bot.isDiagramsEnabled() && source.length() <= 8000
                 && source.lines().count() <= 120 && DIAGRAM.matcher(source).find()
-                && !UNSAFE.matcher(source).find()) {
-            blocks.add(new ReplyBlock(fence, start, offset, source));
+                && !UNSAFE.matcher(NODE_COLORS.matcher(source).replaceAll("")).find()) {
+            blocks.add(new ReplyBlock(fence, start, end, source));
         }
         boolean chart = "chart".equals(fence) && bot.isChartsEnabled();
         boolean table = "table".equals(fence) && bot.isTablesEnabled();
@@ -111,7 +153,7 @@ public final class RichReply {
             if (data.isObject() && (!data.has("title") || label(data.get("title")))
                     && (chart ? validChart(data) : validTable(data))) {
                 // Use plain maps for interoperability across the two Jackson generations.
-                blocks.add(new ReplyBlock(fence, start, offset, JSON.convertValue(data, Object.class)));
+                blocks.add(new ReplyBlock(fence, start, end, JSON.convertValue(data, Object.class)));
             }
         } catch (java.io.IOException | IllegalArgumentException ignored) {
             // Incomplete model syntax is ordinary text, not an application failure.

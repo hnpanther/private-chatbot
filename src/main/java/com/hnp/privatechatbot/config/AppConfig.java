@@ -91,6 +91,10 @@ public class AppConfig {
     @Value("${spring.ai.vectorstore.pgvector.dimensions:1024}")
     private int embeddingDimensions;
 
+    /** Fixed-width embedding models may reject an explicit output dimension. */
+    @Value("${app.embedding.send-dimensions:false}")
+    private boolean sendEmbeddingDimensions;
+
     @Value("${app.llm.connect-timeout-seconds:15}")
     private int llmConnectTimeoutSeconds = 15;
 
@@ -227,12 +231,13 @@ public class AppConfig {
 
         OpenAIClientImpl impl = new OpenAIClientImpl(clientOptions);
 
+        var options = OpenAiEmbeddingOptions.builder().model(embeddingModelName);
+        if (sendEmbeddingDimensions) {
+            options.dimensions(embeddingDimensions);
+        }
         return OpenAiEmbeddingModel.builder()
                 .openAiClient(impl)
-                .options(OpenAiEmbeddingOptions.builder()
-                        .model(embeddingModelName)
-                        .dimensions(embeddingDimensions)
-                        .build())
+                .options(options.build())
                 .build();
     }
 

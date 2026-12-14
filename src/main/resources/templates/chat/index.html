@@ -269,7 +269,7 @@
                         <div class="turn-body-col">
                             <div class="turn-bubble"
                                  th:attr="data-role=${msg.role.name()},dir=${msg.role.name() == 'USER' ? 'auto' : null}"
-                                 th:data-blocks="${msg.richBlocks}"
+                                 th:data-blocks="${displayBlocks[msg.id]}"
                                  th:text="${msg.content}"></div>
 
                             <!-- Grounded RAG Citations Container (rendered only for roles with CHAT_VIEW_CITATIONS) -->

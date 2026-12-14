@@ -5,6 +5,7 @@ import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatService;
+import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,6 +16,7 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.HashMap;
 
 /**
  * Serves the main chat workspace UI (Thymeleaf SSR), projecting role-based UI capabilities
@@ -70,7 +72,13 @@ public class ChatController {
         ChatSession activeSession = null;
         if (sessionId != null) {
             activeSession = chatService.getSession(sessionId, user);
-            model.addAttribute("messages", chatService.getSessionMessages(activeSession));
+            var messages = chatService.getSessionMessages(activeSession);
+            var displayBlocks = new HashMap<Long, String>();
+            for (var message : messages) {
+                displayBlocks.put(message.getId(), RichReply.displayBlocks(activeSession.getChatBot(), message));
+            }
+            model.addAttribute("displayBlocks", displayBlocks);
+            model.addAttribute("messages", messages);
         }
 
         model.addAttribute("chatBots", chatBots);
