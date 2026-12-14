@@ -154,6 +154,7 @@ Default credentials (change immediately in production):
 | `OLLAMA_MODEL`          | `llama3`                                         | Default Ollama model name |
 | `LLM_MAX_CONCURRENT_REQUESTS` | `16` | Per-instance limit shared by REST and SSE chat turns, including retrieval. Excess requests and overlapping turns on the same conversation receive HTTP 429 with Retry-After. Size this for the local model server. |
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
+| `RAG_SIMILARITY_THRESHOLD` | `0.60` | Minimum cosine similarity for context and source previews. Calibrate on representative questions and documents for each embedding model. |
 | `RAG_TOP_K`             | `5`                                              | Maximum number of documents retrieved from pgVector per query |
 | `RAG_CHUNK_SIZE`        | `700`                                            | Target maximum characters per extracted RAG text chunk |
 | `RAG_CHUNK_OVERLAP`     | `100`                                            | Character overlap carried between consecutive chunks |

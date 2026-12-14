@@ -188,6 +188,40 @@ class LlmServiceTest {
         assertThat(result).isEqualTo("mocked LLM response");
     }
 
+    @Test
+    void suppliedChartDataSkipsRetrievalUnlessDocumentsAreRequested() {
+        var bot = buildGlobalBot(null);
+        String prompt = "با داده‌های نمونهٔ زیر یک نمودار ستونی رسم کن. فروردین ۱۲، اردیبهشت ۱۵ و خرداد ۲۰";
+        assertThat(llmService.retrieveRag(bot, List.of(), prompt).citations()).isEmpty();
+        verifyNoInteractions(vectorStore);
+        llmService.retrieveRag(bot, List.of(), prompt + " با اسناد مقایسه کن");
+        verify(vectorStore).similaritySearch(any(SearchRequest.class));
+    }
+
+    @Test
+    void weakAndUnscoredChunksAreExcludedFromBothContextAndCitations() {
+        var weak = Document.builder().text("Unrelated").metadata(Map.of("source", "weak")).score(0.31).build();
+        var unknown = new Document("Unknown", Map.of("source", "unknown"));
+        var relevant = buildDoc("id", "Leave policy", Map.of("source", "policy"));
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(weak, unknown, relevant));
+        var result = llmService.retrieveRag(buildGlobalBot(null), List.of(), "leave");
+        var request = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectorStore).similaritySearch(request.capture());
+        assertThat(request.getValue().getSimilarityThreshold()).isEqualTo(0.60);
+        assertThat(result.contextText()).contains("Leave policy").doesNotContain("Unknown", "Unrelated");
+        assertThat(result.citations()).hasSize(1);
+        assertThat(result.citations().getFirst().source()).isEqualTo("policy");
+    }
+
+    @Test
+    void persianFollowUpStopsAtMostRecentIndependentQuestion() {
+        llmService.retrieveRag(buildGlobalBot(null),
+                buildUserHistory("نمودار جمعیت", "شرایط مرخصی چیست؟"), "بیشتر توضیح بده");
+        var request = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectorStore).similaritySearch(request.capture());
+        assertThat(request.getValue().getQuery()).isEqualTo("شرایط مرخصی چیست؟ بیشتر توضیح بده");
+    }
+
     // ── buildRagQuery (tested via vectorStore SearchRequest argument) ───────────
 
     @Test
@@ -203,7 +237,7 @@ class LlmServiceTest {
     }
 
     @Test
-    void chat_historyWithFewerThan3UserMessages_ragQueryIncludesAllHistory() {
+    void chat_independentQuestion_doesNotInheritPreviousTopics() {
         ChatBot bot = buildGlobalBot(null);
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
 
@@ -212,7 +246,7 @@ class LlmServiceTest {
         ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
         verify(vectorStore).similaritySearch(captor.capture());
         String query = captor.getValue().getQuery();
-        assertThat(query).contains("msg1").contains("msg2").contains("current");
+        assertThat(query).isEqualTo("current");
     }
 
     @Test
@@ -220,7 +254,7 @@ class LlmServiceTest {
         ChatBot bot = buildGlobalBot(null);
         when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
 
-        llmService.chat(bot, buildUserHistory("msg1", "msg2", "msg3", "msg4", "msg5"), "current");
+        llmService.chat(bot, buildUserHistory("msg1", "msg2", "msg3", "follow up msg4", "follow up msg5"), "follow up current");
 
         ArgumentCaptor<SearchRequest> captor = ArgumentCaptor.forClass(SearchRequest.class);
         verify(vectorStore).similaritySearch(captor.capture());
@@ -277,6 +311,6 @@ class LlmServiceTest {
     }
 
     private Document buildDoc(String id, String text, Map<String, Object> metadata) {
-        return new Document(text, metadata);
+        return Document.builder().id(id).text(text).metadata(metadata).score(0.85).build();
     }
 }

@@ -116,9 +116,7 @@ pgVector filter (pgVector cannot do overlap/substring matching on JSON values), 
 - JSON array: `{"chatbot_id": ["hr", "safety", "finance"]}` — Spring AI deserializes this as a `List`, handled correctly
 
 ### RAG Query Enrichment
-Before searching pgVector, `buildRagQuery()` prepends the last **3 user messages** from history to the
-current message. This helps resolve references like "that document" or "the same tender" without a separate
-LLM rewrite call.
+Independent requests search only the current question. For follow-up cues, include up to three earlier user messages, stopping at the latest independent question. Visualizations of supplied sample data skip retrieval unless a source is requested. Apply `RAG_SIMILARITY_THRESHOLD` (default 0.60) before building both context and citations.
 
 ### Offline Deployment
 All HTML templates use WebJar paths (`/webjars/**`) — no CDN dependencies.
@@ -146,7 +144,7 @@ Chat sessions can be deleted from the UI (trash icon in session sidebar, visible
 ### Chat History Window
 `ChatService.sendMessage()` fetches the last `historyLimit` (default 20) messages (newest first),
 reverses them, and drops the just-saved user message to avoid duplication before passing to LLM.
-RAG uses only the last **3 user messages** for query building (separate from the full history window).
+RAG uses up to **3 earlier user messages** for follow-ups (separate from the full history window).
 
 ## File Map
 

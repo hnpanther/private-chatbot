@@ -280,10 +280,26 @@
             working = working.substring(0, openFenceMatch.index) + `\n@@CODEBLOCK_${idx}@@\n`;
         }
 
+        // Recognize only disclosure delimiters outside code. Build the actual markup
+        // ourselves so model-provided attributes and arbitrary HTML cannot execute.
+        if (isStreaming) {
+            const partial = working.match(/\\?<\/?[a-z]*$/i);
+            if (partial && ['<details>', '</details>', '<summary>', '</summary>']
+                    .some(tag => tag.startsWith(partial[0].replace('\\', '').toLowerCase()))) {
+                working = working.slice(0, partial.index);
+            }
+        }
+        working = working.replace(/`[^`\n]*`|\\?<(\/?)(details|summary)(\s+open)?\s*>/gi,
+            (match, slash, tag, open) => {
+                if (!tag || (open && (slash || tag.toLowerCase() !== 'details'))) return match;
+                return '\n<' + slash + tag.toLowerCase() + (open ? ' open' : '') + '>\n';
+            });
+
         // Step C: Line-by-line block structures (GFM tables, headings, lists, blockquotes, paragraphs)
         const lines = working.split('\n');
         const htmlParts = [];
         let listType = null;
+        let depth = 0;
 
         const closeList = () => {
             if (listType) {
@@ -295,6 +311,33 @@
         for (let i = 0; i < lines.length; i++) {
             const rawLine = lines[i];
             const trimmed = rawLine.trim();
+
+            if ((trimmed === '<details>' || trimmed === '<details open>') && depth < 16) {
+                closeList();
+                let title = '';
+                while (i + 1 < lines.length && !lines[i + 1].trim()) i++;
+                if (lines[i + 1]?.trim() === '<summary>') {
+                    i++;
+                    const parts = [];
+                    while (i + 1 < lines.length && !/^<\/?(?:details|summary)\b/.test(lines[i + 1].trim())) {
+                        parts.push(lines[++i].trim());
+                    }
+                    if (lines[i + 1]?.trim() === '</summary>') i++;
+                    title = parts.join(' ').trim();
+                }
+                title ||= 'اطلاعات بیشتر';
+                const expanded = trimmed === '<details open>' ? ' open' : '';
+                htmlParts.push(`<details class="ai-details"${expanded}><summary dir="${textDirection(title)}">` +
+                    formatInlineMarkdown(escapeHtml(title)) + '</summary><div class="ai-details-body">');
+                depth++;
+                continue;
+            }
+            if (trimmed === '</details>' && depth > 0) {
+                closeList();
+                htmlParts.push('</div></details>');
+                depth--;
+                continue;
+            }
 
             const thinkMatch = trimmed.match(/^@@THINKBLOCK_(\d+)@@$/);
             if (thinkMatch) {
@@ -394,6 +437,8 @@
         }
 
         closeList();
+        // Balance unfinished disclosures while the server is still streaming the body.
+        while (depth-- > 0) htmlParts.push('</div></details>');
         return htmlParts.join('');
     }
 

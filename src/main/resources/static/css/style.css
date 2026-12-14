@@ -1396,6 +1396,28 @@ body.workspace-body {
 .tok-num { color: #fdba74; }
 .tok-com { color: #64748b; font-style: italic; }
 
+/* Supplementary answer content uses the native disclosure keyboard controls. */
+.ai-details {
+    margin-block: .8rem;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow-wrap: anywhere;
+}
+.ai-details > summary {
+    padding: .65rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.ai-details > summary::marker { color: var(--brand); }
+.ai-details > summary:hover { background: var(--brand-soft); }
+.ai-details-body {
+    border-block-start: 1px solid var(--border-subtle);
+    padding: .85rem 1rem;
+    color: var(--text-secondary);
+}
+
 /* Collapsible <think> Reasoning Block */
 .ai-think-box {
     background-color: var(--bg-subtle);

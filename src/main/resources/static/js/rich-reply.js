@@ -306,6 +306,15 @@
     }).observe(document.body, {subtree:true, childList:true});
 
     const states = new WeakMap();
+    /** Preserve disclosures the reader toggled before the next streamed token arrived. */
+    function renderProse(container, markdown, live) {
+        const expanded = Array.from(container.querySelectorAll('details.ai-details'), item => item.open);
+        container.innerHTML = ui.renderMarkdown(markdown, live);
+        container.querySelectorAll('details.ai-details').forEach((item, index) => {
+            if (index < expanded.length) item.open = expanded[index];
+        });
+    }
+
     /** Offsets partition Markdown and widgets. Only the unfinished tail is re-rendered. */
     function render(bubble, text, blocks, live) {
         const raw = text.replace(/\r/g,'');
@@ -318,7 +327,7 @@
         for (const block of blocks) {
             if (!['chart','table','mermaid'].includes(block.type) || block.start < state.offset ||
                     block.end > raw.length || block.end <= block.start || !block.data) continue;
-            state.tail.innerHTML = ui.renderMarkdown(raw.slice(state.offset, block.start),false);
+            renderProse(state.tail, raw.slice(state.offset, block.start), false);
             widget(bubble, block, raw.slice(block.start, block.end));
             state.offset = block.end;
             state.tail = element('div');
@@ -327,7 +336,7 @@
         let tail = raw.slice(state.offset);
         // Keep unfinished payloads out of the visible text until validation succeeds.
         if (live) tail = tail.replace(/^\s*```(chart|table|mermaid)[ \t]*\n(?:(?!```)[\s\S])*$/im,'در حال آماده‌سازی نمایش…');
-        state.tail.innerHTML = ui.renderMarkdown(tail,live);
+        renderProse(state.tail, tail, live);
     }
 
     /** Older messages and malformed metadata always retain their text representation. */

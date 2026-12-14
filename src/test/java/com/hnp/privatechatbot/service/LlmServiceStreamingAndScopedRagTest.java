@@ -80,19 +80,19 @@ class LlmServiceStreamingAndScopedRagTest {
         bot2.setId(2L);
         bot2.setRagEnabled(true);
 
-        Document scopedToBot1 = new Document("متن محرمانه چت‌بات ۱", Map.of(
+        Document scopedToBot1 = Document.builder().text("متن محرمانه چت‌بات ۱").metadata(Map.of(
                 "document_id", 10L,
                 "source", "hr-guide.pdf",
                 "page", 3,
                 "document_scope", "SCOPED",
                 "assigned_chatbot_ids", "1,5"
-        ));
-        Document globalDoc = new Document("متن عمومی سازمان", Map.of(
+        )).score(0.84).build();
+        Document globalDoc = Document.builder().text("متن عمومی سازمان").metadata(Map.of(
                 "document_id", 11L,
                 "source", "general.md",
                 "chunk_index", 0,
                 "document_scope", "GLOBAL"
-        ));
+        )).score(0.84).build();
 
         when(vectorStore.similaritySearch(any(SearchRequest.class)))
                 .thenReturn(List.of(scopedToBot1, globalDoc));

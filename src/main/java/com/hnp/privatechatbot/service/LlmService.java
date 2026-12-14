@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -89,6 +90,20 @@ public class LlmService {
 
     @Value("${app.rag.top-k:5}")
     private int ragTopK = 5;
+
+    /** Cosine similarity is model-specific. Calibrate this floor on the deployed corpus. */
+    @Value("${app.rag.similarity-threshold:0.60}")
+    private double ragSimilarityThreshold = 0.60;
+
+    private static final Pattern VISUAL = Pattern.compile("نمودار|دیاگرام|جدول|چارت|(?:chart|graph|plot|table|diagram)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SUPPLIED_DATA = Pattern.compile(
+            "(?:داده|اطلاعات|اعداد|آمار|مقادیر|فرایند|فرآیند).{0,24}(?:نمونه|زیر|فرضی|زیرین)|(?:sample|following|provided|synthetic) data", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SOURCE_REQUEST = Pattern.compile(
+            "سند|اسناد|مستند|منبع|منابع|پایگاه دانش|سازمان|پرونده|گزارش|فایل|آیین.نامه|document|source|knowledge base|report|file", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FOLLOW_UP = Pattern.compile(
+            "همان|همون|قبلی|ادامه بده|بیشتر توضیح|توضیح بیشتر|در موردش|درباره.اش|در این مورد|این (?:سند|موضوع|مورد|گزارش)|"
+                    + "(?:^|\\s)(?:آن|اون|آنها|اونا|اینها)(?:\\s|$)|\\b(?:follow[ -]?up|previous|continue|elaborate|that document|tell me more|about it)\\b",
+            Pattern.CASE_INSENSITIVE);
 
     @Value("${app.rag.query-history-turns:3}")
     private int ragQueryHistoryTurns = 3;
@@ -218,6 +233,11 @@ public class LlmService {
         }
         if (vectorStore == null) {
             log.debug("RAG skipped (VectorStore bean not available)");
+            return RagRetrievalResult.empty();
+        }
+        // Rendering supplied values needs no evidence from unrelated internal files.
+        if (VISUAL.matcher(userMessage).find() && SUPPLIED_DATA.matcher(userMessage).find()
+                && !SOURCE_REQUEST.matcher(userMessage).find()) {
             return RagRetrievalResult.empty();
         }
         String ragQuery = buildRagQuery(history, userMessage);
@@ -356,18 +376,21 @@ public class LlmService {
     }
 
     /**
-     * Builds the RAG search query by prepending the last {@code ragQueryHistoryTurns} user turns.
+     * Only follow-ups borrow earlier user text. Stop at the most recent independent
+     * question so unrelated topics and repeated failed requests do not dominate retrieval.
      */
     private String buildRagQuery(List<ChatMessage> history, String userMessage) {
-        String recentHistory = history.stream()
-                .filter(m -> m.getRole() == ChatMessage.Role.USER)
-                .skip(Math.max(0, history.stream()
-                        .filter(m -> m.getRole() == ChatMessage.Role.USER)
-                        .count() - ragQueryHistoryTurns))
-                .map(ChatMessage::getContent)
-                .collect(Collectors.joining(" "));
-
-        String ragQuery = recentHistory.isBlank() ? userMessage : recentHistory + " " + userMessage;
+        if (ragQueryHistoryTurns <= 0 || !FOLLOW_UP.matcher(userMessage).find()) return userMessage;
+        List<String> context = new ArrayList<>();
+        for (ChatMessage previous : history.reversed()) {
+            if (previous.getRole() != ChatMessage.Role.USER) continue;
+            String text = previous.getContent();
+            if (text == null || text.isBlank() || text.equals(userMessage)) continue;
+            context.add(text);
+            if (context.size() >= ragQueryHistoryTurns || !FOLLOW_UP.matcher(text).find()) break;
+        }
+        context.addFirst(userMessage);
+        String ragQuery = String.join(" ", context.reversed());
         if (logChatDetails) {
             log.debug("RAG query: {}", truncate(ragQuery, 300));
         }
@@ -397,6 +420,7 @@ public class LlmService {
             List<Document> candidates = vectorStore.similaritySearch(
                     SearchRequest.builder()
                             .query(query)
+                            .similarityThreshold(ragSimilarityThreshold)
                             .topK(candidateK)
                             .build()
             );
@@ -408,12 +432,15 @@ public class LlmService {
 
             List<Document> results = candidates.stream()
                     .filter(doc -> isDocumentVisibleToChatBot(doc, chatBot, filterTags))
+                    .filter(doc -> doc.getScore() != null && Double.isFinite(doc.getScore())
+                            && doc.getScore() >= ragSimilarityThreshold)
+                    .filter(doc -> doc.getText() != null && !doc.getText().isBlank())
                     .limit(ragTopK)
                     .toList();
 
             if (results.isEmpty()) {
-                log.debug("RAG: 0 documents matched scope filter for chatbot id={}, key='{}'",
-                        chatBot.getId(), rawKey);
+                log.debug("RAG: no eligible chunks for chatbot id={}, threshold={}",
+                        chatBot.getId(), ragSimilarityThreshold);
                 return RagRetrievalResult.empty();
             }
 
