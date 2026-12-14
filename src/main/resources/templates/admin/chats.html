@@ -51,6 +51,16 @@
                         <span th:text="${@shamsi.format(m.createdAt)}"></span>
                     </div>
                     <div style="white-space:pre-wrap;font-size:0.86rem;" dir="auto" th:text="${m.content}"></div>
+                    <!-- Only full administrators receive the stored retrieval breakdown. -->
+                    <details th:if="${auditSources != null and auditSources[m.id] != null}" class="mt-2">
+                        <summary class="small">منابع بازیابی‌شده برای پاسخ</summary>
+                        <div class="small mt-2" th:each="source : ${auditSources[m.id]}">
+                            <bdi th:text="${source.source}"></bdi>
+                            <span th:text="${source.location}"></span>
+                            <span class="rag-method" th:each="method : ${source.methods}"
+                                  th:text="${method.name() == 'SEMANTIC' ? 'معنایی (RAG)' : (method.name() == 'EXACT' ? 'تطبیق دقیق' : 'کلیدواژه')}"></span>
+                        </div>
+                    </details>
                 </div>
             </div>
         </div>

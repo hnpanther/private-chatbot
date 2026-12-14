@@ -77,6 +77,22 @@ public final class SmartTextChunker {
         return out;
     }
 
+    /** Keep each nonempty worksheet row independent, even when splitting oversized cells. */
+    public static List<TextChunk> chunkSpreadsheetRows(List<SourceUnit> units, int chunkSize) {
+        List<TextChunk> chunks = new ArrayList<>();
+        for (SourceUnit unit : units) {
+            int row = 0;
+            for (String line : PersianTextNormalizer.normalize(unit.text()).lines().toList()) {
+                if (line.isBlank()) continue;
+                String label = unit.unitLabel() + " | ردیف متنی " + (++row);
+                for (String part : splitSingleText(line, Math.max(120, chunkSize), 0)) {
+                    chunks.add(new TextChunk(chunks.size(), part, unit.unitNumber(), label));
+                }
+            }
+        }
+        return chunks;
+    }
+
     /** Convenience helper for chunking a single unstructured text string. */
     public static List<TextChunk> chunkText(String rawText, int chunkSize, int chunkOverlap) {
         if (rawText == null || rawText.isBlank()) {

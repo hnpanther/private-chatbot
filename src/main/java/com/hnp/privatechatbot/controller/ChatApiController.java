@@ -223,8 +223,8 @@ public class ChatApiController {
 
         var rag = llmService.retrieveRag(turn.chatBot(), turn.history(), turn.userMessage());
         List<RagCitationDto> citations = rag == null ? List.of() : rag.citations();
-        boolean showSources = user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_VIEW_CITATIONS);
-        if (showSources && !citations.isEmpty() && !sendSseEvent(emitter, "citations", Map.of("citations", citations))) {
+        var visible = ChatService.visibleCitations(user, citations);
+        if (!visible.isEmpty() && !sendSseEvent(emitter, "citations", Map.of("citations", visible))) {
             return;
         }
 

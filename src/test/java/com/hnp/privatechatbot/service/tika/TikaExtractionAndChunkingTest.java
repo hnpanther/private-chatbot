@@ -21,6 +21,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TikaExtractionAndChunkingTest {
 
     @Test
+    void worksheetKeepsMultilineCellsTogetherAndRowsSeparate() throws Exception {
+        String xml = """
+                <html><body><div class="sheet"><h1>دفترچه</h1><table>
+                <tr><td><p>الف</p><p>نمونه</p></td><td>۱۲۳۴۵</td></tr>
+                <tr><td>ب</td><td>۶۷۸۹۰</td></tr>
+                </table></div></body></html>
+                """;
+        var sheet = TikaReading.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)), 10000)
+                .units().getFirst();
+        var rows = SmartTextChunker.chunkSpreadsheetRows(List.of(
+                new SmartTextChunker.SourceUnit(sheet.number(), sheet.toPersianLocationLabel(), sheet.layer())), 700);
+        assertThat(rows).extracting(SmartTextChunker.TextChunk::text).containsExactly("الف نمونه ۱۲۳۴۵", "ب ۶۷۸۹۰");
+        assertThat(rows.getFirst().unitLabel()).contains("دفترچه").isNotEqualTo(rows.getLast().unitLabel());
+    }
+
+    @Test
     void persianNormalizer_unifiesArabicLettersDigitsAndPreservesZwnj() {
         String raw = "كتاب‌هاي   سازماني ١٤٠٥\u200B با نيم\u200Cفاصله";
         String normalized = PersianTextNormalizer.normalize(raw);

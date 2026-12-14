@@ -116,7 +116,9 @@ pgVector filter (pgVector cannot do overlap/substring matching on JSON values), 
 - JSON array: `{"chatbot_id": ["hr", "safety", "finance"]}` — Spring AI deserializes this as a `List`, handled correctly
 
 ### RAG Query Enrichment
-Independent requests search only the current question. For follow-up cues, include up to three earlier user messages, stopping at the latest independent question. Visualizations of supplied sample data skip retrieval unless a source is requested. Apply `RAG_SIMILARITY_THRESHOLD` (default 0.60) before building both context and citations.
+Independent requests search only the current question. For follow-up cues, include up to three earlier user messages, stopping at the latest independent question. Visualizations of supplied sample data skip retrieval unless a source is requested. Apply `RAG_SIMILARITY_THRESHOLD` (default 0.60) only to semantic candidates. Interleave authorized PostgreSQL full-text and semantic matches by rank and deduplicate by chunk ID. Identifier lookups in the current turn use exact matching only. Keep the text expression in `RagTextRepository` aligned with the GIN index created by Flyway V4.
+
+Store retrieval methods with each citation. Only `ROLE_ADMIN` may receive method metadata. Use `ChatService.visibleCitations` when returning chat citations and enforce the administrator role separately on audit pages.
 
 ### Offline Deployment
 All HTML templates use WebJar paths (`/webjars/**`) — no CDN dependencies.
@@ -234,7 +236,7 @@ src/test/java/com/hnp/privatechatbot/
 | `OLLAMA_BASE_URL`      | `http://localhost:11434`                         | Global Ollama base URL (per-chatbot URL overrides this) |
 | `OLLAMA_MODEL`         | `llama3`                                         | Default Ollama model |
 | `CHAT_HISTORY_LIMIT`   | `20`                                             | Max prior messages sent as LLM context per request |
-| `RAG_TOP_K`            | `5`                                              | Max docs returned from pgVector (Mode 2 fetches `topK × 5` before Java post-filtering) |
+| `RAG_TOP_K`            | `5`                                              | Maximum authorized passages after merging search results |
 | `LOG_PATH`             | `ProdLogs`                                       | Directory for app.log and daily archives |
 | `SERVER_PORT`          | `8081`                                           | HTTP server port |
 | `AUTH_MAX_FAILED_ATTEMPTS` | `5`                                          | Consecutive wrong passwords per username before temporary lockout |

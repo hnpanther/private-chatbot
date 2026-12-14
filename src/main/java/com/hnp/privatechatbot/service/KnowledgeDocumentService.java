@@ -355,8 +355,10 @@ public class KnowledgeDocumentService {
 
                 // 1. Extract text units via UTF-8 fast path or Apache Tika 4.1 two-lane client
                 ExtractionOutcome extracted = extractDocumentUnits(doc);
-                List<SmartTextChunker.TextChunk> chunks = SmartTextChunker.chunkUnits(
-                        extracted.units(), chunkSize, chunkOverlap);
+                String extension = fileExtension(doc);
+                List<SmartTextChunker.TextChunk> chunks = Set.of("xls", "xlsx").contains(extension)
+                        ? SmartTextChunker.chunkSpreadsheetRows(extracted.units(), chunkSize)
+                        : SmartTextChunker.chunkUnits(extracted.units(), chunkSize, chunkOverlap);
 
                 if (chunks.isEmpty()) {
                     markFailed(documentId, "متن قابل استخراجی در این سند یافت نشد (ممکن است تصویر بدون متن یا فایل رمزگذاری‌شده باشد)");
@@ -501,10 +503,15 @@ public class KnowledgeDocumentService {
         }
     }
 
-    private boolean requiresTikaContainer(KnowledgeDocument doc) {
-        String ext = doc.getFileExtension() != null
+    /** Use the same format for extraction and deciding worksheet row boundaries. */
+    private static String fileExtension(KnowledgeDocument doc) {
+        return doc.getFileExtension() != null && !doc.getFileExtension().isBlank()
                 ? doc.getFileExtension().trim().toLowerCase(Locale.ROOT)
                 : DocumentStorageService.extractExtension(doc.getOriginalFilename());
+    }
+
+    private boolean requiresTikaContainer(KnowledgeDocument doc) {
+        String ext = fileExtension(doc);
         if (DIRECT_UTF8_EXTENSIONS.contains(ext)) {
             return false;
         }
@@ -526,9 +533,7 @@ public class KnowledgeDocumentService {
     }
 
     private ExtractionOutcome extractDocumentUnits(KnowledgeDocument doc) throws IOException, InterruptedException {
-        String ext = doc.getFileExtension() != null
-                ? doc.getFileExtension().trim().toLowerCase(Locale.ROOT)
-                : DocumentStorageService.extractExtension(doc.getOriginalFilename());
+        String ext = fileExtension(doc);
 
         // Fast Path: Read UTF-8 plain-text formats directly from disk without requiring Tika
         if (DIRECT_UTF8_EXTENSIONS.contains(ext)

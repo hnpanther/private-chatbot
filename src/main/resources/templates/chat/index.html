@@ -273,9 +273,9 @@
                                  th:text="${msg.content}"></div>
 
                             <!-- Grounded RAG Citations Container (rendered only for roles with CHAT_VIEW_CITATIONS) -->
-                            <div th:if="${canViewCitations and msg.role.name() == 'ASSISTANT' and msg.ragSources != null and !msg.ragSources.isBlank()}"
+                            <div th:if="${canViewCitations and msg.role.name() == 'ASSISTANT' and displayCitations != null and displayCitations[msg.id] != null}"
                                  class="rag-citations-bar"
-                                 th:data-citations-json="${msg.ragSources}"></div>
+                                 th:data-citations-json="${displayCitations[msg.id]}"></div>
 
                             <div class="turn-meta">
                                 <span class="turn-time" th:text="${@shamsi.format(msg.createdAt)}"></span>
@@ -485,6 +485,15 @@
             pill.className = 'rag-citation-pill';
             const locText = cit.location ? ` • ${cit.location}` : '';
             pill.innerHTML = `<i class="bi bi-file-earmark-text"></i><span>${window.PcbUI.escapeHtml(cit.source + locText)}</span>`;
+            // Only administrator responses include retrieval methods. Legacy citations have none.
+            const labels = {SEMANTIC: 'معنایی (RAG)', KEYWORD: 'کلیدواژه', EXACT: 'تطبیق دقیق'};
+            for (const method of cit.methods || []) {
+                if (!Object.hasOwn(labels, method)) continue;
+                const badge = document.createElement('span');
+                badge.className = 'rag-method';
+                badge.textContent = labels[method];
+                pill.appendChild(badge);
+            }
             pill.addEventListener('click', () => {
                 const wasActive = pill.classList.contains('active');
                 pillsWrap.querySelectorAll('.rag-citation-pill').forEach(p => p.classList.remove('active'));

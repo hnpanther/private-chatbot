@@ -141,6 +141,7 @@ public record TikaReading(
         private int pageCount;
         private int slideCount;
         private int sheetCount;
+        private boolean inSheetCell;
 
         Collector(long maxCharacters) {
             this.maxCharacters = maxCharacters;
@@ -150,6 +151,7 @@ public record TikaReading(
         public void startElement(String uri, String localName, String qName, Attributes attributes) {
             String name = localName.isEmpty() ? qName : localName;
             switch (name) {
+                case "td", "th" -> inSheetCell = current != null && current.kind == Kind.SHEET;
                 case "head" -> inHead = true;
                 case "meta" -> handleMeta(attributes.getValue("name"), attributes.getValue("content"));
                 case "div" -> handleOpenDiv(attributes.getValue("class"));
@@ -214,8 +216,10 @@ public record TikaReading(
             }
             UnitBuilder target = current == null ? whole : current;
             if (BLOCK_ELEMENTS.contains(name)) {
-                target.breakLine(inOcr);
+                if (inSheetCell) target.space(inOcr);
+                else target.breakLine(inOcr);
             } else if (TABLE_CELLS.contains(name)) {
+                inSheetCell = false;
                 target.space(inOcr);
             }
             if ("div".equals(name) && !openDivMarkers.isEmpty()) {
@@ -235,6 +239,7 @@ public record TikaReading(
             }
             if (wantSheetLabel && current != null) {
                 current.labelText.append(ch, start, length);
+                return;
             }
             long room = maxCharacters - characters;
             if (room <= 0) {
@@ -242,7 +247,13 @@ public record TikaReading(
                 throw new LimitReached();
             }
             int kept = (int) Math.min(length, room);
-            (current == null ? whole : current).append(ch, start, kept, inOcr);
+            // Embedded cell line breaks must not turn a single record into unrelated rows.
+            if (inSheetCell) {
+                String cell = new String(ch, start, kept).replace('\n', ' ').replace('\r', ' ');
+                current.append(cell.toCharArray(), 0, kept, inOcr);
+            } else {
+                (current == null ? whole : current).append(ch, start, kept, inOcr);
+            }
             characters += kept;
             if (kept < length) {
                 partial = true;

@@ -223,7 +223,7 @@ public class ChatService {
                 session.setTitle(truncate(userMessage, 60));
             }
             persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, userMessage, rag));
-            List<RagCitationDto> visible = canViewCitations(user) ? citations : List.of();
+            List<RagCitationDto> visible = visibleCitations(user, citations);
             return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
         });
     }
@@ -404,7 +404,7 @@ public class ChatService {
             md.append(roleHeader).append(time).append("\n\n");
             md.append(msg.getContent() != null ? msg.getContent() : "").append("\n\n");
 
-            List<RagCitationDto> citations = RagCitationDto.fromJson(msg.getRagSources());
+            List<RagCitationDto> citations = visibleCitations(user, RagCitationDto.fromJson(msg.getRagSources()));
             if (!citations.isEmpty()) {
                 md.append("> **منابع بازیابی‌شده (RAG):** ");
                 for (int i = 0; i < citations.size(); i++) {
@@ -488,8 +488,13 @@ public class ChatService {
         }
     }
 
-    private boolean canViewCitations(User user) {
-        return user != null && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_VIEW_CITATIONS));
+    /** Enforce current privileges for every transport, including previously saved answers. */
+    public static List<RagCitationDto> visibleCitations(User user, List<RagCitationDto> citations) {
+        if (user == null || citations == null || citations.isEmpty()) return List.of();
+        if (user.hasRole("ROLE_ADMIN")) return citations;
+        if (!user.hasPermission(Permission.CHAT_VIEW_CITATIONS)) return List.of();
+        return citations.stream().map(c -> new RagCitationDto(c.source(), c.location(), c.snippet(), c.documentId()))
+                .toList();
     }
 
     private boolean canToggleThinking(User user) {

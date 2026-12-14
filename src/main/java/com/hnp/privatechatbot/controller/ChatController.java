@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.controller;
 
+import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
@@ -74,9 +75,13 @@ public class ChatController {
             activeSession = chatService.getSession(sessionId, user);
             var messages = chatService.getSessionMessages(activeSession);
             var displayBlocks = new HashMap<Long, String>();
+            var displayCitations = new HashMap<Long, String>();
             for (var message : messages) {
+                var visible = ChatService.visibleCitations(user, RagCitationDto.fromJson(message.getRagSources()));
+                if (!visible.isEmpty()) displayCitations.put(message.getId(), RagCitationDto.toJson(visible));
                 displayBlocks.put(message.getId(), RichReply.displayBlocks(activeSession.getChatBot(), message));
             }
+            model.addAttribute("displayCitations", displayCitations);
             model.addAttribute("displayBlocks", displayBlocks);
             model.addAttribute("messages", messages);
         }

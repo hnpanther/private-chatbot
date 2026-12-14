@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.controller;
 
+import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
@@ -139,7 +140,7 @@ public class AccessAndSettingsAdminController {
     // ── Chat Audit & Monitoring (/admin/chats) ────────────────────────────────
 
     @GetMapping("/chats")
-    public String auditChatsPage(@RequestParam(required = false) Long sessionId, Model model) {
+    public String auditChatsPage(@RequestParam(required = false) Long sessionId, Model model, Authentication authentication) {
         List<ChatSession> recentSessions = sessionRepository.findAll(
                 PageRequest.of(0, 100, Sort.by(Sort.Direction.DESC, "updatedAt"))
         ).getContent();
@@ -155,6 +156,16 @@ public class AccessAndSettingsAdminController {
 
         model.addAttribute("sessions", recentSessions);
         model.addAttribute("inspectedSession", inspectedSession);
+        // Audit access alone does not grant the administrator's retrieval diagnostics.
+        Map<Long, List<RagCitationDto>> evidence = new LinkedHashMap<>();
+        if (authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
+            for (ChatMessage message : inspectedMessages) {
+                var sources = RagCitationDto.fromJson(message.getRagSources());
+                if (!sources.isEmpty()) evidence.put(message.getId(), sources);
+            }
+        }
+        model.addAttribute("auditSources", evidence);
         model.addAttribute("inspectedMessages", inspectedMessages);
         return "admin/chats";
     }

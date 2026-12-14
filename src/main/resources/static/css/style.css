@@ -1478,6 +1478,20 @@ body.workspace-body {
     transition: all 0.13s ease;
 }
 
+/* Allow multiple administrator retrieval labels to wrap on narrow chat screens. */
+.rag-citation-pill { flex-wrap: wrap; text-align: start; }
+.rag-method {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid currentColor;
+    padding: 0.1rem 0.42rem;
+    border-radius: 0.5rem;
+    font-size: 0.69rem;
+    line-height: 1.6;
+    white-space: nowrap;
+    unicode-bidi: isolate;
+}
+
 .rag-citation-pill:hover,
 .rag-citation-pill.active {
     background-color: var(--brand);

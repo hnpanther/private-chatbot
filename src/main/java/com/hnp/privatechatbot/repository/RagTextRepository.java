@@ -1,0 +1,71 @@
+package com.hnp.privatechatbot.repository;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.ai.document.Document;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+
+/** Searches local pgVector passages without calling the embedding provider. */
+@Repository
+public class RagTextRepository {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String EXACT = """
+            SELECT id, content, metadata FROM vector_store
+            WHERE translate(content, '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789') ~ ?
+            ORDER BY id
+            """;
+    // Match the GIN expression in V4. Rank body matches ahead of filename-only hits.
+    private static final String TEXT = """
+            SELECT id, content, metadata FROM vector_store, to_tsquery('simple', ?) AS terms
+            WHERE to_tsvector('simple', translate(coalesce(content, '') || ' ' || coalesce(metadata->>'source', ''),
+                    'كيى۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩‌_', 'کیی01234567890123456789  ')) @@ terms
+            ORDER BY ts_rank(to_tsvector('simple', translate(content,
+                    'كيى۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩‌_', 'کیی01234567890123456789  ')), terms) DESC, id
+            """;
+    private final JdbcTemplate jdbc;
+
+    /** Use the application data source shared with pgVector. */
+    public RagTextRepository(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** Stream candidates so out-of-scope documents cannot exhaust the authorized result limit. */
+    @Transactional(readOnly = true)
+    public List<Document> search(String identifier, List<String> words, int limit,
+                                 UnaryOperator<Document> authorizedPassage) {
+        if (identifier == null && words.isEmpty()) return List.of();
+        return jdbc.query(connection -> {
+            var statement = connection.prepareStatement(identifier == null ? TEXT : EXACT);
+            statement.setFetchSize(64);
+            statement.setQueryTimeout(5);
+            statement.setString(1, identifier == null ? String.join(" | ", words) : identifier);
+            return statement;
+        }, rs -> {
+            List<Document> passages = new ArrayList<>();
+            while (passages.size() < limit && rs.next()) {
+                String text = rs.getString("content");
+                if (text == null || text.isBlank()) continue;
+                String raw = rs.getString("metadata");
+                try {
+                    Map<String, Object> metadata = raw == null ? Map.of() : JSON.readValue(raw, new TypeReference<>() {});
+                    if (metadata == null) continue;
+                    Document doc = Document.builder().id(rs.getString("id")).text(text).metadata(metadata).build();
+                    Document passage = authorizedPassage.apply(doc);
+                    if (passage != null) passages.add(passage);
+                } catch (JsonProcessingException e) {
+                    throw new SQLException("Invalid vector metadata", e);
+                }
+            }
+            return passages;
+        });
+    }
+}

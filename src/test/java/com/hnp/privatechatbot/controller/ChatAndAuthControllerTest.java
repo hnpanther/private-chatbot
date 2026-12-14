@@ -6,6 +6,12 @@ import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.entity.Role;
+import com.hnp.privatechatbot.dto.RagCitationDto;
+import com.hnp.privatechatbot.repository.ChatSessionRepository;
+import com.hnp.privatechatbot.repository.ChatMessageRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
 import com.hnp.privatechatbot.service.UserService;
@@ -21,6 +27,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.util.List;
+import java.util.Set;
+import java.util.Optional;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,6 +60,9 @@ class ChatAndAuthControllerTest {
 
     @MockitoBean
     DataInitializer dataInitializer;
+
+    @MockitoBean ChatSessionRepository sessions;
+    @MockitoBean ChatMessageRepository messages;
 
     MockMvc mockMvc;
 
@@ -163,6 +179,8 @@ class ChatAndAuthControllerTest {
         org.assertj.core.api.Assertions.assertThat(blocks).hasSize(3);
         aiMsg.setRichBlocks(com.hnp.privatechatbot.service.RichReply.serialize(blocks));
         aiMsg.setSession(session);
+        aiMsg.setRagSources(RagCitationDto.toJson(List.of(new RagCitationDto(
+                "leave.pdf", "page", "policy", 1L, Set.of(RagCitationDto.Method.KEYWORD)))));
 
         when(userService.findByUsername("alice")).thenReturn(alice);
         when(chatService.getAccessibleChatBots(alice)).thenReturn(List.of(bot));
@@ -174,6 +192,28 @@ class ChatAndAuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(view().name("chat/index"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("data-blocks=")))
-                .andExpect(model().attributeExists("selectedBot", "sessions", "activeSession", "messages"));
+                .andExpect(model().attributeExists("selectedBot", "sessions", "activeSession", "messages"))
+                .andExpect(content().string(not(containsString("leave.pdf"))));
+
+        // Re-evaluate visibility on every reload, including after a role downgrade.
+        alice.setRoles(Set.of(new Role("ROLE_ADMIN", "Admin")));
+        mockMvc.perform(get("/chat/5").param("sessionId", "42"))
+                .andExpect(content().string(containsString("&quot;methods&quot;")));
+        alice.setRoles(Set.of(new Role("ROLE_DEPT_ADMIN", "Manager")));
+        mockMvc.perform(get("/chat/5").param("sessionId", "42"))
+                .andExpect(content().string(containsString("leave.pdf")))
+                .andExpect(content().string(not(containsString("&quot;methods&quot;"))));
+
+        when(sessions.findAll(any(Pageable.class))).thenReturn(Page.empty());
+        when(sessions.findById(42L)).thenReturn(Optional.of(session));
+        when(messages.findBySessionOrderByCreatedAtAsc(session)).thenReturn(List.of(aiMsg));
+        mockMvc.perform(get("/admin/chats").param("sessionId", "42").with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("leave.pdf")))
+                .andExpect(content().string(containsString("کلیدواژه")));
+        mockMvc.perform(get("/admin/chats").param("sessionId", "42").with(user("auditor").authorities(
+                        new org.springframework.security.core.authority.SimpleGrantedAuthority("PERM_ADMIN_AUDIT_CHATS"))))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("leave.pdf"))));
     }
 }

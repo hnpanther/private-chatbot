@@ -156,7 +156,7 @@ class DocumentAdminAndStreamingControllerTest {
         when(chatService.prepareStreamingTurn(eq(alice), eq(5L), isNull(), eq("سلام"), eq(false)))
                 .thenReturn(new ChatService.PreparedTurn(hrBot, 77L, "سلام", "سلام", List.of()));
 
-        RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L);
+        RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L, Set.of(RagCitationDto.Method.EXACT));
         when(llmService.retrieveRag(eq(hrBot), anyList(), eq("سلام")))
                 .thenReturn(new LlmService.RagRetrievalResult("متن مستند", List.of(citation)));
         when(llmService.streamChat(eq(hrBot), anyList(), eq("سلام"), any(), any()))
@@ -188,6 +188,7 @@ class DocumentAdminAndStreamingControllerTest {
                 .contains("\"sessionId\":77")
                 .contains("event:citations")
                 .contains("policy.pdf")
+                .doesNotContain("methods", "EXACT")
                 .contains("event:token")
                 .contains("درود")
                 .contains("event:done");
@@ -245,7 +246,7 @@ class DocumentAdminAndStreamingControllerTest {
         when(chatService.prepareStreamingTurn(eq(bob), eq(5L), isNull(), eq("سلام"), eq(false)))
                 .thenReturn(new ChatService.PreparedTurn(hrBot, 88L, "سلام", "سلام", List.of()));
 
-        RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L);
+        RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L, Set.of(RagCitationDto.Method.EXACT));
         when(llmService.retrieveRag(eq(hrBot), anyList(), eq("سلام")))
                 .thenReturn(new LlmService.RagRetrievalResult("متن مستند", List.of(citation)));
         when(llmService.streamChat(eq(hrBot), anyList(), eq("سلام"), any(), any()))
