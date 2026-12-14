@@ -33,7 +33,13 @@ public final class RichReply {
     private static final Pattern NODE_COLORS = Pattern.compile(
             "(?m)^\\h*style\\h+[A-Za-z_][A-Za-z_0-9-]*\\h+" + COLOR
                     + "(?:\\h*,\\h*" + COLOR + ")?\\h*;?\\h*$");
+    // A code highlighter can mislabel Mermaid. Require a direction and a real edge for recovery.
+    private static final Pattern FLOW_FENCE = Pattern.compile("(?:scss|css|sass|text|plaintext|markdown|md)?");
+    private static final Pattern FLOW_HEADER = Pattern.compile("^(?:flowchart|graph)\\h+(?:TD|TB|BT|LR|RL)\\h*;?\\h*\\n");
+    private static final Pattern PLAIN_BREAK = Pattern.compile("(?i)<br\\h*/?>");
     private static final Pattern MERMAID_MARKER = Pattern.compile("(?im)^\\h*(?:```\\h*)?mermaid\\h*$");
+    private static final Pattern RECOVERABLE_FENCE = Pattern.compile(
+            "(?im)^\\h*```\\h*" + FLOW_FENCE.pattern() + "\\h*\\R\\s*(?:flowchart|graph)\\h+");
     private static final Pattern UNSAFE = Pattern.compile(
             "(?i)%%|[<>](?=[a-z/!])|\\b(click|href|link|links|callback|style|classDef|linkStyle|icon|img|image)\\b|(?:https?|javascript|data):|url\\s*\\(");
     private static final ObjectMapper JSON = new ObjectMapper()
@@ -63,20 +69,20 @@ public final class RichReply {
     public static String displayBlocks(ChatBot bot, ChatMessage message) {
         String stored = message.getRichBlocks();
         String visible = message.getDisplayContent();
-        if (message.getRole() == ChatMessage.Role.ASSISTANT && !java.util.Objects.equals(visible, message.getContent())) {
-            // Stored block offsets refer to the unfiltered legacy text.
-            RichReply rebuilt = new RichReply(bot);
-            rebuilt.feed(visible);
-            return serialize(rebuilt.finish());
-        }
-        if (message.getRole() != ChatMessage.Role.ASSISTANT || !bot.isDiagramsEnabled()
-                || stored != null || !MERMAID_MARKER.matcher(message.getContent()).find()) {
-            return stored;
-        }
+        if (message.getRole() != ChatMessage.Role.ASSISTANT) return stored;
+        boolean changed = !java.util.Objects.equals(visible, message.getContent());
+        boolean recover = bot.isDiagramsEnabled() && (RECOVERABLE_FENCE.matcher(visible).find()
+                || MERMAID_MARKER.matcher(visible).find() && (stored == null || PLAIN_BREAK.matcher(visible).find()));
+        if (!changed && !recover) return stored;
+
+        // Rebuild every range together so mixed replies keep their tables and charts in order.
         RichReply parser = new RichReply(bot);
-        parser.feed(message.getContent());
-        var diagrams = parser.finish().stream().filter(b -> b.type().equals("mermaid")).toList();
-        return serialize(diagrams);
+        parser.feed(visible);
+        var parsed = parser.finish();
+        if (changed || parsed.stream().anyMatch(block -> block.type().equals("mermaid"))) {
+            return serialize(parsed);
+        }
+        return stored;
     }
 
     /** Consume arbitrary token boundaries. Return newly closed blocks only. */
@@ -147,10 +153,15 @@ public final class RichReply {
     /** Fail closed to escaped Markdown for unsupported, disabled or malformed output. */
     private void validate(String source, int end) {
         if (source.isEmpty() || source.indexOf('\0') >= 0) return;
-        if ("mermaid".equals(fence) && bot.isDiagramsEnabled() && source.length() <= 8000
-                && source.lines().count() <= 120 && DIAGRAM.matcher(source).find()
-                && !UNSAFE.matcher(NODE_COLORS.matcher(source).replaceAll("")).find()) {
-            blocks.add(new ReplyBlock(fence, start, end, source));
+        if (bot.isDiagramsEnabled() && source.length() <= 8000 && source.lines().count() <= 120
+                && DIAGRAM.matcher(source).find() && ("mermaid".equals(fence)
+                || FLOW_FENCE.matcher(fence).matches() && FLOW_HEADER.matcher(source).find() && source.contains("-->"))) {
+            // Replace only attribute-free line breaks. Validate the final payload, never the raw HTML.
+            String diagram = PLAIN_BREAK.matcher(source).replaceAll(" ");
+            if (!UNSAFE.matcher(NODE_COLORS.matcher(diagram).replaceAll("")).find()) {
+                blocks.add(new ReplyBlock("mermaid", start, end, diagram));
+            }
+            return;
         }
         boolean chart = "chart".equals(fence) && bot.isChartsEnabled();
         boolean table = "table".equals(fence) && bot.isTablesEnabled();
@@ -246,7 +257,7 @@ public final class RichReply {
                 Types: bar, line, pie (one series), radar (3+ categories), mixed (add type bar or line per series). Optional unit.""");
         if (bot.isTablesEnabled()) formats.add("""
                 table: {"title":"Sales","columns":["Month","Sales"],"rows":[["A",1],["B",2]]}""");
-        if (bot.isDiagramsEnabled()) formats.add("mermaid: plain flowchart, graph, sequenceDiagram, classDiagram, erDiagram, gantt, mindmap or architecture-beta source. No HTML, URLs, actions or directives.");
+        if (bot.isDiagramsEnabled()) formats.add("mermaid: plain flowchart, graph, sequenceDiagram, classDiagram, erDiagram, gantt, mindmap or architecture-beta source. Always label the fence mermaid. Use spaces instead of HTML line breaks. No HTML, URLs, actions or directives.");
         if (formats.isEmpty()) return "";
         return "For requested visuals use fenced Markdown. Start with three backticks plus the exact format name "
                 + "on its own line, then the payload, then three backticks on a separate line. Use strict JSON for chart/table. "

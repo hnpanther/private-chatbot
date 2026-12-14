@@ -39,6 +39,50 @@ class RichReplyTest {
         }
     }
 
+    /** The live and historical parsers must produce identical normalized data and original offsets. */
+    @Test
+    void mislabeledPersianDiagramPreservesRangesAndOtherWidgets() throws java.io.IOException {
+        String raw;
+        try (var input = getClass().getResourceAsStream("/diagrams/persian-flowchart.md")) {
+            raw = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).replace("\r", "").strip();
+        }
+        String prefix = TABLE + "\n📊 راهنما\n";
+        var parser = new RichReply(bot);
+        parser.feed(prefix);
+        raw.chars().forEach(c -> parser.feed(String.valueOf((char) c)));
+        var emitted = parser.feed("\nپایان");
+        String expected = raw.substring(raw.indexOf('\n') + 1, raw.lastIndexOf('\n')).replace("<br>", " ");
+        assertThat(emitted).containsExactly(new ReplyBlock("mermaid", prefix.length(), prefix.length() + raw.length(), expected));
+        var all = parser.finish();
+        assertThat(all).extracting(ReplyBlock::type).containsExactly("table", "mermaid");
+        var message = new ChatMessage();
+        message.setRole(ChatMessage.Role.ASSISTANT);
+        message.setContent(prefix + raw + "\nپایان");
+        message.setRichBlocks(RichReply.serialize(all.subList(0, 1)));
+        assertThat(RichReply.displayBlocks(bot, message)).isEqualTo(RichReply.serialize(all));
+        message.setContent(raw);
+        message.setRichBlocks(null);
+        assertThat(RichReply.displayBlocks(bot, message)).contains("mermaid", "newSgWeighingService").doesNotContain("<br>");
+        bot.setDiagramsEnabled(false);
+        assertThat(RichReply.displayBlocks(bot, message)).isNull();
+    }
+
+    @Test
+    void onlyUnambiguousFlowchartsAndPlainBreaksAreRecovered() {
+        for (String language : new String[]{"mermaid", "scss", "css", "", "text"}) {
+            var parser = new RichReply(bot);
+            parser.feed("```" + language + "\nflowchart LR\nA[اول<BR />دوم<br/>سوم] --> B\n```");
+            assertThat(parser.finish()).extracting(ReplyBlock::data).containsExactly("flowchart LR\nA[اول دوم سوم] --> B");
+        }
+        for (String body : new String[]{".node { color: red; }", "flowchart TD\nA",
+                "flowchart TD\nA[<br onclick=x>] --> B", "flowchart TD\nA[<script>] --> B",
+                "flowchart TD\nA --> B\nclick A handler", "flowchart TD\nA --> B\nstyle A fill:url(x)"}) {
+            var parser = new RichReply(bot);
+            parser.feed("```scss\n" + body + "\n```");
+            assertThat(parser.finish()).as(body).isEmpty();
+        }
+    }
+
     @Test
     void bareLabelsAndArbitraryNodeStylesDoNotBecomeWidgets() {
         for (String invalid : new String[]{"mermaid\nordinary text", "mermaid\nflowchart TD\nstyle A fill:url(x)",
