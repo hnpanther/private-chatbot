@@ -172,10 +172,138 @@
         });
     }
 
+    /** Runs in the sandbox. Coordinates are CSS pixels relative to the frame, independent of RTL. */
+    function diagramViewport(root) {
+        let width, height, zoom = 1, x = 0, y = 0, fitted = true, drag;
+        const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+        const fitScale = () => Math.min(1, (innerWidth - 16) / width, (innerHeight - 16) / height);
+
+        // Leave part of the drawing reachable even when dragged past an edge.
+        function paint() {
+            const margin = Math.min(40, width * zoom / 2, height * zoom / 2);
+            x = clamp(x, margin - width * zoom, innerWidth - margin);
+            y = clamp(y, margin - height * zoom, innerHeight - margin);
+            root.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + zoom + ')';
+        }
+
+        function center(fit) {
+            fitted = fit;
+            zoom = fit ? fitScale() : 1;
+            x = (innerWidth - width * zoom) / 2;
+            y = (innerHeight - height * zoom) / 2;
+            paint();
+            parent.postMessage({zoom}, '*');
+        }
+
+        // Keep the point under the cursor fixed as the drawing grows or shrinks.
+        function magnify(factor, cx = innerWidth / 2, cy = innerHeight / 2) {
+            fitted = false;
+            const next = clamp(zoom * factor, Math.min(0.1, fitScale()), 6);
+            x = cx - (cx - x) * next / zoom;
+            y = cy - (cy - y) * next / zoom;
+            zoom = next;
+            paint();
+            parent.postMessage({zoom}, '*');
+        }
+
+        window.addEventListener('wheel', event => {
+            if (!width || !event.deltaY) return;
+            event.preventDefault();
+            magnify(event.deltaY < 0 ? 1.15 : 1 / 1.15, event.clientX, event.clientY);
+        }, {passive:false});
+        const area = document.documentElement;
+        area.addEventListener('pointerdown', event => {
+            if (!width || event.button !== 0 || !event.isPrimary) return;
+            area.setPointerCapture(event.pointerId);
+            drag = {id:event.pointerId, dx:event.clientX - x, dy:event.clientY - y};
+            area.style.cursor = 'grabbing';
+        });
+        area.addEventListener('pointermove', event => {
+            if (drag?.id !== event.pointerId) return;
+            fitted = false;
+            x = event.clientX - drag.dx;
+            y = event.clientY - drag.dy;
+            paint();
+        });
+        area.addEventListener('lostpointercapture', () => {
+            drag = null;
+            area.style.cursor = 'grab';
+        });
+        window.addEventListener('dblclick', () => { if (width) center(true); });
+        window.addEventListener('resize', () => {
+            if (width) fitted ? center(true) : paint();
+        });
+        return {
+            mount(view) {
+                width = view.viewBox.baseVal.width;
+                height = view.viewBox.baseVal.height;
+                if (!(width > 0 && height > 0)) throw new Error('Empty diagram');
+                view.style.width = width + 'px';
+                view.style.height = height + 'px';
+                parent.postMessage({height}, '*');
+                center(true);
+            },
+            command(name) {
+                if (!width) return;
+                if (name === 'fit' || name === 'reset') center(name === 'fit');
+                if (name === 'in' || name === 'out') magnify(name === 'in' ? 1.25 : 0.8);
+            }
+        };
+    }
+
+    /** Rasterize the untransformed SVG inside the sandbox. Only a PNG leaves the frame. */
+    async function diagramPng(view, font) {
+        const {width, height} = view.viewBox.baseVal;
+        // Bound both the longest side and total memory for very tall diagrams.
+        const scale = Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16000000 / (width * height)));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(width * scale);
+        canvas.height = Math.ceil(height * scale);
+        const copy = view.cloneNode(true);
+        copy.style.width = canvas.width + 'px';
+        copy.style.height = canvas.height + 'px';
+        copy.setAttribute('width', canvas.width);
+        copy.setAttribute('height', canvas.height);
+
+        // An SVG loaded as an image cannot inherit the frame's installed font.
+        const fontUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(new Blob([font], {type:'font/woff2'}));
+        });
+        const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+        style.textContent = '@font-face{font-family:Vazirmatn;src:url(' + fontUrl +
+            ') format("woff2");font-weight:100 900}text,tspan{font-family:Vazirmatn!important}';
+        copy.append(style);
+        const image = new Image();
+        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+        await image.decode();
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = document.body.style.backgroundColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(), 'image/png'));
+    }
+
     /** Runs only inside the opaque-origin diagram frame. Model text arrives as data. */
-    function frameMain() {
+    function frameMain(createViewport, exportPng) {
+        const root = document.getElementById('root');
+        const viewport = createViewport(root);
+        let fontBytes;
         window.addEventListener('message', async event => {
-            if (event.source !== parent) return;
+            if (event.source !== parent || !event.data) return;
+            const {command} = event.data;
+            if (command === 'png') {
+                try {
+                    const png = await exportPng(root.querySelector('svg'), fontBytes);
+                    parent.postMessage({png}, '*');
+                } catch {
+                    parent.postMessage({exportError:true}, '*');
+                }
+                return;
+            }
+            if (command) return viewport.command(command);
             try {
                 const {source, night, font} = event.data;
                 document.body.style.backgroundColor = night ? '#162321' : '#ffffff';
@@ -187,11 +315,10 @@
                     theme:night ? 'dark' : 'default', fontFamily:'Vazirmatn, Tahoma',
                     flowchart:{htmlLabels:false}, themeVariables:{fontFamily:'Vazirmatn'}});
                 const {svg} = await mermaid.render('diagram', source);
-                const root = document.getElementById('root');
+                fontBytes = font;
                 root.innerHTML = svg;
                 const view = root.querySelector('svg');
                 view.style.maxWidth = 'none';
-                view.style.width = Math.max(150, view.viewBox.baseVal.width) + 'px';
                 // Custom node fills can be lighter than the dark theme's default text.
                 // Pick the higher-contrast foreground from the actual SVG background.
                 root.querySelectorAll('g.node').forEach(node => {
@@ -212,7 +339,7 @@
                         t.style.unicodeBidi = 'isolate';
                     }
                 });
-                parent.postMessage({height:root.scrollHeight}, '*');
+                viewport.mount(view);
             } catch {
                 parent.postMessage({failed:true}, '*');
             }
@@ -221,39 +348,98 @@
 
     let fontBytes;
     /** No same-origin access, network fetch, navigation hooks or remote assets in the frame. */
-    async function diagram(host, source, failure) {
+    async function diagram(host, tools, source, failure) {
         fontBytes ??= fetch('/fonts/vazirmatn/Vazirmatn-Variable.woff2').then(r => r.arrayBuffer());
         const font = await fontBytes;
         if (!host.isConnected) return;
         const frame = element('iframe', 'rich-frame');
-        frame.title = 'دیاگرام';
+        frame.title = 'دیاگرام؛ برای زوم از چرخ موس و برای جابه‌جایی از کشیدن استفاده کنید';
         frame.setAttribute('sandbox','allow-scripts');
         const nonce = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('');
         const url = location.origin + '/js/vendor/mermaid/mermaid.min.js';
         frame.srcdoc = '<!doctype html><html lang="fa"><meta charset="utf-8">' +
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-' +
-            nonce + '\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
-            '<style>body{margin:0}#root{width:max-content;margin:auto}svg{display:block}text,tspan{font-family:Vazirmatn!important}</style>' +
+            nonce + '\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'">' +
+            '<style>html,body{height:100%;margin:0;overflow:hidden}html{touch-action:none;cursor:grab;user-select:none}' +
+            '#root{width:max-content;transform-origin:0 0;pointer-events:none}svg{display:block}text,tspan{font-family:Vazirmatn!important}</style>' +
             '<div id="root"></div><script nonce="' + nonce + '" src="' + url + '"></script>' +
-            '<script nonce="' + nonce + '">(' + frameMain.toString() + ')()</script></html>';
+            '<script nonce="' + nonce + '">(' + frameMain.toString() + ')(' +
+            diagramViewport.toString() + ',' + diagramPng.toString() + ')</script></html>';
+        const controls = element('div', 'diagram-controls');
+        controls.dir = 'ltr';
+        tools.prepend(controls);
+        const command = name => frame.contentWindow.postMessage({command:name}, '*');
+        action(controls, 'dash-lg', 'کوچک‌نمایی', () => command('out'));
+        const percent = action(controls, 'zoom-in', 'اندازهٔ واقعی', () => command('reset'));
+        percent.classList.add('diagram-scale');
+        percent.textContent = '…';
+        action(controls, 'plus-lg', 'بزرگ‌نمایی', () => command('in'));
+        action(controls, 'aspect-ratio', 'نمایش کل نمودار', () => command('fit'));
+        const copy = action(tools, 'clipboard', 'کپی کد Mermaid', async () => {
+            try {
+                if (!await ui.copyToClipboard(source)) throw new Error('Clipboard unavailable');
+                ui.toast('کد Mermaid کپی شد', 'success');
+            } catch {
+                ui.toast('کپی کد ممکن نشد', 'error');
+            }
+        });
+        copy.append(element('span', '', 'کپی کد'));
+        let exportTimer;
+        const exportFailed = () => {
+            clearTimeout(exportTimer);
+            exportTimer = null;
+            save.disabled = false;
+            ui.toast('ذخیرهٔ تصویر نمودار ممکن نشد', 'error');
+        };
+        const save = action(tools, 'download', 'دانلود کل نمودار به‌صورت PNG', () => {
+            save.disabled = true;
+            exportTimer = setTimeout(exportFailed, 20000);
+            command('png');
+        });
+        save.append(element('span', '', 'PNG'));
+        const setReady = ready => {
+            for (const button of controls.children) button.disabled = !ready;
+            save.disabled = !ready;
+        };
+        setReady(false);
+
         let timeout;
         const send = () => {
             clearTimeout(timeout);
+            clearTimeout(exportTimer);
+            exportTimer = null;
+            setReady(false);
             timeout = setTimeout(failure, 18000);
             frame.contentWindow.postMessage({source, font, night:dark()}, '*');
         };
         frame.onload = send;
         const receive = event => {
             if (event.source !== frame.contentWindow || !event.data) return;
-            clearTimeout(timeout);
-            if (event.data.failed) failure();
-            else frame.style.height = Math.min(620, Math.max(110, event.data.height + 24)) + 'px';
+            const {height, failed, zoom, png, exportError} = event.data;
+            if (failed || Number.isFinite(height)) {
+                clearTimeout(timeout);
+                if (failed) return failure();
+                frame.style.height = Math.min(620, Math.max(150, height + 24)) + 'px';
+                setReady(true);
+            }
+            if (Number.isFinite(zoom)) percent.textContent = number.format(Math.round(zoom * 100)) + '٪';
+            // Accept an image only for an outstanding user-initiated download.
+            if (exportTimer && (png || exportError)) {
+                if (!(png instanceof Blob) || png.type !== 'image/png') return exportFailed();
+                clearTimeout(exportTimer);
+                exportTimer = null;
+                save.disabled = false;
+                const url = URL.createObjectURL(png);
+                download(url, 'diagram.png');
+                setTimeout(() => URL.revokeObjectURL(url), 30000);
+            }
         };
         window.addEventListener('message', receive);
         const theme = new MutationObserver(send);
         theme.observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
         cleanups.set(host, () => {
             clearTimeout(timeout);
+            clearTimeout(exportTimer);
             theme.disconnect();
             window.removeEventListener('message', receive);
         });
@@ -288,7 +474,7 @@
             if (!entries.some(entry => entry.isIntersecting)) return;
             observer.disconnect();
             const render = block.type === 'chart' ? chart(host, tools, block.data)
-                : block.type === 'table' ? table(host, tools, block.data) : diagram(host, block.data, failure);
+                : block.type === 'table' ? table(host, tools, block.data) : diagram(host, tools, block.data, failure);
             render.catch(failure);
         }, {rootMargin:'500px'});
         cleanups.set(host, () => observer.disconnect());
