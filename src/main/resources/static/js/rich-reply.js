@@ -338,7 +338,7 @@
         if (live) {
             tail = tail.replace(/^\s*```(chart|table|mermaid)[ \t]*\n(?:(?!```)[\s\S])*$/im,'در حال آماده‌سازی نمایش…');
             // Hide mislabeled diagrams only after their flowchart declaration arrives.
-            tail = tail.replace(/^\s*```[ \t]*(?:scss|css|sass|text|plaintext|markdown|md)?[ \t]*\n\s*(?:flowchart|graph)[ \t]+(?:TD|TB|BT|LR|RL)\b(?:(?!```)[\s\S])*$/im, 'در حال آماده‌سازی نمایش…');
+            tail = tail.replace(/^\s*```[ \t]*[a-z0-9_+#.-]{0,32}[ \t]*\n\s*(?:flowchart|graph)[ \t]+(?:TD|TB|BT|LR|RL)\b(?:(?!```)[\s\S])*$/im, 'در حال آماده‌سازی نمایش…');
         }
         renderProse(state.tail, tail, live);
     }

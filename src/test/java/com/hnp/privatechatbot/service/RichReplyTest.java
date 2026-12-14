@@ -67,6 +67,51 @@ class RichReplyTest {
         assertThat(RichReply.displayBlocks(bot, message)).isNull();
     }
 
+    /** Exercise both IMS diagrams as streaming deltas and as previously unrecognized replies. */
+    @Test
+    void styledImsGraphsRenderWithoutCodeHeaders() throws java.io.IOException {
+        for (String file : new String[]{"ims-modules", "ims-actions"}) {
+            String raw;
+            try (var input = getClass().getResourceAsStream("/diagrams/" + file + ".md")) {
+                raw = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).replace("\r", "").strip();
+            }
+            for (String prefix : new String[]{"", "mermaid کپی\n", "mermaid\n\n"}) {
+                String reply = prefix + raw;
+                var parser = new RichReply(bot);
+                reply.chars().forEach(c -> parser.feed(String.valueOf((char) c)));
+                var blocks = parser.finish();
+                assertThat(blocks).hasSize(1);
+                var block = blocks.getFirst();
+                assertThat(block.type()).isEqualTo("mermaid");
+                assertThat(block.start()).isZero();
+                assertThat(block.end()).isEqualTo(reply.length());
+                String data = block.data().toString();
+                assertThat(data).contains("stroke-width:2px").doesNotContain("%%", "<br", "کپی");
+                if (file.equals("ims-modules")) {
+                    assertThat(data).contains("classDef decision", "stroke-dasharray: 5 5", "class Sub1,Sub2,Sub3,Sub4 imsmodule;");
+                }
+                var history = new ChatMessage();
+                history.setRole(ChatMessage.Role.ASSISTANT);
+                history.setContent(reply);
+                assertThat(RichReply.displayBlocks(bot, history)).isEqualTo(RichReply.serialize(blocks));
+            }
+        }
+    }
+
+    @Test
+    void unsafeClassStylesAndRealSqlStayPlainCode() {
+        for (String extra : new String[]{"classDef bad fill:url(x);", "style A stroke-width:200px",
+                "classDef red fill:#abc; click A handler", "class A red; callback A",
+                "classDef bad stroke-dasharray: 5 5,opacity:0;", "%%{init: {}}%%"}) {
+            var parser = new RichReply(bot);
+            parser.feed("```sql\ngraph TD\nA --> B\n" + extra + "\n```");
+            assertThat(parser.finish()).as(extra).isEmpty();
+        }
+        var sql = new RichReply(bot);
+        sql.feed("```sql\nSELECT 'graph TD', 'A --> B';\n```");
+        assertThat(sql.finish()).isEmpty();
+    }
+
     @Test
     void onlyUnambiguousFlowchartsAndPlainBreaksAreRecovered() {
         for (String language : new String[]{"mermaid", "scss", "css", "", "text"}) {

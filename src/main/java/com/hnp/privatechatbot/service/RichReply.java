@@ -29,15 +29,21 @@ public final class RichReply {
     private static final Pattern DIAGRAM = Pattern.compile(
             "^(flowchart|graph|sequenceDiagram|erDiagram|classDiagram|gantt|mindmap|architecture-beta)\\s");
     private static final String COLOR = "(?:fill|stroke)\\h*:\\h*#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?";
-    // Permit only a whole, single-node color declaration. Never admit free-form CSS.
-    private static final Pattern NODE_COLORS = Pattern.compile(
-            "(?m)^\\h*style\\h+[A-Za-z_][A-Za-z_0-9-]*\\h+" + COLOR
-                    + "(?:\\h*,\\h*" + COLOR + ")?\\h*;?\\h*$");
-    // A code highlighter can mislabel Mermaid. Require a direction and a real edge for recovery.
-    private static final Pattern FLOW_FENCE = Pattern.compile("(?:scss|css|sass|text|plaintext|markdown|md)?");
+    private static final String NODE_ID = "[A-Za-z_][A-Za-z_0-9-]{0,79}";
+    // Match complete declarations with bounded numeric values, never arbitrary CSS expressions.
+    private static final String PROPERTY = "(?:" + COLOR + "|stroke-width\\h*:\\h*[1-8]px"
+            + "|stroke-dasharray\\h*:\\h*[1-9][0-9]?\\h+[1-9][0-9]?)";
+    private static final Pattern NODE_STYLE = Pattern.compile(
+            "(?:style|classDef)\\h+" + NODE_ID + "\\h+" + PROPERTY + "(?:\\h*,\\h*" + PROPERTY + "){0,3}\\h*;?");
+    private static final Pattern CLASS_ASSIGNMENT = Pattern.compile(
+            "class\\h+" + NODE_ID + "(?:\\h*,\\h*" + NODE_ID + "){0,119}\\h+" + NODE_ID + "\\h*;?");
+    private static final Pattern CLASS_TOKEN = Pattern.compile("(?i)\\bclass\\b");
+    // Code highlighters can label a graph as SQL, CSS or another language. Require graph syntax.
+    private static final Pattern FLOW_FENCE = Pattern.compile("[a-z0-9_+#.-]{0,32}");
+    private static final Pattern BARE_LABEL = Pattern.compile("(?i)mermaid(?:\\h+کپی)?");
     private static final Pattern FLOW_HEADER = Pattern.compile("^(?:flowchart|graph)\\h+(?:TD|TB|BT|LR|RL)\\h*;?\\h*\\n");
     private static final Pattern PLAIN_BREAK = Pattern.compile("(?i)<br\\h*/?>");
-    private static final Pattern MERMAID_MARKER = Pattern.compile("(?im)^\\h*(?:```\\h*)?mermaid\\h*$");
+    private static final Pattern MERMAID_MARKER = Pattern.compile("(?im)^\\h*(?:```\\h*)?mermaid(?:\\h+کپی)?\\h*$");
     private static final Pattern RECOVERABLE_FENCE = Pattern.compile(
             "(?im)^\\h*```\\h*" + FLOW_FENCE.pattern() + "\\h*\\R\\s*(?:flowchart|graph)\\h+");
     private static final Pattern UNSAFE = Pattern.compile(
@@ -72,7 +78,7 @@ public final class RichReply {
         if (message.getRole() != ChatMessage.Role.ASSISTANT) return stored;
         boolean changed = !java.util.Objects.equals(visible, message.getContent());
         boolean recover = bot.isDiagramsEnabled() && (RECOVERABLE_FENCE.matcher(visible).find()
-                || MERMAID_MARKER.matcher(visible).find() && (stored == null || PLAIN_BREAK.matcher(visible).find()));
+                || MERMAID_MARKER.matcher(visible).find());
         if (!changed && !recover) return stored;
 
         // Rebuild every range together so mixed replies keep their tables and charts in order.
@@ -113,6 +119,13 @@ public final class RichReply {
     /** Accept a standalone Mermaid label only when a diagram declaration follows it. */
     private void consumeLine() {
         String text = line.toString().strip();
+        // A pasted code header can precede a second language fence. Consume both as one range.
+        if (bareDiagram && body.isEmpty() && text.startsWith("```") && !text.equals("```")
+                && FLOW_FENCE.matcher(text.substring(3).strip().toLowerCase(Locale.ROOT)).matches()) {
+            fence = text.substring(3).strip().toLowerCase(Locale.ROOT);
+            bareDiagram = false;
+            return;
+        }
         if (bareDiagram && text.startsWith("```") && !text.equals("```")) {
             int nextStart = offset - line.length();
             if (body.length() <= MAX_PAYLOAD) validate(body.toString().strip(), nextStart);
@@ -130,9 +143,9 @@ public final class RichReply {
             String lower = text.toLowerCase(Locale.ROOT);
             if (lower.contains("<think>")) thinking = true;
             if (lower.contains("</think>")) thinking = false;
-            if (!thinking && (text.startsWith("```") || lower.equals("mermaid"))) {
+            if (!thinking && (text.startsWith("```") || BARE_LABEL.matcher(lower).matches())) {
                 start = offset - line.length();
-                bareDiagram = lower.equals("mermaid");
+                bareDiagram = BARE_LABEL.matcher(lower).matches();
                 fence = bareDiagram ? "mermaid" : lower.substring(3).strip();
                 body.setLength(0);
             }
@@ -150,15 +163,34 @@ public final class RichReply {
         bareDiagram = false;
     }
 
+    /** Drop ordinary comment lines and reject directives, interactive commands and unsafe styles. */
+    private static String validatedDiagram(String source) {
+        boolean flow = source.startsWith("flowchart") || source.startsWith("graph");
+        var lines = new ArrayList<String>();
+        for (String line : PLAIN_BREAK.matcher(source).replaceAll(" ").lines().toList()) {
+            String trimmed = line.strip();
+            if (flow && trimmed.startsWith("%%")) {
+                if (trimmed.substring(2).stripLeading().startsWith("{")) return null;
+                continue;
+            }
+            boolean declaration = flow && (NODE_STYLE.matcher(trimmed).matches()
+                    || CLASS_ASSIGNMENT.matcher(trimmed).matches());
+            if (!declaration && (UNSAFE.matcher(line).find() || flow && CLASS_TOKEN.matcher(line).find())) {
+                return null;
+            }
+            lines.add(line);
+        }
+        return String.join("\n", lines).strip();
+    }
+
     /** Fail closed to escaped Markdown for unsupported, disabled or malformed output. */
     private void validate(String source, int end) {
         if (source.isEmpty() || source.indexOf('\0') >= 0) return;
         if (bot.isDiagramsEnabled() && source.length() <= 8000 && source.lines().count() <= 120
                 && DIAGRAM.matcher(source).find() && ("mermaid".equals(fence)
                 || FLOW_FENCE.matcher(fence).matches() && FLOW_HEADER.matcher(source).find() && source.contains("-->"))) {
-            // Replace only attribute-free line breaks. Validate the final payload, never the raw HTML.
-            String diagram = PLAIN_BREAK.matcher(source).replaceAll(" ");
-            if (!UNSAFE.matcher(NODE_COLORS.matcher(diagram).replaceAll("")).find()) {
+            String diagram = validatedDiagram(source);
+            if (diagram != null) {
                 blocks.add(new ReplyBlock("mermaid", start, end, diagram));
             }
             return;
