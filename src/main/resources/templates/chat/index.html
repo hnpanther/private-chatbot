@@ -781,7 +781,17 @@
         } else if (eventName === 'blocks' && Array.isArray(payload.blocks)) {
             assistantUi.blocks = payload.complete ? payload.blocks : assistantUi.blocks.concat(payload.blocks);
             onDelta('');
+        } else if (eventName === 'retry') {
+            // Retry status is transient and must never become part of the assistant message.
+            assistantUi.retrying = true;
+            const hint = document.getElementById('streamingStatusHint');
+            if (hint) hint.textContent = 'تلاش دوباره برای دریافت پاسخ…';
+            assistantUi.bubble.textContent = 'در حال تلاش دوباره برای دریافت پاسخ…';
         } else if (eventName === 'token') {
+            if (assistantUi.retrying) {
+                assistantUi.retrying = false;
+                setStreamingUiState(true);
+            }
             if (payload.delta) onDelta(payload.delta);
         } else if (eventName === 'error') {
             onError(payload.errorMessage || 'خطای ناشناخته');

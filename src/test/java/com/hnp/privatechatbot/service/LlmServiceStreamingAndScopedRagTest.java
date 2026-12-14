@@ -12,6 +12,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -42,6 +45,11 @@ class LlmServiceStreamingAndScopedRagTest {
 
     @InjectMocks
     LlmService llmService;
+
+    /** Build the same streamed response shape as Spring AI. */
+    private ChatResponse chunk(String text) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
+    }
 
     @BeforeEach
     void setUp() {
@@ -115,8 +123,8 @@ class LlmServiceStreamingAndScopedRagTest {
         // 1. Qwen3 family model -> appends /no_think switch
         ReflectionTestUtils.setField(llmService, "globalModel", "Qwen/Qwen3-4B-AWQ");
         ArgumentCaptor<List<Message>> msgCaptor = ArgumentCaptor.forClass(List.class);
-        when(defaultChatClient.prompt().messages(msgCaptor.capture()).stream().content())
-                .thenReturn(Flux.just("سلام", " ", "کاربر"));
+        when(defaultChatClient.prompt().messages(msgCaptor.capture()).stream().chatResponse())
+                .thenReturn(Flux.just("سلام", " ", "کاربر").map(this::chunk));
 
         List<String> tokens = llmService.streamChat(
                         bot, List.of(prevAssistantWithThink), "سوال جدید", LlmService.RagRetrievalResult.empty(), false)
@@ -158,8 +166,8 @@ class LlmServiceStreamingAndScopedRagTest {
         for (int i = 0; i < 40; i++) {
             runawayStream.add(" و");
         }
-        when(defaultChatClient.prompt().messages(anyList()).stream().content())
-                .thenReturn(Flux.fromIterable(runawayStream));
+        when(defaultChatClient.prompt().messages(anyList()).stream().chatResponse())
+                .thenReturn(Flux.fromIterable(runawayStream).map(this::chunk));
 
         List<String> emitted = llmService.streamChat(
                         bot, List.of(), "سلام", LlmService.RagRetrievalResult.empty(), false)

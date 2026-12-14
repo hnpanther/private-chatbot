@@ -203,27 +203,7 @@ public class LlmService {
                 chatBot.getId(), chatBot.getLlmProvider(), allowThinking,
                 rag != null ? rag.citations().size() : 0);
 
-        java.util.concurrent.atomic.AtomicReference<StringBuilder> rollingTail =
-                new java.util.concurrent.atomic.AtomicReference<>(new StringBuilder());
-
-        return client.prompt()
-                .messages(messages)
-                .stream()
-                .content()
-                .filter(delta -> delta != null && !delta.isEmpty())
-                .takeWhile(delta -> {
-                    StringBuilder buf = rollingTail.get();
-                    buf.append(delta);
-                    if (buf.length() > 400) {
-                        buf.delete(0, buf.length() - 400);
-                    }
-                    if (hasDegenerateTailRepetition(buf)) {
-                        log.warn("Stopped runaway token repetition loop on chatbotId={}, model={}",
-                                chatBot.getId(), resolveEffectiveModelName(chatBot));
-                        return false;
-                    }
-                    return true;
-                });
+        return ChatStream.text(client.prompt().messages(messages).stream().chatResponse(), chatBot.getId());
     }
 
     /**

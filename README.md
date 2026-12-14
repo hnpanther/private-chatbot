@@ -85,6 +85,12 @@ Or on Windows:
 mvnw.cmd spring-boot:run
 ```
 
+#### Streaming recovery
+
+A chat turn reuses one capacity reservation, prompt and retrieval result. Before the first nonblank text, the SSE endpoint can retry an empty stream or a temporary transport failure twice, waiting 500 ms and then 1 s. The browser receives a transient `retry` event. Partial responses are saved once and never replayed. Explicit output limits, content filters, tool requests and HTTP client errors do not trigger this retry policy. The overall SSE deadline still applies. Provider-side retries and token billing are independent.
+
+Diagnostics include the reported finish reason, elapsed time, time to first nonblank text, chunk count and completion tokens when provided by the model. The `error` event carries a stable `code` and a user-facing message.
+
 #### Interactive replies offline
 
 Flyway V3 enables charts, tables and diagrams for existing and new assistants. Edit the three switches independently in the chatbot form. They govern new replies. Older messages keep their original representation. No npm installation, CDN, hosted font, additional GPU or tool-calling support is required at runtime or during Maven packaging.

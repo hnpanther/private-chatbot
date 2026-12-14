@@ -8,6 +8,7 @@ import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatCapacity;
+import com.hnp.privatechatbot.service.ChatStream;
 import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
@@ -229,10 +230,12 @@ public class ChatApiController {
 
         RichReply parser = new RichReply(turn.chatBot());
         StringBuilder answer = new StringBuilder();
-        boolean failed = false;
+        ChatStream.Failure failure = null;
         boolean connected = true;
-        try (var tokens = llmService.streamChat(turn.chatBot(), turn.history(), turn.userMessage(), rag, thinking)
-                .timeout(Duration.ofSeconds(readTimeoutSeconds))
+        // Cancellation wraps all attempts and their delays. It cannot trigger an empty-response retry.
+        try (var tokens = ChatStream.recover(turn.sessionId(),
+                        () -> llmService.streamChat(turn.chatBot(), turn.history(), turn.userMessage(), rag, thinking),
+                        Duration.ofSeconds(readTimeoutSeconds))
                 .takeUntilOther(stop.asMono())
                 // Keep terminal errors behind buffered tokens to preserve partial answers.
                 .materialize()
@@ -241,14 +244,21 @@ public class ChatApiController {
             while (iterator.hasNext()) {
                 var signal = iterator.next();
                 if (signal.isOnError()) {
-                    failed = true;
-                    log.warn("Model stream interrupted for session {}", turn.sessionId(), signal.getThrowable());
+                    failure = ChatStream.classify(signal.getThrowable());
                     break;
                 }
                 if (signal.isOnComplete()) {
                     break;
                 }
-                String delta = signal.get();
+                var event = signal.get();
+                if (event.nextAttempt() > 0) {
+                    if (!sendSseEvent(emitter, "retry", Map.of("attempt", event.nextAttempt()))) {
+                        connected = false;
+                        break;
+                    }
+                    continue;
+                }
+                String delta = event.text();
                 answer.append(delta);
                 // Keep raw tokens for legacy clients and attach ranges once fences close.
                 var closed = parser.feed(delta);
@@ -259,8 +269,8 @@ public class ChatApiController {
                 }
             }
         } catch (RuntimeException ex) {
-            failed = true;
-            log.error("Model streaming failed for session {}", turn.sessionId(), ex);
+            failure = ChatStream.classify(ex);
+            log.error("Stream processing failed for session {}: {}", turn.sessionId(), failure);
         }
 
         // Persist exactly the validated snapshot shown by the browser, outside the parsing loop.
@@ -274,14 +284,30 @@ public class ChatApiController {
             return;
         }
         if (!blocks.isEmpty()) sendSseEvent(emitter, "blocks", Map.of("blocks", blocks, "complete", true));
-        if (failed || answer.isEmpty()) {
-            sendSseEvent(emitter, "error", Map.of("errorMessage", "پاسخ مدل کامل دریافت نشد."));
+        if (failure != null || answer.isEmpty()) {
+            if (failure == null) failure = ChatStream.Failure.EMPTY;
+            sendSseEvent(emitter, "error", Map.of("code", failure.name(),
+                    "errorMessage", streamError(failure, !answer.isEmpty())));
             return;
         }
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("sessionId", turn.sessionId());
         done.put("messageId", saved == null ? null : saved.getId());
         sendSseEvent(emitter, "done", done);
+    }
+
+    /** Return safe UI copy without exposing provider responses or internal configuration. */
+    private static String streamError(ChatStream.Failure failure, boolean partial) {
+        String message = switch (failure) {
+            case EMPTY -> "مدل پس از سه تلاش پاسخی نداد. کمی بعد دوباره امتحان کنید.";
+            case TRUNCATED -> "ظرفیت پاسخ مدل تمام شد. درخواست را کوتاه‌تر یا به چند بخش تقسیم کنید.";
+            case FILTERED -> "سرویس مدل پاسخ را به دلیل محدودیت محتوا متوقف کرد.";
+            case TOOL_CALL -> "مدل درخواست اجرای ابزاری را فرستاد که در این گفتگو در دسترس نیست.";
+            case TIMEOUT -> "زمان انتظار برای پاسخ مدل به پایان رسید.";
+            case TRANSIENT -> "ارتباط با سرویس مدل قطع شد.";
+            case PROVIDER -> "سرویس مدل نتوانست درخواست را کامل کند.";
+        };
+        return partial ? message + " بخش دریافت‌شده ذخیره شد." : message;
     }
 
     /** Creates an empty session without sending a message. */

@@ -114,6 +114,39 @@ class DocumentAdminAndStreamingControllerTest {
                 argThat(blocks -> blocks.size() == 1 && blocks.getFirst().type().equals("table")));
     }
 
+    /** Reproduce an empty stream followed by a chart without replaying prompt persistence or retrieval. */
+    @Test
+    @WithMockUser(username = "alice")
+    void emptyStreamRetriesOnlyInferenceAndSavesOneChart() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        when(chatService.prepareStreamingTurn(alice, 5L, null, "chart", false))
+                .thenReturn(new ChatService.PreparedTurn(hrBot, 77L, "chart", "chart", List.of()));
+        var rag = LlmService.RagRetrievalResult.empty();
+        when(llmService.retrieveRag(hrBot, List.of(), "chart")).thenReturn(rag);
+        String reply = """
+                ```chart
+                {"chartType":"bar","categories":["A","B","C"],"series":[{"name":"Count","data":[12,15,20]}]}
+                ```""";
+        when(llmService.streamChat(eq(hrBot), anyList(), eq("chart"), eq(rag), any()))
+                .thenReturn(Flux.empty()).thenReturn(Flux.just(reply));
+
+        var result = mockMvc.perform(post("/api/chat/stream")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"chatbotId":5,"message":"chart"}
+                                """))
+                .andExpect(request().asyncStarted()).andReturn();
+        String body = mockMvc.perform(asyncDispatch(result)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(body).containsSubsequence("event:meta", "event:retry", "event:token", "event:blocks", "event:done")
+                .doesNotContain("event:error").containsOnlyOnce("event:meta");
+        verify(chatService).prepareStreamingTurn(alice, 5L, null, "chart", false);
+        verify(llmService).retrieveRag(hrBot, List.of(), "chart");
+        verify(llmService, org.mockito.Mockito.times(2)).streamChat(eq(hrBot), anyList(), eq("chart"), eq(rag), any());
+        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq(reply), anyList(), anyInt(),
+                argThat(blocks -> blocks.size() == 1 && blocks.getFirst().type().equals("chart")));
+    }
+
     // ── SSE Token Streaming ───────────────────────────────────────────────────
 
     @Test
