@@ -7,6 +7,7 @@ import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.service.ChatCapacity;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
 import com.hnp.privatechatbot.service.QuotaExceededException;
@@ -25,18 +26,17 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import reactor.core.Disposable;
+import reactor.core.publisher.Sinks;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+
 
 /**
  * REST and Server-Sent Events (SSE) API consumed by the chat workspace frontend.
@@ -58,6 +58,8 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public class ChatApiController {
 
+    private static final int TOKEN_PREFETCH = 8;
+    private final ChatCapacity capacity;
     private final ChatService chatService;
     private final UserService userService;
     private final LlmService llmService;
@@ -70,10 +72,12 @@ public class ChatApiController {
     private int readTimeoutSeconds = 300;
 
     @Autowired
-    public ChatApiController(ChatService chatService,
+    public ChatApiController(ChatCapacity capacity,
+                             ChatService chatService,
                              UserService userService,
                              LlmService llmService,
                              @Autowired(required = false) ShamsiDateUtil shamsiDateUtil) {
+        this.capacity = capacity;
         this.chatService = chatService;
         this.userService = userService;
         this.llmService = llmService;
@@ -94,8 +98,11 @@ public class ChatApiController {
         log.info("POST /api/chat/send: user={}, chatbotId={}, sessionId={}, messageLength={}",
                 principal.getUsername(), request.getChatbotId(),
                 request.getSessionId(), request.getMessage().length());
-        try {
-            User user = userService.findByUsername(principal.getUsername());
+        User user = userService.findByUsername(principal.getUsername());
+        try (var reservation = capacity.tryAcquire(user.getId(), request.getSessionId())) {
+            if (reservation == null) {
+                return busyResponse();
+            }
             ChatService.ChatResult result = request.getThinkingEnabled() == null
                     ? chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(), request.getMessage())
                     : chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
@@ -111,6 +118,8 @@ public class ChatApiController {
         } catch (SecurityException e) {
             log.warn("Access denied in chat send: user={}, error={}", principal.getUsername(), e.getMessage());
             return ResponseEntity.status(403).body(ChatResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ChatResponse.error(e.getMessage()));
         } catch (Exception e) {
             log.error("Error processing chat message: user={}, chatbotId={}, error={}",
                     principal.getUsername(), request.getChatbotId(), e.getMessage(), e);
@@ -138,150 +147,130 @@ public class ChatApiController {
                 principal.getUsername(), request.getChatbotId(), request.getSessionId(), regenerate);
 
         User user = userService.findByUsername(principal.getUsername());
-        ChatService.PreparedTurn turn;
-        try {
-            turn = chatService.prepareStreamingTurn(
-                    user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate);
-        } catch (QuotaExceededException e) {
-            log.info("Token quota exceeded in chat send: user={}, message={}", principal.getUsername(), e.getMessage());
-            return ResponseEntity.status(429).body(ChatResponse.error(e.getMessage()));
-        } catch (SecurityException e) {
-            return ResponseEntity.status(403).body(ChatResponse.error(e.getMessage()));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(ChatResponse.error(e.getMessage()));
+        var reservation = capacity.tryAcquire(user.getId(), request.getSessionId());
+        if (reservation == null) {
+            return busyResponse();
         }
 
-        boolean allowCitations = user != null
-                && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_VIEW_CITATIONS));
-        Boolean effectiveThinkingOverride = (user != null
-                && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_THINKING_TOGGLE)))
-                ? request.getThinkingEnabled()
-                : null;
-
-        long emitterTimeoutMs = Math.max(60_000L, (readTimeoutSeconds + 30L) * 1000L);
-        SseEmitter emitter = new SseEmitter(emitterTimeoutMs);
-        StringBuilder accumulated = new StringBuilder();
-        AtomicBoolean finalized = new AtomicBoolean(false);
-        AtomicBoolean clientDisconnected = new AtomicBoolean(false);
-        AtomicReference<Disposable> subscriptionRef = new AtomicReference<>();
-        AtomicReference<List<RagCitationDto>> citationsRef = new AtomicReference<>(Collections.emptyList());
-        AtomicReference<Integer> promptTokensRef = new AtomicReference<>(1);
-
-        Runnable cancelAndPersistPartial = () -> {
-            clientDisconnected.set(true);
-            Disposable sub = subscriptionRef.getAndSet(null);
-            if (sub != null && !sub.isDisposed()) {
-                sub.dispose();
+        // Ownership transfers to the virtual thread only after successful submission.
+        boolean submitted = false;
+        try {
+            ChatService.PreparedTurn turn = chatService.prepareStreamingTurn(
+                    user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate);
+            if (request.getSessionId() == null && !reservation.bind(turn.sessionId())) {
+                return busyResponse();
             }
-            if (finalized.compareAndSet(false, true)) {
-                String partial = accumulated.toString();
-                if (!partial.isBlank()) {
-                    try {
-                        chatService.finalizeStreamingTurn(
-                                turn.sessionId(), user, partial, citationsRef.get(), promptTokensRef.get());
-                        log.info("Saved partial streamed response after client abort: sessionId={}, chars={}",
-                                turn.sessionId(), partial.length());
-                    } catch (Exception ex) {
-                        log.debug("Could not persist partial response on disconnect: {}", ex.getMessage());
-                    }
+
+            SseEmitter emitter = new SseEmitter(Math.max(60_000L, (readTimeoutSeconds + 30L) * 1000L));
+            Sinks.Empty<Void> stop = Sinks.empty();
+            emitter.onCompletion(stop::tryEmitEmpty);
+            emitter.onTimeout(stop::tryEmitEmpty);
+            emitter.onError(error -> stop.tryEmitEmpty());
+            Boolean thinking = user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_THINKING_TOGGLE)
+                    ? request.getThinkingEnabled() : null;
+            streamExecutor.execute(() -> {
+                try (reservation) {
+                    writeStream(emitter, stop, user, turn, thinking);
+                } catch (Exception ex) {
+                    log.error("Streaming turn failed for session {}", turn.sessionId(), ex);
+                    sendSseEvent(emitter, "error", Map.of("errorMessage", "ذخیره یا دریافت پاسخ با خطا روبه‌رو شد."));
+                } finally {
+                    emitter.complete();
+                }
+            });
+            submitted = true;
+            return ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_EVENT_STREAM)
+                    .header(HttpHeaders.CACHE_CONTROL, "no-cache")
+                    .header("X-Accel-Buffering", "no")
+                    .body(emitter);
+        } catch (QuotaExceededException e) {
+            return ResponseEntity.status(429).contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
+        } finally {
+            if (!submitted) {
+                reservation.close();
+            }
+        }
+    }
+
+    /** Return a retryable response for both transports without exposing another user's activity. */
+    private ResponseEntity<ChatResponse> busyResponse() {
+        return ResponseEntity.status(429).contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.RETRY_AFTER, "2")
+                .body(ChatResponse.error("سامانه یا این گفتگو در حال پردازش است. کمی بعد دوباره تلاش کنید."));
+    }
+
+    /**
+     * A virtual thread owns the buffer, servlet writes and final database transaction.
+     * Bounded demand keeps slow clients off the provider's callback threads. Closing
+     * the stream cancels upstream even when a write fails before the next token.
+     */
+    private void writeStream(SseEmitter emitter, Sinks.Empty<Void> stop, User user,
+                             ChatService.PreparedTurn turn, Boolean thinking) {
+        if (!sendSseEvent(emitter, "meta", Map.of("sessionId", turn.sessionId(),
+                "sessionTitle", turn.sessionTitle() == null ? "" : turn.sessionTitle()))) {
+            return;
+        }
+
+        var rag = llmService.retrieveRag(turn.chatBot(), turn.history(), turn.userMessage());
+        List<RagCitationDto> citations = rag == null ? List.of() : rag.citations();
+        boolean showSources = user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_VIEW_CITATIONS);
+        if (showSources && !citations.isEmpty() && !sendSseEvent(emitter, "citations", Map.of("citations", citations))) {
+            return;
+        }
+
+        StringBuilder answer = new StringBuilder();
+        boolean failed = false;
+        boolean connected = true;
+        try (var tokens = llmService.streamChat(turn.chatBot(), turn.history(), turn.userMessage(), rag, thinking)
+                .timeout(Duration.ofSeconds(readTimeoutSeconds))
+                .takeUntilOther(stop.asMono())
+                // Keep terminal errors behind buffered tokens to preserve partial answers.
+                .materialize()
+                .toStream(TOKEN_PREFETCH)) {
+            var iterator = tokens.iterator();
+            while (iterator.hasNext()) {
+                var signal = iterator.next();
+                if (signal.isOnError()) {
+                    failed = true;
+                    log.warn("Model stream interrupted for session {}", turn.sessionId(), signal.getThrowable());
+                    break;
+                }
+                if (signal.isOnComplete()) {
+                    break;
+                }
+                String delta = signal.get();
+                answer.append(delta);
+                if (!sendSseEvent(emitter, "token", Map.of("delta", delta))) {
+                    connected = false;
+                    break;
                 }
             }
-        };
+        } catch (RuntimeException ex) {
+            failed = true;
+            log.error("Model streaming failed for session {}", turn.sessionId(), ex);
+        }
 
-        emitter.onCompletion(cancelAndPersistPartial);
-        emitter.onTimeout(() -> {
-            cancelAndPersistPartial.run();
-            emitter.complete();
-        });
-        emitter.onError(err -> cancelAndPersistPartial.run());
-
-        streamExecutor.submit(() -> {
-            try {
-                // 1. Immediately send session metadata so the UI updates URL and sidebar
-                sendSseEvent(emitter, "meta", Map.of(
-                        "sessionId", turn.sessionId(),
-                        "sessionTitle", turn.sessionTitle() != null ? turn.sessionTitle() : ""
-                ));
-
-                // 2. Retrieve RAG context & citations (fast no-op when ragEnabled == false)
-                LlmService.RagRetrievalResult rag = llmService.retrieveRag(
-                        turn.chatBot(), turn.history(), turn.userMessage());
-                List<RagCitationDto> citations = rag != null ? rag.citations() : Collections.emptyList();
-                citationsRef.set(citations);
-                promptTokensRef.set(ChatService.estimatePromptTokens(turn.history(), turn.userMessage(), rag));
-
-                if (allowCitations && !citations.isEmpty() && !clientDisconnected.get()) {
-                    sendSseEvent(emitter, "citations", Map.of("citations", citations));
-                }
-
-                // 3. Subscribe to reactive LLM token stream
-                Disposable disposable = llmService.streamChat(
-                                turn.chatBot(), turn.history(), turn.userMessage(), rag, effectiveThinkingOverride)
-                        .subscribe(
-                                delta -> {
-                                    if (clientDisconnected.get()) {
-                                        return;
-                                    }
-                                    accumulated.append(delta);
-                                    if (!sendSseEvent(emitter, "token", Map.of("delta", delta))) {
-                                        cancelAndPersistPartial.run();
-                                    }
-                                },
-                                err -> {
-                                    if (clientDisconnected.get()) {
-                                        return;
-                                    }
-                                    log.error("Streaming LLM error: sessionId={}, error={}",
-                                            turn.sessionId(), err.getMessage(), err);
-                                    if (finalized.compareAndSet(false, true) && !accumulated.isEmpty()) {
-                                        try {
-                                            chatService.finalizeStreamingTurn(
-                                                    turn.sessionId(), user, accumulated.toString(),
-                                                    citationsRef.get(), promptTokensRef.get());
-                                        } catch (Exception ignored) {
-                                        }
-                                    }
-                                    sendSseEvent(emitter, "error", Map.of(
-                                            "errorMessage", err.getMessage() != null
-                                                    ? err.getMessage()
-                                                    : "خطا در دریافت جریان پاسخ از مدل"
-                                    ));
-                                    emitter.complete();
-                                },
-                                () -> {
-                                    if (clientDisconnected.get()) {
-                                        return;
-                                    }
-                                    Long messageId = null;
-                                    if (finalized.compareAndSet(false, true)) {
-                                        ChatMessage saved = chatService.finalizeStreamingTurn(
-                                                turn.sessionId(), user, accumulated.toString(),
-                                                citationsRef.get(), promptTokensRef.get());
-                                        messageId = saved != null ? saved.getId() : null;
-                                    }
-                                    Map<String, Object> donePayload = new LinkedHashMap<>();
-                                    donePayload.put("sessionId", turn.sessionId());
-                                    donePayload.put("messageId", messageId);
-                                    sendSseEvent(emitter, "done", donePayload);
-                                    emitter.complete();
-                                }
-                        );
-                subscriptionRef.set(disposable);
-                if (clientDisconnected.get() && !disposable.isDisposed()) {
-                    disposable.dispose();
-                }
-            } catch (Exception e) {
-                log.error("Failed to start chat stream: sessionId={}, error={}", turn.sessionId(), e.getMessage(), e);
-                sendSseEvent(emitter, "error", Map.of("errorMessage", "خطا در آغاز جریان پاسخ: " + e.getMessage()));
-                emitter.complete();
-            }
-        });
-
-        return ResponseEntity.ok()
-                .contentType(MediaType.TEXT_EVENT_STREAM)
-                .header(HttpHeaders.CACHE_CONTROL, "no-cache")
-                .header("X-Accel-Buffering", "no")
-                .body(emitter);
+        ChatMessage saved = null;
+        if (!answer.isEmpty()) {
+            saved = chatService.finalizeStreamingTurn(turn.sessionId(), user, answer.toString(), citations,
+                    ChatService.estimatePromptTokens(turn.history(), turn.userMessage(), rag));
+        }
+        if (!connected) {
+            return;
+        }
+        if (failed || answer.isEmpty()) {
+            sendSseEvent(emitter, "error", Map.of("errorMessage", "پاسخ مدل کامل دریافت نشد."));
+            return;
+        }
+        Map<String, Object> done = new LinkedHashMap<>();
+        done.put("sessionId", turn.sessionId());
+        done.put("messageId", saved == null ? null : saved.getId());
+        sendSseEvent(emitter, "done", done);
     }
 
     /** Creates an empty session without sending a message. */

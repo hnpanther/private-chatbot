@@ -1140,6 +1140,7 @@ body.workspace-body {
 
 /* Panel 3: Active Chat Stream */
 .ws-chat-main {
+    background-color: var(--bg-surface);
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
@@ -1169,16 +1170,18 @@ body.workspace-body {
     margin: 0 auto;
 }
 
-/* Message Turns */
+/* Both speakers start at the RTL edge. Color and avatar distinguish the author. */
 .turn-row {
     display: flex;
     gap: 0.75rem;
     margin-bottom: 1.25rem;
     align-items: flex-start;
+    direction: rtl;
+    text-align: start;
 }
-
-.turn-row.user {
-    flex-direction: row-reverse;
+.turn-row.ai .turn-body-col {
+    flex: 1;
+    max-width: calc(100% - 34px - .75rem);
 }
 
 .turn-avatar {
@@ -1213,32 +1216,37 @@ body.workspace-body {
 }
 
 .turn-row.user .turn-body-col {
-    align-items: flex-end;
+    align-items: flex-start;
+}
+
+.turn-row.user .turn-bubble,
+.turn-bubble [dir],
+.composer-input {
+    text-align: start;
+    unicode-bidi: isolate;
 }
 
 .turn-bubble {
-    padding: 0.8rem 1.05rem;
-    border-radius: var(--radius-lg);
-    font-size: 0.92rem;
-    line-height: 1.78;
-    word-break: break-word;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: 1.1rem;
+    font-size: 1rem;
+    line-height: 2;
+    overflow-wrap: anywhere;
 }
 
 .turn-row.user .turn-bubble {
-    background: var(--brand-gradient);
-    color: #fff;
-    border-top-left-radius: 0.25rem;
+    padding: .65rem 1.15rem;
+    background: var(--brand-soft);
+    color: var(--text-primary);
+    border-top-right-radius: .25rem;
     white-space: pre-wrap;
-    box-shadow: 0 4px 12px rgba(16, 102, 81, 0.2);
 }
 
 .turn-row.ai .turn-bubble {
-    background-color: var(--bg-surface);
     color: var(--text-primary);
-    border: 1px solid var(--border-subtle);
-    border-top-right-radius: 0.25rem;
-    box-shadow: var(--shadow-xs);
     width: 100%;
+    padding-block: .25rem;
 }
 
 /* Streaming Cursor */
@@ -1266,7 +1274,7 @@ body.workspace-body {
 .turn-bubble ul,
 .turn-bubble ol {
     margin: 0.45rem 0 0.7rem 0;
-    padding-right: 1.4rem;
+    padding-inline: 1.5rem;
 }
 
 .turn-bubble li {
@@ -1286,7 +1294,7 @@ body.workspace-body {
 .turn-bubble blockquote {
     margin: 0.6rem 0;
     padding: 0.5rem 0.85rem;
-    border-right: 3px solid var(--brand);
+    border-inline-start: 3px solid var(--brand);
     background-color: var(--brand-soft);
     border-radius: var(--radius-sm);
     color: var(--text-secondary);
@@ -1299,7 +1307,7 @@ body.workspace-body {
     border-radius: 0.32rem;
     font-size: 0.85em;
     direction: ltr;
-    unicode-bidi: embed;
+    unicode-bidi: isolate;
 }
 
 .md-table-wrap {
@@ -1473,6 +1481,7 @@ body.workspace-body {
 /* Turn Action Meta Bar */
 .turn-meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem;
     margin-top: 0.3rem;
@@ -1480,7 +1489,9 @@ body.workspace-body {
 }
 
 .turn-time {
-    font-size: 0.68rem;
+    direction: ltr;
+    unicode-bidi: isolate;
+    font-size: .75rem;
     color: var(--text-muted);
 }
 
@@ -1522,7 +1533,7 @@ body.workspace-body {
     background-color: var(--bg-subtle);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-lg);
-    padding: 0.45rem 0.6rem;
+    padding: .75rem 1rem;
     transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
@@ -1540,14 +1551,16 @@ body.workspace-body {
 
 .composer-input {
     flex: 1 1 auto;
+    min-width: 0;
+    min-height: 3.2rem;
     border: none;
     background: transparent;
     outline: none;
     resize: none;
     padding: 0.38rem 0.45rem;
     max-height: 155px;
-    font-size: 0.92rem;
-    line-height: 1.65;
+    font-size: 1rem;
+    line-height: 1.9;
 }
 
 .composer-toolbar {
@@ -1558,7 +1571,7 @@ body.workspace-body {
     gap: 0.5rem;
     margin-top: 0.35rem;
     padding-top: 0.35rem;
-    border-top: 1px dashed var(--border-subtle);
+    border-top: 1px solid var(--border-subtle);
 }
 
 .thinking-pill-toggle {
@@ -1809,10 +1822,23 @@ body.workspace-body {
 
 /* Give reading and writing more room than navigation in the active conversation. */
 body.workspace-body { height: 100dvh; }
-.ws-composer-wrap { background: var(--bg-app); border: 0; }
-.composer-card { background: var(--bg-surface); border-radius: 1.25rem; box-shadow: var(--shadow-sm); }
-.turn-row.user .turn-bubble { background: var(--brand-soft); color: var(--text-primary); box-shadow: none; }
-.turn-row.ai .turn-bubble { line-height: 1.95; }
+.ws-composer-wrap { background: var(--bg-surface); border: 0; }
+.composer-card { background: var(--bg-subtle); border-radius: 1.25rem; box-shadow: var(--shadow-sm); }
+.ws-chat-main .starter-chips { gap: .75rem; }
+.ws-chat-main .starter-chip { text-align: right; }
+.ws-chat-main .rag-citation-pill { max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+    .ws-chat-header, .ws-messages-viewport, .ws-composer-wrap { padding: .75rem; }
+    .ws-chat-header .turn-avatar, .ws-chat-header .pcb-badge { display: none; }
+    .turn-row { gap: .5rem; }
+    .turn-row .turn-avatar { width: 28px; height: 28px; }
+    .turn-row .turn-body-col, .turn-row.ai .turn-body-col { max-width: calc(100% - 28px - .5rem); }
+    .turn-action-btn { min-height: 2.25rem; }
+    .ws-chat-main .empty-hero { padding: 1.5rem .25rem; }
+    .ws-chat-main .starter-chip { width: 100%; }
+    .composer-input { font-size: 16px; }
+    .ws-composer-wrap { padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
+}
 .starter-chip { border-radius: .65rem; padding: .7rem .85rem; }
 .session-row:focus-within .session-actions { opacity: 1; }
 @media (hover: none) { .session-actions { opacity: 1; } }
@@ -1826,6 +1852,8 @@ body.workspace-body { height: 100dvh; }
 .stat-tile { flex-direction: column; align-items: start; gap: 1rem; }
 .stat-tile-val { font-size: 1.8rem; }
 :focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
+/* The surrounding composer already provides the keyboard focus indicator. */
+.composer-input:focus-visible { outline: none; }
 @media (max-width: 960px) {
     .admin-sidebar-card { position: static; display: flex; overflow-x: auto; gap: .3rem; }
     .admin-sidebar-heading { display: none; }

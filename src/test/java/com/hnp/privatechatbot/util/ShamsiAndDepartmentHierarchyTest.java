@@ -13,6 +13,7 @@ import com.hnp.privatechatbot.service.AdminService;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -79,7 +80,8 @@ class ShamsiAndDepartmentHierarchyTest {
         DepartmentRepository deptRepo = mock(DepartmentRepository.class);
         LlmService llmService = mock(LlmService.class);
 
-        ChatService chatService = new ChatService(sessionRepo, msgRepo, botRepo, llmService);
+        ChatService chatService = new ChatService(sessionRepo, msgRepo, botRepo, llmService,
+                TransactionOperations.withoutTransaction());
         chatService.setDepartmentRepository(deptRepo);
 
         Department it = dept(1L, "فناوری اطلاعات", null);

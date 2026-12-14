@@ -10,7 +10,7 @@
  *      - Live unclosed <think> reasoning blocks and fenced ``` code blocks during token streaming
  *      - GitHub-Flavored Markdown (GFM) pipe tables
  *      - Local regex-based code syntax highlighting (Java, Python, SQL, JS/TS, JSON, Bash)
- *      - Automatic bidirectional paragraph direction (dir="auto") for mixed Persian/English prose
+ *      - Automatic bidirectional paragraph direction for mixed Persian/English prose
  *   6. Client-side table filtering
  */
 (function () {
@@ -199,6 +199,12 @@
         return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
     }
 
+    /** Persian sentences often start with a Latin model name or an API identifier. */
+    function textDirection(value) {
+        if (/\p{Script=Arabic}/u.test(value)) return 'rtl';
+        return /\p{Script=Latin}/u.test(value) ? 'ltr' : 'auto';
+    }
+
     /**
      * Converts raw or partially streamed LLM text into safe HTML.
      */
@@ -216,7 +222,7 @@
             thinkBlocks.push(
                 `<details class="ai-think-box">` +
                     `<summary><i class="bi bi-cpu"></i><span>فرآیند استدلال مدل</span></summary>` +
-                    `<div class="ai-think-content" dir="auto">${escapeHtml(cleanThought)}</div>` +
+                    `<div class="ai-think-content" dir="${textDirection(cleanThought)}">${escapeHtml(cleanThought)}</div>` +
                 `</details>`
             );
             return `\n@@THINKBLOCK_${idx}@@\n`;
@@ -230,7 +236,7 @@
             thinkBlocks.push(
                 `<details class="ai-think-box" open>` +
                     `<summary><span class="status-dot pulse"></span><span>در حال استدلال مدل...</span></summary>` +
-                    `<div class="ai-think-content" dir="auto">${escapeHtml(liveThought)}</div>` +
+                    `<div class="ai-think-content" dir="${textDirection(liveThought)}">${escapeHtml(liveThought)}</div>` +
                 `</details>`
             );
             working += `\n@@THINKBLOCK_${idx}@@\n`;
@@ -322,14 +328,14 @@
 
                 let tableHtml = '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
                 headers.forEach((h) => {
-                    tableHtml += `<th dir="auto">${formatInlineMarkdown(escapeHtml(h))}</th>`;
+                    tableHtml += `<th dir="${textDirection(h)}">${formatInlineMarkdown(escapeHtml(h))}</th>`;
                 });
                 tableHtml += '</tr></thead><tbody>';
                 bodyRows.forEach((row) => {
                     tableHtml += '<tr>';
                     headers.forEach((_, colIdx) => {
                         const cell = row[colIdx] !== undefined ? row[colIdx] : '';
-                        tableHtml += `<td dir="auto">${formatInlineMarkdown(escapeHtml(cell))}</td>`;
+                        tableHtml += `<td dir="${textDirection(cell)}">${formatInlineMarkdown(escapeHtml(cell))}</td>`;
                     });
                     tableHtml += '</tr>';
                 });
@@ -344,7 +350,7 @@
             if (headingMatch) {
                 closeList();
                 const level = headingMatch[1].length;
-                htmlParts.push(`<h${level} dir="auto">${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
+                htmlParts.push(`<h${level} dir="${textDirection(headingMatch[2])}">${formatInlineMarkdown(headingMatch[2])}</h${level}>`);
                 continue;
             }
 
@@ -357,7 +363,7 @@
             const quoteMatch = escaped.match(/^\s*&gt;\s?(.*)$/);
             if (quoteMatch) {
                 closeList();
-                htmlParts.push(`<blockquote dir="auto">${formatInlineMarkdown(quoteMatch[1])}</blockquote>`);
+                htmlParts.push(`<blockquote dir="${textDirection(quoteMatch[1])}">${formatInlineMarkdown(quoteMatch[1])}</blockquote>`);
                 continue;
             }
 
@@ -368,7 +374,7 @@
                     listType = 'ul';
                     htmlParts.push('<ul>');
                 }
-                htmlParts.push(`<li dir="auto">${formatInlineMarkdown(ulMatch[1])}</li>`);
+                htmlParts.push(`<li dir="${textDirection(ulMatch[1])}">${formatInlineMarkdown(ulMatch[1])}</li>`);
                 continue;
             }
 
@@ -379,12 +385,12 @@
                     listType = 'ol';
                     htmlParts.push('<ol>');
                 }
-                htmlParts.push(`<li dir="auto">${formatInlineMarkdown(olMatch[1])}</li>`);
+                htmlParts.push(`<li dir="${textDirection(olMatch[1])}">${formatInlineMarkdown(olMatch[1])}</li>`);
                 continue;
             }
 
             closeList();
-            htmlParts.push(`<p dir="auto">${formatInlineMarkdown(escaped)}</p>`);
+            htmlParts.push(`<p dir="${textDirection(rawLine)}">${formatInlineMarkdown(escaped)}</p>`);
         }
 
         closeList();
@@ -589,6 +595,7 @@
         copyToClipboard,
         escapeHtml,
         renderMarkdown,
+        textDirection,
         copyCodeButton,
         copyMessageBubble,
         bindTableSearch

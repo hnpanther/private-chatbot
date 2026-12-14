@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.config.AppConfig;
 import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatMessage;
@@ -300,7 +301,7 @@ public class LlmService {
         }
 
         SpringAiOpenAiHttpClient springHttpClient = SpringAiOpenAiHttpClient.builder()
-                .timeout(Duration.ofSeconds(readTimeoutSeconds))
+                .timeout(AppConfig.openAiTimeout(connectTimeoutSeconds, readTimeoutSeconds))
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
                             .header("Authorization", authHeaderValue)

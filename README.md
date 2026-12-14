@@ -118,6 +118,7 @@ Default credentials (change immediately in production):
 | `PGVECTOR_DIMENSIONS`   | `1024`                                           | **Must match the output dimension of your embedding model.** Common values: 1024, 1536, 3072. Changing this requires recreating the `vector_store` table. |
 | `OLLAMA_BASE_URL`       | `http://localhost:11434`                         | Base URL for the global Ollama instance (used when chatbot provider is OLLAMA and no per-bot URL is set) |
 | `OLLAMA_MODEL`          | `llama3`                                         | Default Ollama model name |
+| `LLM_MAX_CONCURRENT_REQUESTS` | `16` | Per-instance limit shared by REST and SSE chat turns, including retrieval. Excess requests and overlapping turns on the same conversation receive HTTP 429 with Retry-After. Size this for the local model server. |
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
 | `RAG_TOP_K`             | `5`                                              | Maximum number of documents retrieved from pgVector per query |
 | `RAG_CHUNK_SIZE`        | `700`                                            | Target maximum characters per extracted RAG text chunk |

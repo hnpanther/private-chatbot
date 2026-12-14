@@ -30,6 +30,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -38,6 +39,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -130,6 +132,45 @@ class DocumentAdminAndStreamingControllerTest {
                 .contains("event:token")
                 .contains("درود")
                 .contains("event:done");
+    }
+
+    /** REST and SSE must share session exclusion even for a newly allocated session. */
+    @Test
+    @WithMockUser(username = "alice")
+    void activeStreamRejectsOverlappingTurnsAndReleasesSessionAfterFailure() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        when(chatService.prepareStreamingTurn(alice, 5L, null, "hello", false))
+                .thenReturn(new ChatService.PreparedTurn(hrBot, 77L, "hello", "hello", List.of()));
+        var finish = Sinks.<String>one();
+        when(llmService.streamChat(eq(hrBot), anyList(), eq("hello"), any(), any()))
+                .thenReturn(Flux.just("partial").concatWith(finish.asMono()));
+
+        ChatRequest request = new ChatRequest();
+        request.setChatbotId(5L);
+        request.setMessage("hello");
+        MvcResult stream = mockMvc.perform(post("/api/chat/stream")
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(request)))
+                .andExpect(request().asyncStarted()).andReturn();
+        request.setSessionId(77L);
+        String payload = objectMapper.writeValueAsString(request);
+        try {
+            for (String endpoint : List.of("/api/chat/send", "/api/chat/stream")) {
+                mockMvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(payload))
+                        .andExpect(status().isTooManyRequests())
+                        .andExpect(header().string("Retry-After", "2"))
+                        .andExpect(jsonPath("$.success").value(false));
+            }
+        } finally {
+            finish.tryEmitError(new IllegalStateException("Provider stopped"));
+        }
+        String events = mockMvc.perform(asyncDispatch(stream)).andReturn().getResponse().getContentAsString();
+        assertThat(events).contains("event:error").doesNotContain("event:done");
+        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq("partial"), anyList(), anyInt());
+
+        when(chatService.sendMessage(alice, 5L, 77L, "hello"))
+                .thenReturn(new ChatService.ChatResult(77L, "hello", "ok"));
+        mockMvc.perform(post("/api/chat/send").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk());
     }
 
     @Test

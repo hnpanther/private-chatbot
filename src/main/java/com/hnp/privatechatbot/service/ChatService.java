@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
@@ -38,6 +39,7 @@ public class ChatService {
     private final ChatMessageRepository messageRepository;
     private final ChatBotRepository chatBotRepository;
     private final LlmService llmService;
+    private final TransactionOperations transactions;
 
     private DepartmentRepository departmentRepository;
     private TokenQuotaService tokenQuotaService;
@@ -152,7 +154,6 @@ public class ChatService {
     /**
      * Synchronous send-message flow preserved for REST clients and existing API contracts.
      */
-    @Transactional
     public ChatResult sendMessage(User user, Long chatbotId, Long sessionId, String userMessage) {
         return sendMessage(user, chatbotId, sessionId, userMessage, null);
     }
@@ -160,7 +161,6 @@ public class ChatService {
     /**
      * Synchronous send-message flow with optional per-request reasoning toggle override.
      */
-    @Transactional
     public ChatResult sendMessage(User user,
                                   Long chatbotId,
                                   Long sessionId,
@@ -169,39 +169,21 @@ public class ChatService {
         log.info("sendMessage: user={}, chatbotId={}, sessionId={}, messageLength={}",
                 user.getUsername(), chatbotId, sessionId, userMessage.length());
 
-        ChatBot chatBot = chatBotRepository.findById(chatbotId)
-                .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
-        verifyAccess(user, chatBot);
-        if (tokenQuotaService != null) {
-            tokenQuotaService.enforceQuota(user);
-        }
-
+        // Read a consistent snapshot, then return the JDBC connection before retrieval and inference.
+        PreparedTurn turn = transactions.execute(status -> {
+            ChatBot bot = authorizedBot(user, chatbotId);
+            if (sessionId == null) {
+                return new PreparedTurn(bot, null, truncate(userMessage, 60), userMessage, List.of());
+            }
+            ChatSession session = ownedSession(user, sessionId, chatbotId);
+            // The synchronous prompt has not been inserted yet. Reserve its place in the history window.
+            List<ChatMessage> history = historyLimit <= 1 ? List.of()
+                    : messageRepository.findLastNBySession(session, historyLimit - 1).reversed();
+            return new PreparedTurn(bot, sessionId, session.getTitle(), userMessage, history);
+        });
+        ChatBot chatBot = turn.chatBot();
+        List<ChatMessage> history = turn.history();
         Boolean allowedThinkingOverride = canToggleThinking(user) ? thinkingOverride : null;
-
-        ChatSession session;
-        if (sessionId != null) {
-            session = sessionRepository.findByIdAndUser(sessionId, user)
-                    .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
-            log.debug("Continuing existing session id={}", session.getId());
-        } else {
-            session = new ChatSession();
-            session.setUser(user);
-            session.setChatBot(chatBot);
-            session.setTitle(truncate(userMessage, 60));
-            session = sessionRepository.save(session);
-            log.info("New session created on first message: id={}, title='{}'",
-                    session.getId(), session.getTitle());
-        }
-
-        // Persist the user turn
-        ChatMessage userMsg = new ChatMessage();
-        userMsg.setSession(session);
-        userMsg.setRole(ChatMessage.Role.USER);
-        userMsg.setContent(userMessage);
-        userMsg.setInputTokens(estimateTokens(userMessage));
-        messageRepository.save(userMsg);
-
-        List<ChatMessage> history = loadRecentHistoryExcludingLatestUserTurn(session, userMessage);
 
         long llmStart = System.currentTimeMillis();
         LlmService.RagRetrievalResult rag = llmService.retrieveRag(chatBot, history, userMessage);
@@ -217,29 +199,52 @@ public class ChatService {
         }
         String safeAnswer = answer != null ? answer : "";
         log.info("LLM responded: chatbotId={}, sessionId={}, user={}, latencyMs={}, answerLength={}",
-                chatbotId, session.getId(), user.getUsername(),
+                chatbotId, sessionId, user.getUsername(),
                 System.currentTimeMillis() - llmStart, safeAnswer.length());
 
-        // Persist the assistant turn along with RAG citations and estimated token metrics
-        ChatMessage assistantMsg = new ChatMessage();
-        assistantMsg.setSession(session);
-        assistantMsg.setRole(ChatMessage.Role.ASSISTANT);
-        assistantMsg.setContent(safeAnswer);
-        assistantMsg.setInputTokens(estimatePromptTokens(history, userMessage, rag));
-        assistantMsg.setOutputTokens(estimateTokens(safeAnswer));
-        assistantMsg.setRagSources(RagCitationDto.toJson(citations));
-        messageRepository.save(assistantMsg);
+        // Commit both messages together only after a successful response. A failed model call
+        // must not leave an empty session or a duplicate prompt when a REST client retries.
+        return transactions.execute(status -> {
+            ChatSession session = sessionId == null
+                    ? newSession(user, chatBot, userMessage)
+                    : ownedSession(user, sessionId, chatbotId);
+            persistUserMessage(session, userMessage);
+            if ("New conversation".equals(session.getTitle())) {
+                session.setTitle(truncate(userMessage, 60));
+            }
+            persistAnswer(session, safeAnswer, citations, estimatePromptTokens(history, userMessage, rag));
+            List<RagCitationDto> visible = canViewCitations(user) ? citations : List.of();
+            return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible);
+        });
+    }
 
-        if ("New conversation".equals(session.getTitle())) {
-            session.setTitle(truncate(userMessage, 60));
-            sessionRepository.save(session);
-        } else {
-            // Mutate updatedAt on the managed entity so Hibernate flushes the fresh activity timestamp
-            session.setUpdatedAt(LocalDateTime.now());
+    /** Validate access and token limits before either transport starts model work. */
+    private ChatBot authorizedBot(User user, Long chatbotId) {
+        ChatBot bot = chatBotRepository.findById(chatbotId)
+                .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
+        verifyAccess(user, bot);
+        if (tokenQuotaService != null) {
+            tokenQuotaService.enforceQuota(user);
         }
+        return bot;
+    }
 
-        List<RagCitationDto> visibleCitations = canViewCitations(user) ? citations : Collections.emptyList();
-        return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visibleCitations);
+    /** Prevent a request for one assistant from using another assistant's conversation history. */
+    private ChatSession ownedSession(User user, Long sessionId, Long chatbotId) {
+        ChatSession session = getSession(sessionId, user);
+        if (!chatbotId.equals(session.getChatBot().getId())) {
+            throw new IllegalArgumentException("Session does not belong to the requested chatbot");
+        }
+        return session;
+    }
+
+    /** Create the session in the same transaction as the first user message. */
+    private ChatSession newSession(User user, ChatBot bot, String prompt) {
+        ChatSession session = new ChatSession();
+        session.setUser(user);
+        session.setChatBot(bot);
+        session.setTitle(truncate(prompt, 60));
+        return sessionRepository.save(session);
     }
 
     /**
@@ -253,24 +258,10 @@ public class ChatService {
                                              Long sessionId,
                                              String userMessage,
                                              boolean regenerateLast) {
-        ChatBot chatBot = chatBotRepository.findById(chatbotId)
-                .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
-        verifyAccess(user, chatBot);
-        if (tokenQuotaService != null) {
-            tokenQuotaService.enforceQuota(user);
-        }
-
-        ChatSession session;
-        if (sessionId != null) {
-            session = sessionRepository.findByIdAndUser(sessionId, user)
-                    .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
-        } else {
-            session = new ChatSession();
-            session.setUser(user);
-            session.setChatBot(chatBot);
-            session.setTitle(truncate(userMessage, 60));
-            session = sessionRepository.save(session);
-        }
+        ChatBot chatBot = authorizedBot(user, chatbotId);
+        ChatSession session = sessionId == null
+                ? newSession(user, chatBot, userMessage)
+                : ownedSession(user, sessionId, chatbotId);
 
         String effectiveUserMessage = userMessage;
         if (regenerateLast && sessionId != null) {
@@ -310,6 +301,12 @@ public class ChatService {
         ChatSession session = sessionRepository.findByIdAndUser(sessionId, user)
                 .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
 
+        return persistAnswer(session, fullAnswer, citations, estimatedInputTokens);
+    }
+
+    /** Both transports update a managed session and store the same token and citation metadata. */
+    private ChatMessage persistAnswer(ChatSession session, String fullAnswer,
+                                      List<RagCitationDto> citations, int estimatedInputTokens) {
         ChatMessage assistantMsg = new ChatMessage();
         assistantMsg.setSession(session);
         assistantMsg.setRole(ChatMessage.Role.ASSISTANT);
@@ -320,7 +317,6 @@ public class ChatService {
         ChatMessage saved = messageRepository.save(assistantMsg);
 
         session.setUpdatedAt(LocalDateTime.now());
-        sessionRepository.save(session);
         return saved;
     }
 

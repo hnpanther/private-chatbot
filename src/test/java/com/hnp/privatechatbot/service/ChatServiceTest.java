@@ -6,8 +6,8 @@ import com.hnp.privatechatbot.repository.ChatMessageRepository;
 import com.hnp.privatechatbot.repository.ChatSessionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionOperations;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -29,7 +29,7 @@ class ChatServiceTest {
     @Mock ChatBotRepository chatBotRepository;
     @Mock LlmService llmService;
 
-    @InjectMocks ChatService chatService;
+    private ChatService chatService;
 
     private Department dept;
     private User adminUser;
@@ -39,6 +39,8 @@ class ChatServiceTest {
 
     @BeforeEach
     void setUp() {
+        chatService = new ChatService(sessionRepository, messageRepository, chatBotRepository, llmService,
+                TransactionOperations.withoutTransaction());
         dept = new Department();
         dept.setId(1L);
         dept.setName("Engineering");
@@ -107,7 +109,6 @@ class ChatServiceTest {
         saved.setTitle("Hello world");
         when(sessionRepository.save(any(ChatSession.class))).thenReturn(saved);
         when(messageRepository.save(any(ChatMessage.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(messageRepository.findLastNBySession(any(), anyInt())).thenReturn(List.of());
         when(llmService.chat(any(), any(), anyString())).thenReturn("Hi there!");
 
         ChatService.ChatResult result = chatService.sendMessage(regularUser, 10L, null, "Hello world");
@@ -127,7 +128,6 @@ class ChatServiceTest {
             return s;
         });
         when(messageRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(messageRepository.findLastNBySession(any(), anyInt())).thenReturn(List.of());
         when(llmService.chat(any(), any(), anyString())).thenReturn("Answer");
 
         chatService.sendMessage(regularUser, 10L, null, longMessage);
@@ -179,7 +179,6 @@ class ChatServiceTest {
         saved.setId(300L);
         when(sessionRepository.save(any())).thenReturn(saved);
         when(messageRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(messageRepository.findLastNBySession(any(), anyInt())).thenReturn(List.of());
         when(llmService.chat(any(), any(), anyString())).thenReturn("Admin answer");
 
         ChatService.ChatResult result = chatService.sendMessage(adminUser, 10L, null, "Hi");

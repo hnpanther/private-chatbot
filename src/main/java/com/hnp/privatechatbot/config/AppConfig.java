@@ -12,6 +12,8 @@ import org.springframework.ai.ollama.api.OllamaEmbeddingOptions;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
+import com.openai.core.Timeout;
+import org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer;
 import org.springframework.ai.openai.http.okhttp.SpringAiOpenAiHttpClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -94,6 +96,19 @@ public class AppConfig {
 
     @Value("${app.llm.read-timeout-seconds:300}")
     private int llmReadTimeoutSeconds = 300;
+
+    /** Fail unreachable endpoints quickly while allowing longer model generation. */
+    public static Timeout openAiTimeout(int connectSeconds, int readSeconds) {
+        Duration generation = Duration.ofSeconds(readSeconds);
+        return Timeout.builder().connect(Duration.ofSeconds(connectSeconds))
+                .read(generation).write(generation).request(generation).build();
+    }
+
+    /** Apply the same timeout policy to Spring AI's auto-configured client. */
+    @Bean
+    public OpenAiHttpClientBuilderCustomizer openAiHttpTimeouts() {
+        return builder -> builder.timeout(openAiTimeout(llmConnectTimeoutSeconds, llmReadTimeoutSeconds));
+    }
 
     @PostConstruct
     public void logStartupConfig() {
@@ -195,7 +210,7 @@ public class AppConfig {
         }
 
         SpringAiOpenAiHttpClient httpClient = SpringAiOpenAiHttpClient.builder()
-                .timeout(Duration.ofSeconds(llmReadTimeoutSeconds))
+                .timeout(openAiTimeout(llmConnectTimeoutSeconds, llmReadTimeoutSeconds))
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
                             .header("Authorization", authHeaderValue)

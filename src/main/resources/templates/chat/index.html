@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <!--
-  Main Three-Pane Enterprise Chat Workspace (100% Offline Bespoke RTL Design System):
+  Enterprise Chat Workspace (100% Offline Bespoke RTL Design System):
     1. Right Pane  — Accessible chatbots directory with live search
-    2. Middle Pane — Conversation sessions with Pin/Unpin, Rename, Search, and Delete
+    2. History — Conversation sessions with Pin/Unpin, Rename, Search, and Delete
     3. Main Pane   — Real-time SSE token streaming, Stop Generating, per-turn Thinking toggle,
                      grounded RAG Source Citations with snippet preview, Regenerate, and Markdown Export
 -->
@@ -198,7 +198,7 @@
                 </button>
                 <button type="button" class="pcb-btn pcb-btn-sm"
                         th:data-botid="${selectedBot.id}"
-                        onclick="newSession(this.dataset.botid)">
+                        onclick="newSession(this.dataset.botid)" aria-label="گفتگوی تازه">
                     <i class="bi bi-plus-circle"></i>
                     <span class="desktop-only">گفتگوی تازه</span>
                 </button>
@@ -287,8 +287,8 @@
             <div class="ws-composer-inner">
                 <div class="composer-card">
                     <div class="composer-row">
-                        <textarea class="composer-input" id="userInput" aria-label="متن پیام" rows="1" dir="auto"
-                                  placeholder="پیام خود را بنویسید..."></textarea>
+                        <textarea class="composer-input" id="userInput" aria-label="متن پیام" rows="1" dir="rtl"
+                                  placeholder="پیام خود را بنویسید…"></textarea>
                         <button class="send-stop-btn" id="sendStopBtn" type="button" title="ارسال پیام">
                             <i class="bi bi-send-fill" id="sendStopIcon"></i>
                         </button>
@@ -309,7 +309,7 @@
                                 <kbd class="kbd-badge">Enter</kbd> ارسال • <kbd class="kbd-badge">Shift+Enter</kbd> خط جدید
                             </span>
                         </div>
-                        <span style="font-size:0.72rem;color:var(--text-muted);" id="streamingStatusHint">
+                        <span style="font-size:0.72rem;color:var(--text-muted);" id="streamingStatusHint" role="status">
                             آماده دریافت پیام
                         </span>
                     </div>
@@ -456,7 +456,7 @@
 
         const previewBox = document.createElement('div');
         previewBox.className = 'rag-citation-preview';
-        previewBox.setAttribute('dir', 'auto');
+
 
         citations.forEach((cit) => {
             const pill = document.createElement('button');
@@ -472,6 +472,7 @@
                 } else {
                     pill.classList.add('active');
                     previewBox.textContent = cit.snippet || 'بخشی از سند بازیابی‌شده در پایگاه دانش';
+                    previewBox.dir = window.PcbUI.textDirection(previewBox.textContent);
                     previewBox.classList.add('open');
                 }
             });
@@ -483,7 +484,8 @@
     }
 
     function appendUserTurn(text) {
-        document.getElementById('emptyConversationPlaceholder')?.remove();
+        const placeholder = document.getElementById('emptyConversationPlaceholder');
+        if (placeholder) placeholder.hidden = true;
         const inner = document.getElementById('messagesInner');
         const row = document.createElement('div');
         row.className = 'turn-row user';
@@ -491,18 +493,16 @@
         row.innerHTML = `
             <div class="turn-avatar user"><i class="bi bi-person"></i></div>
             <div class="turn-body-col">
-                <div class="turn-bubble" dir="auto">${window.PcbUI.escapeHtml(text)}</div>
+                <div class="turn-bubble" dir="${window.PcbUI.textDirection(text)}">${window.PcbUI.escapeHtml(text)}</div>
                 <div class="turn-meta"><span class="turn-time">${toShamsi(new Date())}</span></div>
             </div>
         `;
         inner.appendChild(row);
         scrollToBottom(true);
+        return row;
     }
 
     function createStreamingAssistantTurn() {
-        document.getElementById('emptyConversationPlaceholder')?.remove();
-        // Remove previous regenerate buttons so only the latest reply carries it
-        document.querySelectorAll('.regenerate-btn').forEach(b => b.remove());
 
         const inner = document.getElementById('messagesInner');
         const row = document.createElement('div');
@@ -511,7 +511,7 @@
         const timeStr = toShamsi(new Date());
         row.innerHTML = `
             <div class="turn-avatar ai"><i class="${window.PcbUI.escapeHtml(selectedBotIcon)}"></i></div>
-            <div class="turn-body-col" style="width:100%;">
+            <div class="turn-body-col">
                 <div class="turn-bubble streaming"><span style="color:var(--text-muted);font-size:0.84rem;">در حال تولید پاسخ...</span></div>
                 <div class="rag-citations-bar"></div>
                 <div class="turn-meta">
@@ -584,7 +584,7 @@
             btn.classList.add('stopping');
             btn.title = 'توقف تولید پاسخ';
             icon.className = 'bi bi-stop-fill';
-            if (status) status.textContent = 'در حال دریافت جریان توکن‌ها...';
+            if (status) status.textContent = 'در حال نوشتن پاسخ…';
         } else {
             btn.classList.remove('stopping');
             btn.title = 'ارسال پیام';
@@ -597,23 +597,21 @@
     async function startStreamRequest(messageText, isRegenerate) {
         if (!selectedBotId || activeAbortCtrl) return;
 
-        lastUserPromptText = messageText;
-        if (!isRegenerate) {
-            appendUserTurn(messageText);
-        }
+        // Keep the previous answer until the server admits this turn.
+        const previous = document.querySelector('.regenerate-btn')?.closest('.turn-row');
+        const userRow = isRegenerate ? null : appendUserTurn(messageText);
 
         const assistantUi = createStreamingAssistantTurn();
         activeAbortCtrl = new AbortController();
         setStreamingUiState(true);
 
         let fullText = '';
-        let renderScheduled = false;
+        let renderFrame = null;
 
         const scheduleMarkdownRender = (isLive) => {
-            if (renderScheduled && isLive) return;
-            renderScheduled = true;
-            requestAnimationFrame(() => {
-                renderScheduled = false;
+            if (renderFrame !== null) return;
+            renderFrame = requestAnimationFrame(() => {
+                renderFrame = null;
                 assistantUi.bubble.innerHTML = window.PcbUI.renderMarkdown(fullText, isLive);
                 scrollToBottom(false);
             });
@@ -643,9 +641,24 @@
                     const errJson = await res.json();
                     if (errJson.errorMessage) errMsg = errJson.errorMessage;
                 } catch (e) {}
-                throw new Error(errMsg);
+                // Rejected turns never entered the history. Restore the draft for retry.
+                assistantUi.row.remove();
+                userRow?.remove();
+                const placeholder = document.getElementById('emptyConversationPlaceholder');
+                if (placeholder && !document.querySelector('.turn-row')) placeholder.hidden = false;
+                const input = document.getElementById('userInput');
+                if (!isRegenerate && !input.value) {
+                    input.value = messageText;
+                    input.dispatchEvent(new Event('input'));
+                }
+                window.PcbUI.toast(errMsg, 'error');
+                return;
             }
 
+            document.getElementById('emptyConversationPlaceholder')?.remove();
+            lastUserPromptText = messageText;
+            if (isRegenerate) previous?.remove();
+            previous?.querySelector('.regenerate-btn')?.remove();
             const reader = res.body.getReader();
             const decoder = new TextDecoder('utf-8');
             let buffer = '';
@@ -680,6 +693,7 @@
                     : `❌ **خطا:** ${err.message || 'ارتباط با سرور قطع شد.'}`;
             }
         } finally {
+            if (renderFrame !== null) cancelAnimationFrame(renderFrame);
             activeAbortCtrl = null;
             setStreamingUiState(false);
             assistantUi.bubble.classList.remove('streaming');
@@ -759,16 +773,12 @@
         const text = input.value.trim();
         if (!text) return;
         input.value = '';
-        input.style.height = 'auto';
+        input.dispatchEvent(new Event('input'));
         startStreamRequest(text, false);
     }
 
     function regenerateLastReply() {
         if (activeAbortCtrl || !currentSessionId) return;
-        const aiRows = document.querySelectorAll('.turn-row[data-msg-role="ASSISTANT"]');
-        if (aiRows.length > 0) {
-            aiRows[aiRows.length - 1].remove();
-        }
         let promptText = lastUserPromptText;
         if (!promptText) {
             const userRows = document.querySelectorAll('.turn-row[data-msg-role="USER"] .turn-bubble');
@@ -876,6 +886,11 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        // Match live and restored user messages, including prompts beginning with Latin acronyms.
+        document.querySelectorAll('.turn-row.user .turn-bubble').forEach((bubble) => {
+            bubble.dir = window.PcbUI.textDirection(bubble.textContent);
+        });
+
         // Hydrate server-rendered Markdown & RAG citation bars
         document.querySelectorAll('.turn-bubble[data-role="ASSISTANT"]').forEach((bubble) => {
             const raw = bubble.textContent || '';
@@ -938,12 +953,13 @@
 
         sendStopBtn.addEventListener('click', handleSendOrStop);
         input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();
                 if (!activeAbortCtrl) handleSendOrStop();
             }
         });
         input.addEventListener('input', () => {
+            input.dir = input.value ? window.PcbUI.textDirection(input.value) : 'rtl';
             input.style.height = 'auto';
             input.style.height = Math.min(input.scrollHeight, 155) + 'px';
         });
