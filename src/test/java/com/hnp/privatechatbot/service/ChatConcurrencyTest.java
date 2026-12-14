@@ -78,7 +78,41 @@ class ChatConcurrencyTest {
                 assertThat(results.get(i).get(15, TimeUnit.SECONDS).answer()).isEqualTo("Reply caller" + i);
             }
         }
-        assertThat(messages.count()).isEqualTo(2L * callers);
+        assertThat(messages.findAll()).filteredOn(m -> m.getContent().contains("caller")).hasSize(2 * callers);
+    }
+
+    /** Round-trip actual Hibernate JSON mappings after Flyway creates the common schema. */
+    @Test
+    void persistsRichReplyAlongsideOriginalMarkdown() {
+        Department department = new Department();
+        department.setName("Rich output");
+        department = departments.save(department);
+        ChatBot bot = new ChatBot();
+        bot.setDepartment(department);
+        bot.setName("Reports");
+        bot.setChartsEnabled(false);
+        bot = bots.save(bot);
+        User user = new User();
+        user.setUsername("report-reader");
+        user.setFullName("Report Reader");
+        user.setPassword("unused");
+        user.setDepartments(Set.of(department));
+        user = users.save(user);
+        String markdown = """
+                Report
+                ```table
+                {"columns":["ماه"],"rows":[["دی"]]}
+                ```""";
+        when(llm.retrieveRag(any(), anyList(), anyString())).thenReturn(LlmService.RagRetrievalResult.empty());
+        when(llm.chatWithRag(any(), anyList(), anyString(), any(), isNull())).thenReturn(markdown);
+        var result = chatService.sendMessage(user, bot.getId(), null, "table");
+        assertThat(result.blocks()).hasSize(1);
+        var session = chatService.getSession(result.sessionId(), user);
+        assertThat(session.getChatBot().isChartsEnabled()).isFalse();
+        var history = chatService.getSessionMessages(session);
+        assertThat(history.getFirst().getRichBlocks()).isNull();
+        assertThat(history.getLast().getContent()).isEqualTo(markdown);
+        assertThat(history.getLast().getRichBlocks()).isEqualTo(RichReply.serialize(result.blocks()));
     }
 
     @Test

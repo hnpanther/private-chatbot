@@ -145,6 +145,17 @@
 
     <build>
         <plugins>
+            <!-- Keep local profile overrides available to IDE and spring-boot:run.
+                 Exclude them before Spring Boot repackages the original JAR. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>**/application-local.properties</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>

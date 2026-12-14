@@ -38,7 +38,7 @@
 2. **Thymeleaf 3.1+ Expression Security:** Never interpolate string variables directly inside `th:onclick` or inline JS event handlers. Always bind data to `th:data-*` attributes and read `element.dataset.*` in JavaScript.
 3. **Bootstrap RTL Layout Semantics:** All pages use `lang="fa" dir="rtl"` with `bootstrap.rtl.min.css`. Remember that horizontal start/end directions are mirrored in RTL (`justify-content-start` aligns to the right; `justify-content-end` aligns to the left).
 4. **LLM & Embedding Bean Wiring:** Ollama chat and embedding auto-configurations are intentionally excluded in `application.properties` so `AppConfig` and `LlmService` can manage global and per-chatbot clients without Spring bean ambiguity.
-5. **Custom Authorization Headers:** Preserve the HTTP client interceptor in `AppConfig` and `LlmService` that supports both `Bearer <key>` and `apikey <key>` (required by providers such as ArvanCloud).
+5. **Custom Authorization Headers:** Preserve the HTTP client interceptor in `AppConfig` and `LlmService` that supports both `Bearer <key>` and `apikey <key>`.
 6. **Graceful RAG Degradation:** Vector store failures in `LlmService.retrieveRagContext()` must be caught and logged so chat continues working even when pgVector is unavailable.
 
 ---

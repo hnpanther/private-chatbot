@@ -26,6 +26,7 @@ deploy/
 *.gz
 .env
 **/.env
+**/application-local.properties
 README.md
 CLAUDE.md
 AGENTS.md

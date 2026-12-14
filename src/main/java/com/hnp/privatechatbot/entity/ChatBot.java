@@ -75,6 +75,18 @@ public class ChatBot {
     @Column(name = "thinking_enabled", nullable = false, columnDefinition = "boolean default true")
     private boolean thinkingEnabled = true;
 
+    /** Allow charts in model output for this assistant. */
+    @Column(name = "charts_enabled", nullable = false)
+    private boolean chartsEnabled = true;
+
+    /** Allow tables in model output for this assistant. */
+    @Column(name = "tables_enabled", nullable = false)
+    private boolean tablesEnabled = true;
+
+    /** Allow diagrams in model output for this assistant. */
+    @Column(name = "diagrams_enabled", nullable = false)
+    private boolean diagramsEnabled = true;
+
     // ── Per-chatbot LLM overrides (only used when llmProvider != GLOBAL) ──
 
     @Enumerated(EnumType.STRING)
@@ -88,7 +100,7 @@ public class ChatBot {
     /**
      * API key for the custom endpoint.
      * Supports plain keys (sent as "Bearer <key>") and prefixed keys
-     * such as "apikey <key>" used by some providers (e.g. ArvanCloud).
+     * such as "apikey <key>" used by some providers.
      */
     @Column(name = "llm_api_key", length = 500)
     private String llmApiKey;

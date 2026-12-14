@@ -21,6 +21,7 @@ public class ChatResponse {
     private Long sessionId;
     private String sessionTitle;
     private String answer;
+    private List<ReplyBlock> blocks = List.of();
     private boolean success;
     private String errorMessage;
     private List<RagCitationDto> citations = Collections.emptyList();

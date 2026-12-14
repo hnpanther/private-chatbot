@@ -77,6 +77,11 @@ class ChatAndAuthControllerTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get("/css/style.css"))
                 .andExpect(status().isOk());
+        for (String asset : List.of("/js/rich-reply.js", "/css/rich-reply.css",
+                "/js/vendor/echarts/echarts.min.js", "/js/vendor/mermaid/mermaid.min.js",
+                "/js/vendor/tabulator-tables/tabulator.min.js", "/js/vendor/tabulator-tables/tabulator.min.css")) {
+            mockMvc.perform(get(asset)).andExpect(status().isOk());
+        }
         mockMvc.perform(get("/js/app.js"))
                 .andExpect(status().isOk());
     }
@@ -138,7 +143,25 @@ class ChatAndAuthControllerTest {
         ChatMessage aiMsg = new ChatMessage();
         aiMsg.setId(101L);
         aiMsg.setRole(ChatMessage.Role.ASSISTANT);
-        aiMsg.setContent("**26 days** per year.");
+        aiMsg.setContent("""
+                **26 days** per year.
+                ```chart
+                {"chartType":"bar","title":"تعداد درخواست‌ها","categories":["فروردین","اردیبهشت","خرداد"],"series":[{"name":"مرخصی","data":[12,15,20]}]}
+                ```
+                ```table
+                {"title":"درخواست‌های ثبت‌شده","columns":["ماه","تعداد"],"rows":[["فروردین",12],["اردیبهشت",15],["خرداد",20]]}
+                ```
+                ```mermaid
+                flowchart TD
+                    A["ثبت درخواست"] --> B["بررسی مدیر"]
+                    B --> C["اعلام نتیجه"]
+                ```
+                """);
+        var parser = new com.hnp.privatechatbot.service.RichReply(bot);
+        parser.feed(aiMsg.getContent());
+        var blocks = parser.finish();
+        org.assertj.core.api.Assertions.assertThat(blocks).hasSize(3);
+        aiMsg.setRichBlocks(com.hnp.privatechatbot.service.RichReply.serialize(blocks));
         aiMsg.setSession(session);
 
         when(userService.findByUsername("alice")).thenReturn(alice);
@@ -150,6 +173,7 @@ class ChatAndAuthControllerTest {
         mockMvc.perform(get("/chat/5").param("sessionId", "42"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("chat/index"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-blocks=")))
                 .andExpect(model().attributeExists("selectedBot", "sessions", "activeSession", "messages"));
     }
 }

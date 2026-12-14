@@ -629,6 +629,8 @@ public class LlmService {
                     : "Respond directly and concisely without internal reasoning blocks or <think> tags.");
         }
 
+        String richInstructions = RichReply.instructions(chatBot, userMessage);
+        if (!richInstructions.isBlank()) systemSections.add(richInstructions);
         if (!systemSections.isEmpty()) {
             messages.add(new SystemMessage(String.join("\n\n", systemSections)));
         }

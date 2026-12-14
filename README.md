@@ -13,7 +13,7 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 - **External pgVector & File Ingestion REST API + API Key Management** — external OCR/chunking/embedding pipelines can push physical files together with pre-computed vector embeddings via `/api/v1/external/documents`, receive a `documentId`, and delete both the stored file and all `pgVector` chunks by `documentId`, authenticated with revocable SHA-256 API keys created in `/admin/api-keys`
 - **Enterprise authentication (Local + Active Directory / LDAPS)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), brute-force account lockout, and department-scoped `ROLE_DEPT_ADMIN` management
 - **Hierarchical department-scoped access** — departments support multi-level parent/child hierarchies (e.g., `IT › Helpdesk`); members and department admins of a parent unit automatically inherit access to chatbots of all its child sub-departments
-- **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides (vLLM, OpenAI, ArvanCloud `apikey <key>`), or local Ollama
+- **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides (vLLM, OpenAI), or local Ollama
 - **Bespoke 100% Offline Persian/RTL Enterprise Workspace** — custom high-density RTL design system (no Bootstrap CSS/JS template dependency) with Light/Dark themes, `Ctrl+K` global quick switcher, GFM tables, offline code syntax highlighting, session pinning, inline rename, full-text conversation search, regenerate, and Markdown export
 - **100% Offline-ready** — all UI assets, styles, scripts, and icons are bundled locally via WebJars and static resources; zero CDN or internet access required
 - **Daily log rotation** — Logback writes to `ProdLogs/app.log`, archives to `ProdLogs/ArchiveLog/`
@@ -59,10 +59,12 @@ docker run -d \
 
 ### 2. Configure environment variables
 
+For local development, the `local` profile can read `src/main/resources/application-local.properties` through the IDE or `spring-boot:run`. Git and Docker ignore this file. Maven keeps it in `target/classes` for local runs and excludes it from both the original and executable JARs. Distribute only the rebuilt executable JAR. Supply deployment settings through environment variables or an external Spring configuration file.
+
 ```bash
 # Required — LLM chat endpoint
 export AI_BASE_URL=https://your-llm-endpoint/v1       # must end with /v1
-export AI_API_KEY=your-api-key                         # or: apikey your-key (ArvanCloud)
+export AI_API_KEY=your-api-key                         # or: apikey your-key
 export AI_CHAT_MODEL=your-model-name
 
 # Required — embedding endpoint (for RAG)
@@ -82,6 +84,31 @@ Or on Windows:
 ```cmd
 mvnw.cmd spring-boot:run
 ```
+
+#### Interactive replies offline
+
+Flyway V3 enables charts, tables and diagrams for existing and new assistants. Edit the three switches independently in the chatbot form. They govern new replies. Older messages keep their original representation. No npm installation, CDN, hosted font, additional GPU or tool-calling support is required at runtime or during Maven packaging.
+
+The assistant receives format guidance on visual requests. A plain text model can mix normal Markdown with any of the following standalone fences. The server validates completed blocks before publishing them. Malformed, incomplete or disabled blocks remain code. The underlying data still comes from the model or the supplied documents. The renderer does not verify its factual accuracy.
+
+```chart
+{"title":"Requests","chartType":"bar","categories":["Jan","Feb","Mar"],"series":[{"name":"Requests","data":[12,15,20]}]}
+```
+
+```table
+{"title":"Requests","columns":["Month","Count"],"rows":[["Jan",12],["Feb",15],["Mar",20]]}
+```
+
+```mermaid
+flowchart TD
+    A[Submit] --> B[Review]
+    B --> C[Notify]
+```
+
+- Supported chart types are `bar`, `line`, `pie` (one nonnegative series), `radar` (3–24 axes) and `mixed` (set each series' `type` to `line` or `bar`). Use up to 200 category labels and eight series. Tables accept up to 500 rows and 20 columns.
+- Limit each reply to eight widgets. Each payload can contain up to 65,536 UTF-16 units. Mermaid allows 8,000 units and 120 lines with restricted syntax, strict mode and a sandboxed frame. No external resources or user callbacks are needed.
+- REST returns `blocks` alongside the original `answer`. SSE preserves raw `token` events and sends `blocks` increments followed by a complete snapshot when widgets exist. Each range is half-open and uses UTF-16 offsets after removing carriage returns. PostgreSQL stores the ordered array in `chat_messages.rich_blocks` (JSONB). Plain replies leave the column null.
+- Vendored npm distributions live under `static/js/vendor` with their licenses. Apache ECharts 6.1.0, Tabulator 6.7.1 and Mermaid 11.17.2 load locally on demand. The stylesheet and Persian font are served locally. The browser only constructs chart options from validated data.
 
 #### Database migrations
 
@@ -106,8 +133,8 @@ Default credentials (change immediately in production):
 | `DB_URL`                | `jdbc:postgresql://localhost:5433/chatbot_db`    | PostgreSQL JDBC URL |
 | `DB_USERNAME`           | `postgres`                                       | Database username |
 | `DB_PASSWORD`           | `postgres`                                       | Database password |
-| `AI_BASE_URL`           | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** The SDK appends `/chat/completions` automatically. Example: `https://api.arvancloud.ir/ai/v1` |
-| `AI_API_KEY`            | `changeme`                                       | Global chat API key. For ArvanCloud, prefix with `apikey `: `apikey 283de96a-...`. For standard OpenAI-compatible APIs use the bare key or `Bearer <key>`. |
+| `AI_BASE_URL`           | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** The SDK appends `/chat/completions` automatically. Example: `http://localhost:8001/v1` |
+| `AI_API_KEY`            | `changeme`                                       | Global chat API key. For custom authorization, prefix with `apikey `: `apikey 283de96a-...`. For standard OpenAI-compatible APIs use the bare key or `Bearer <key>`. |
 | `AI_CHAT_MODEL`         | `DeepSeek-R1-qwen-7b-awq`                       | Chat model name as returned by the provider |
 | `AI_MAX_TOKENS`         | `3000`                                           | Maximum tokens the model can generate per response |
 | `AI_TEMPERATURE`        | `0.7`                                            | Sampling temperature (0 = deterministic, 1 = more creative) |
@@ -151,8 +178,8 @@ Path suffixes are appended automatically — never include them in the env vars:
 
 | Variable | SDK appends | Correct value example |
 |---|---|---|
-| `AI_BASE_URL` | `/chat/completions` | `https://api.arvancloud.ir/ai/v1` |
-| `AI_EMBEDDING_BASE_URL` (OpenAI-compatible) | `/embeddings` | `https://api.arvancloud.ir/ai/v1` |
+| `AI_BASE_URL` | `/chat/completions` | `http://localhost:8001/v1` |
+| `AI_EMBEDDING_BASE_URL` (OpenAI-compatible) | `/embeddings` | `http://localhost:8001/v1` |
 | `AI_EMBEDDING_BASE_URL` (Ollama) | `/api/embed` | `http://localhost:11434` |
 | `OLLAMA_BASE_URL` | `/api/embed` | `http://localhost:11434` |
 
@@ -164,11 +191,11 @@ Common mistakes:
 AI_EMBEDDING_BASE_URL=http://localhost:11434/api/embeddings   # → 404
 
 # Wrong — missing /v1
-AI_BASE_URL=https://api.arvancloud.ir/ai                      # → 404
+AI_BASE_URL=http://localhost:8001                      # → 404
 
 # Correct
 AI_EMBEDDING_BASE_URL=http://localhost:11434
-AI_BASE_URL=https://api.arvancloud.ir/ai/v1
+AI_BASE_URL=http://localhost:8001/v1
 ```
 
 ## RAG (Retrieval-Augmented Generation)
@@ -778,7 +805,7 @@ Each chatbot in the admin panel has an **LLM Provider** dropdown with three opti
 For **GLOBAL** chatbots, configure the shared endpoint with these env vars:
 
 ```bash
-AI_BASE_URL=https://api.arvancloud.ir/ai/v1   # must end with /v1
+AI_BASE_URL=http://localhost:8001/v1   # must end with /v1
 AI_API_KEY=apikey 283de96a-...               # your key (see API key format below)
 AI_CHAT_MODEL=DeepSeek-R1-distill-qwen-32b   # exact model name from the provider
 AI_MAX_TOKENS=3000                            # max tokens per response (default: 3000)
@@ -803,7 +830,7 @@ The app supports multiple Authorization header formats. Store the **full value**
 
 | Provider | Format | Example |
 |---|---|---|
-| ArvanCloud | `apikey <key>` | `apikey 283de96a-b069-565e-bcf6-...` |
+| OpenAI-compatible API | `apikey <key>` | `apikey 283de96a-b069-565e-bcf6-...` |
 | Standard OpenAI / OpenAI-compatible | bare key | `sk-proj-...` |
 | Explicit Bearer | `Bearer <key>` | `Bearer sk-proj-...` |
 
@@ -811,13 +838,13 @@ A bare key without a prefix is automatically sent as `Bearer <key>`.
 
 ---
 
-### Connecting to OpenAI-Compatible APIs (vLLM, OpenAI, ArvanCloud) vs. Ollama — Complete Guide
+### Connecting to OpenAI-Compatible APIs (vLLM, OpenAI) vs. Ollama — Complete Guide
 
 A very common pitfall when configuring LLM backends is **when to include `/v1` in the Base URL** and **how to translate a working `curl` command into the Admin Panel fields**.
 
 #### 1. Key Differences: `OPENAI_COMPATIBLE` vs. `OLLAMA`
 
-| Setting | `OPENAI_COMPATIBLE` (vLLM, OpenAI, LiteLLM, LM Studio, ArvanCloud) | `OLLAMA` (Native Ollama Server) |
+| Setting | `OPENAI_COMPATIBLE` (vLLM, OpenAI, LiteLLM, LM Studio) | `OLLAMA` (Native Ollama Server) |
 |---|---|---|
 | **Requires `/v1` in Base URL?** | **YES — MUST end with `/v1`** | **NO — MUST NOT include `/v1` or any path** |
 | **Correct Base URL (Host)** | `http://localhost:8000/v1` | `http://localhost:11434` |
@@ -959,11 +986,11 @@ PGVECTOR_DIMENSIONS=1024
 
 ---
 
-#### Option C — Cloud OpenAI-Compatible / ArvanCloud
+#### Option C — OpenAI-compatible API
 
 ```bash
 AI_EMBEDDING_PROVIDER=OPENAI_COMPATIBLE
-AI_EMBEDDING_BASE_URL=https://api.arvancloud.ir/ai/v1
+AI_EMBEDDING_BASE_URL=http://localhost:8001/v1
 AI_EMBEDDING_API_KEY=apikey 283de96a-...
 AI_EMBEDDING_MODEL=Embedding-3-Small
 PGVECTOR_DIMENSIONS=1024
@@ -978,14 +1005,14 @@ PGVECTOR_DIMENSIONS=1024
 
 ### Common configuration scenarios
 
-**Scenario 1 — ArvanCloud for both chat and embedding:**
+**Scenario 1 — OpenAI-compatible API for both chat and embedding:**
 ```bash
-AI_BASE_URL=https://api.arvancloud.ir/ai/v1
+AI_BASE_URL=http://localhost:8001/v1
 AI_API_KEY=apikey 283de96a-...
 AI_CHAT_MODEL=DeepSeek-R1-distill-qwen-32b
 
 AI_EMBEDDING_PROVIDER=OPENAI_COMPATIBLE
-AI_EMBEDDING_BASE_URL=https://api.arvancloud.ir/ai/v1
+AI_EMBEDDING_BASE_URL=http://localhost:8001/v1
 AI_EMBEDDING_API_KEY=apikey 283de96a-...
 AI_EMBEDDING_MODEL=Embedding-3-Small
 PGVECTOR_DIMENSIONS=1024

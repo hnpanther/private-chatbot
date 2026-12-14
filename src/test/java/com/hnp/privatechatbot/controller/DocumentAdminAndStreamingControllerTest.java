@@ -88,6 +88,32 @@ class DocumentAdminAndStreamingControllerTest {
         alice.setRoles(Set.of(new Role("ROLE_DEPT_ADMIN", "Department Manager")));
     }
 
+    /** Fences can span model tokens even at the last character of a stream. */
+    @Test
+    @WithMockUser(username = "alice")
+    void streamPublishesValidatedRangesAndPreservesRawTokens() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        when(chatService.prepareStreamingTurn(alice, 5L, null, "table", false))
+                .thenReturn(new ChatService.PreparedTurn(hrBot, 77L, "table", "table", List.of()));
+        String reply = """
+                ```table
+                {"columns":["Month"],"rows":[["April"]]}
+                ```""";
+        when(llmService.streamChat(eq(hrBot), anyList(), eq("table"), any(), any()))
+                .thenReturn(Flux.just(reply.substring(0, 2), reply.substring(2)));
+        var result = mockMvc.perform(post("/api/chat/stream")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"chatbotId":5,"message":"table"}
+                                """))
+                .andExpect(request().asyncStarted()).andReturn();
+        String body = mockMvc.perform(asyncDispatch(result)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(body).contains("event:token", "event:blocks", "April", "event:done");
+        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq(reply), anyList(), anyInt(),
+                argThat(blocks -> blocks.size() == 1 && blocks.getFirst().type().equals("table")));
+    }
+
     // ── SSE Token Streaming ───────────────────────────────────────────────────
 
     @Test
@@ -105,7 +131,7 @@ class DocumentAdminAndStreamingControllerTest {
 
         ChatMessage savedMsg = new ChatMessage();
         savedMsg.setId(501L);
-        when(chatService.finalizeStreamingTurn(eq(77L), eq(alice), eq("درود بر شما"), anyList(), anyInt()))
+        when(chatService.finalizeStreamingTurn(eq(77L), eq(alice), eq("درود بر شما"), anyList(), anyInt(), anyList()))
                 .thenReturn(savedMsg);
 
         ChatRequest req = new ChatRequest();
@@ -165,7 +191,7 @@ class DocumentAdminAndStreamingControllerTest {
         }
         String events = mockMvc.perform(asyncDispatch(stream)).andReturn().getResponse().getContentAsString();
         assertThat(events).contains("event:error").doesNotContain("event:done");
-        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq("partial"), anyList(), anyInt());
+        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq("partial"), anyList(), anyInt(), anyList());
 
         when(chatService.sendMessage(alice, 5L, 77L, "hello"))
                 .thenReturn(new ChatService.ChatResult(77L, "hello", "ok"));
@@ -194,7 +220,7 @@ class DocumentAdminAndStreamingControllerTest {
 
         ChatMessage savedMsg = new ChatMessage();
         savedMsg.setId(502L);
-        when(chatService.finalizeStreamingTurn(eq(88L), eq(bob), eq("پاسخ عادی"), anyList(), anyInt()))
+        when(chatService.finalizeStreamingTurn(eq(88L), eq(bob), eq("پاسخ عادی"), anyList(), anyInt(), anyList()))
                 .thenReturn(savedMsg);
 
         ChatRequest req = new ChatRequest();

@@ -8,6 +8,7 @@ import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatCapacity;
+import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
 import com.hnp.privatechatbot.service.QuotaExceededException;
@@ -110,8 +111,10 @@ public class ChatApiController {
 
             log.info("Chat response: user={}, sessionId={}, answerLength={}",
                     principal.getUsername(), result.sessionId(), result.answer().length());
-            return ResponseEntity.ok(ChatResponse.success(
-                    result.sessionId(), result.sessionTitle(), result.answer(), result.citations()));
+            ChatResponse response = ChatResponse.success(
+                    result.sessionId(), result.sessionTitle(), result.answer(), result.citations());
+            response.setBlocks(result.blocks());
+            return ResponseEntity.ok(response);
         } catch (QuotaExceededException e) {
             log.info("Token quota exceeded in chat send: user={}, message={}", principal.getUsername(), e.getMessage());
             return ResponseEntity.status(429).body(ChatResponse.error(e.getMessage()));
@@ -135,6 +138,7 @@ public class ChatApiController {
      *   <li>{@code event: meta} — {@code {"sessionId": 42, "sessionTitle": "..."}}</li>
      *   <li>{@code event: citations} — {@code {"citations": [...]}}</li>
      *   <li>{@code event: token} — {@code {"delta": "..."}} (emitted per streamed chunk)</li>
+     *   <li>{@code event: blocks} — validated ranges, with a final complete snapshot</li>
      *   <li>{@code event: done} — {@code {"sessionId": 42, "messageId": 105}}</li>
      *   <li>{@code event: error} — {@code {"errorMessage": "..."}}</li>
      * </ol>
@@ -223,6 +227,7 @@ public class ChatApiController {
             return;
         }
 
+        RichReply parser = new RichReply(turn.chatBot());
         StringBuilder answer = new StringBuilder();
         boolean failed = false;
         boolean connected = true;
@@ -245,7 +250,10 @@ public class ChatApiController {
                 }
                 String delta = signal.get();
                 answer.append(delta);
-                if (!sendSseEvent(emitter, "token", Map.of("delta", delta))) {
+                // Keep raw tokens for legacy clients and attach ranges once fences close.
+                var closed = parser.feed(delta);
+                if (!sendSseEvent(emitter, "token", Map.of("delta", delta))
+                        || (!closed.isEmpty() && !sendSseEvent(emitter, "blocks", Map.of("blocks", closed)))) {
                     connected = false;
                     break;
                 }
@@ -255,14 +263,17 @@ public class ChatApiController {
             log.error("Model streaming failed for session {}", turn.sessionId(), ex);
         }
 
+        // Persist exactly the validated snapshot shown by the browser, outside the parsing loop.
+        var blocks = parser.finish();
         ChatMessage saved = null;
         if (!answer.isEmpty()) {
             saved = chatService.finalizeStreamingTurn(turn.sessionId(), user, answer.toString(), citations,
-                    ChatService.estimatePromptTokens(turn.history(), turn.userMessage(), rag));
+                    ChatService.estimatePromptTokens(turn.history(), turn.userMessage(), rag), blocks);
         }
         if (!connected) {
             return;
         }
+        if (!blocks.isEmpty()) sendSseEvent(emitter, "blocks", Map.of("blocks", blocks, "complete", true));
         if (failed || answer.isEmpty()) {
             sendSseEvent(emitter, "error", Map.of("errorMessage", "پاسخ مدل کامل دریافت نشد."));
             return;

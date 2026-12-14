@@ -14,6 +14,9 @@
     <title th:text="${selectedBot != null ? selectedBot.name + ' | دستیار هوشمند سازمانی' : 'دستیار هوشمند سازمانی'}">دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
     <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+    <!-- All interactive reply assets ship in the application archive. -->
+    <link rel="stylesheet" th:href="@{/js/vendor/tabulator-tables/tabulator.min.css}">
+    <link rel="stylesheet" th:href="@{/css/rich-reply.css}">
 </head>
 <body class="workspace-body">
 
@@ -219,6 +222,22 @@
                        th:text="${selectedBot.description != null and !selectedBot.description.isBlank() ? selectedBot.description : 'پرسش خود را بنویسید یا با یکی از پیشنهادهای زیر شروع کنید.'}">
                     </p>
                     <div class="starter-chips">
+                        <!-- Each suggestion follows this assistant's server-side output policy. -->
+                        <button th:if="${selectedBot.chartsEnabled}" type="button" class="starter-chip"
+                                data-prompt="با داده‌های نمونهٔ زیر یک نمودار ستونی رسم کن و روند را توضیح بده. تعداد درخواست‌ها در فروردین ۱۲، اردیبهشت ۱۵ و خرداد ۲۰ بوده است."
+                                onclick="fillStarterPrompt(this)">
+                            <i class="bi bi-bar-chart"></i> رسم نمودار نمونه
+                        </button>
+                        <button th:if="${selectedBot.tablesEnabled}" type="button" class="starter-chip"
+                                data-prompt="اطلاعات زیر را در یک جدول تعاملی با عنوان و ستون‌های فارسی مرتب کن. "
+                                onclick="fillStarterPrompt(this)">
+                            <i class="bi bi-table"></i> ساخت جدول تعاملی
+                        </button>
+                        <button th:if="${selectedBot.diagramsEnabled}" type="button" class="starter-chip"
+                                data-prompt="برای این فرایند نمونه یک فلوچارت با برچسب‌های فارسی رسم کن. کارمند درخواست را ثبت می‌کند. مدیر آن را تأیید یا رد می‌کند و نتیجه به کارمند اعلام می‌شود."
+                                onclick="fillStarterPrompt(this)">
+                            <i class="bi bi-diagram-3"></i> ترسیم فلوچارت
+                        </button>
                         <button type="button" class="starter-chip"
                                 data-prompt="لطفاً توانایی‌ها و حوزه‌های تخصصی که می‌توانی در آن‌ها به من کمک کنی را معرفی کن."
                                 onclick="fillStarterPrompt(this)">
@@ -250,6 +269,7 @@
                         <div class="turn-body-col">
                             <div class="turn-bubble"
                                  th:attr="data-role=${msg.role.name()},dir=${msg.role.name() == 'USER' ? 'auto' : null}"
+                                 th:data-blocks="${msg.richBlocks}"
                                  th:text="${msg.content}"></div>
 
                             <!-- Grounded RAG Citations Container (rendered only for roles with CHAT_VIEW_CITATIONS) -->
@@ -344,6 +364,7 @@
 </div>
 
 <script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/rich-reply.js}"></script>
 <script th:inline="javascript">
     const selectedBotId      = /*[[${selectedBot?.id}]]*/ null;
     const selectedBotIcon    = /*[[${selectedBot?.icon ?: 'bi bi-robot'}]]*/ 'bi bi-robot';
@@ -605,6 +626,7 @@
         activeAbortCtrl = new AbortController();
         setStreamingUiState(true);
 
+        assistantUi.blocks = [];
         let fullText = '';
         let renderFrame = null;
 
@@ -612,7 +634,7 @@
             if (renderFrame !== null) return;
             renderFrame = requestAnimationFrame(() => {
                 renderFrame = null;
-                assistantUi.bubble.innerHTML = window.PcbUI.renderMarkdown(fullText, isLive);
+                window.RichReply.render(assistantUi.bubble, fullText, assistantUi.blocks, isLive);
                 scrollToBottom(false);
             });
         };
@@ -697,7 +719,7 @@
             activeAbortCtrl = null;
             setStreamingUiState(false);
             assistantUi.bubble.classList.remove('streaming');
-            assistantUi.bubble.innerHTML = window.PcbUI.renderMarkdown(fullText || 'پاسخی دریافت نشد.', false);
+            window.RichReply.render(assistantUi.bubble, fullText || 'پاسخی دریافت نشد.', assistantUi.blocks, false);
 
             if (fullText) {
                 assistantUi.copyBtn.style.display = '';
@@ -756,6 +778,9 @@
             if (canViewCitations) {
                 populateCitationsBar(assistantUi.citationsBar, payload.citations);
             }
+        } else if (eventName === 'blocks' && Array.isArray(payload.blocks)) {
+            assistantUi.blocks = payload.complete ? payload.blocks : assistantUi.blocks.concat(payload.blocks);
+            onDelta('');
         } else if (eventName === 'token') {
             if (payload.delta) onDelta(payload.delta);
         } else if (eventName === 'error') {
@@ -893,8 +918,7 @@
 
         // Hydrate server-rendered Markdown & RAG citation bars
         document.querySelectorAll('.turn-bubble[data-role="ASSISTANT"]').forEach((bubble) => {
-            const raw = bubble.textContent || '';
-            bubble.innerHTML = window.PcbUI.renderMarkdown(raw, false);
+            window.RichReply.restore(bubble);
         });
         document.querySelectorAll('[data-citations-json]').forEach((bar) => {
             try {
@@ -904,6 +928,18 @@
         });
 
         scrollToBottom(true);
+
+        // Keep the latest reply visible as lazy widgets settle, unless the reader scrolls up.
+        const area = document.getElementById('messagesArea');
+        if (area) {
+            let follow = true;
+            area.addEventListener('scroll', () => {
+                follow = area.scrollHeight - area.scrollTop - area.clientHeight < 80;
+            }, {passive: true});
+            new ResizeObserver(() => {
+                if (follow) scrollToBottom(true);
+            }).observe(document.getElementById('messagesInner'));
+        }
 
         // Live filter for Chatbots sidebar
         const botSearch = document.getElementById('botSearchInput');

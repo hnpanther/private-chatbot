@@ -1,0 +1,84 @@
+/* Self-contained RTL cards inherit the workspace typography and color scheme. */
+.rich-card {
+    margin-block: 1rem;
+    border: 1px solid var(--border, #81979155);
+    border-radius: 1rem;
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+    line-height: 1.65;
+    font-size: .9rem;
+}
+.rich-bar, .rich-tools, .rich-filters {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    flex-wrap: wrap;
+}
+.rich-bar {
+    padding: .8rem 1rem;
+    background: var(--bg-subtle);
+    border-block-end: 1px solid #81979133;
+}
+.rich-bar > i { color: var(--brand); font-size: 1.1rem; }
+.rich-title { flex: 1; min-inline-size: 6rem; }
+.rich-title small { font-weight: 400; color: var(--text-muted); }
+.rich-tools { margin-inline-start: auto; }
+.rich-action, .rich-select, .rich-search {
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border: 1px solid #81979155;
+    border-radius: .6rem;
+    height: 2.25rem;
+    padding-inline: .5rem;
+    font: inherit;
+    font-size: .82rem;
+    max-width: 100%;
+}
+.rich-action { width: 2.25rem; display: grid; place-items: center; }
+.rich-action:hover { background: var(--brand-soft); color: var(--brand); }
+.rich-filters { padding: .7rem; }
+.rich-search { flex: 1; min-width: 8rem; }
+.rich-select { max-width: 11rem; }
+.rich-error { display: block; padding: .75rem; }
+.rich-chart { height: clamp(280px, 42vh, 410px); margin: .5rem; direction: ltr; }
+.rich-frame { display: block; width: 100%; height: 240px; border: 0; }
+.rich-mermaid { padding: 1rem; min-height: 8rem; }
+.rich-card:fullscreen { overflow: auto; border: 0; border-radius: 0; color: var(--text-primary); }
+.rich-card:fullscreen .rich-chart { height: calc(100dvh - 8rem); }
+.rich-card:fullscreen .rich-frame { height: calc(100dvh - 9rem) !important; }
+
+/* Override the bundled grid's fixed desktop palette and pagination chrome. */
+.rich-table .tabulator, .rich-table .tabulator .tabulator-header,
+.rich-table .tabulator .tabulator-header .tabulator-col,
+.rich-table .tabulator .tabulator-footer, .rich-table .tabulator-row {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 0;
+    font: inherit;
+}
+.rich-table .tabulator .tabulator-header .tabulator-col,
+.rich-table .tabulator-row.tabulator-row-even { background: var(--bg-subtle); }
+.rich-table .tabulator .tabulator-header .tabulator-col .tabulator-col-content,
+.rich-table .tabulator-row .tabulator-cell {
+    padding: .65rem .85rem;
+    border: none;
+    border-bottom: 1px solid #81979133;
+}
+.rich-table .tabulator-row .tabulator-cell { white-space: normal; }
+.rich-table .tabulator-row:hover { background: var(--brand-soft); }
+.rich-table .tabulator .tabulator-footer .tabulator-page {
+    color: var(--text-primary);
+    border-color: #81979155;
+    border-radius: .4rem;
+    background: var(--bg-subtle);
+}
+.rich-table .tabulator .tabulator-footer .tabulator-page.active { background: var(--brand); color: var(--bg-surface); }
+.rich-table .tabulator .tabulator-footer .tabulator-paginator { white-space: normal; }
+@media (max-width: 600px) {
+    .rich-bar { padding: .65rem; }
+    .rich-tools { gap: .3rem; }
+    .rich-table .tabulator .tabulator-footer .tabulator-page[data-page="first"],
+    .rich-table .tabulator .tabulator-footer .tabulator-page[data-page="last"] { display: none; }
+    .rich-mermaid { padding: .5rem; }
+}

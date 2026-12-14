@@ -1,6 +1,7 @@
 package com.hnp.privatechatbot.service;
 
 import com.hnp.privatechatbot.dto.RagCitationDto;
+import com.hnp.privatechatbot.dto.ReplyBlock;
 import com.hnp.privatechatbot.entity.*;
 import com.hnp.privatechatbot.repository.*;
 import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
@@ -58,7 +59,12 @@ public class ChatService {
     private int historyLimit = 20;
 
     /** Result record carrying the session identity, LLM reply, and optional RAG source citations. */
-    public record ChatResult(Long sessionId, String sessionTitle, String answer, List<RagCitationDto> citations) {
+    public record ChatResult(Long sessionId, String sessionTitle, String answer, List<RagCitationDto> citations,
+                             List<ReplyBlock> blocks) {
+        public ChatResult(Long sessionId, String sessionTitle, String answer, List<RagCitationDto> citations) {
+            this(sessionId, sessionTitle, answer, citations, List.of());
+        }
+
         public ChatResult(Long sessionId, String sessionTitle, String answer) {
             this(sessionId, sessionTitle, answer, Collections.emptyList());
         }
@@ -202,6 +208,10 @@ public class ChatService {
                 chatbotId, sessionId, user.getUsername(),
                 System.currentTimeMillis() - llmStart, safeAnswer.length());
 
+        RichReply parser = new RichReply(chatBot);
+        parser.feed(safeAnswer);
+        List<ReplyBlock> blocks = parser.finish();
+
         // Commit both messages together only after a successful response. A failed model call
         // must not leave an empty session or a duplicate prompt when a REST client retries.
         return transactions.execute(status -> {
@@ -212,9 +222,9 @@ public class ChatService {
             if ("New conversation".equals(session.getTitle())) {
                 session.setTitle(truncate(userMessage, 60));
             }
-            persistAnswer(session, safeAnswer, citations, estimatePromptTokens(history, userMessage, rag));
+            persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, userMessage, rag));
             List<RagCitationDto> visible = canViewCitations(user) ? citations : List.of();
-            return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible);
+            return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
         });
     }
 
@@ -297,20 +307,22 @@ public class ChatService {
                                              User user,
                                              String fullAnswer,
                                              List<RagCitationDto> citations,
-                                             int estimatedInputTokens) {
+                                             int estimatedInputTokens,
+                                             List<ReplyBlock> blocks) {
         ChatSession session = sessionRepository.findByIdAndUser(sessionId, user)
                 .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
 
-        return persistAnswer(session, fullAnswer, citations, estimatedInputTokens);
+        return persistAnswer(session, fullAnswer, blocks, citations, estimatedInputTokens);
     }
 
     /** Both transports update a managed session and store the same token and citation metadata. */
-    private ChatMessage persistAnswer(ChatSession session, String fullAnswer,
+    private ChatMessage persistAnswer(ChatSession session, String fullAnswer, List<ReplyBlock> blocks,
                                       List<RagCitationDto> citations, int estimatedInputTokens) {
         ChatMessage assistantMsg = new ChatMessage();
         assistantMsg.setSession(session);
         assistantMsg.setRole(ChatMessage.Role.ASSISTANT);
         assistantMsg.setContent(fullAnswer);
+        assistantMsg.setRichBlocks(RichReply.serialize(blocks));
         assistantMsg.setInputTokens(Math.max(1, estimatedInputTokens));
         assistantMsg.setOutputTokens(estimateTokens(fullAnswer));
         assistantMsg.setRagSources(RagCitationDto.toJson(citations));

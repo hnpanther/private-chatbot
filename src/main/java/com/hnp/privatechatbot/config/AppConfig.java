@@ -42,7 +42,7 @@ import java.time.ZoneId;
  *
  * EmbeddingModel is built manually to support two providers (OPENAI_COMPATIBLE / OLLAMA)
  * selected by the AI_EMBEDDING_PROVIDER env var.  The OpenAI path also handles the
- * "apikey <key>" Authorization scheme used by ArvanCloud and similar providers.
+ * "apikey <key>" Authorization scheme used by some OpenAI-compatible APIs.
  */
 @Configuration
 @EnableConfigurationProperties(AuthProperties.class)

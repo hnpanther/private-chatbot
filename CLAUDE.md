@@ -88,7 +88,7 @@ GLOBAL provider chatbots reuse the shared `defaultChatClient` bean from `AppConf
 `ChatClient` is stateless — sharing one instance across all concurrent users is safe.
 
 ### Authorization Header — non-Bearer APIs
-ArvanCloud and similar providers use `Authorization: apikey <key>` instead of `Bearer`.
+Some OpenAI-compatible APIs use `Authorization: apikey <key>` instead of `Bearer`.
 Store the full prefixed value in the `llmApiKey` field: e.g. `apikey 283de96a-...`.
 The OkHttp interceptor in `LlmService.buildOpenAiClient()` detects the prefix and sets the header correctly.
 Same logic applies to the embedding client in `AppConfig.embeddingModel()`.
@@ -224,7 +224,7 @@ src/test/java/com/hnp/privatechatbot/
 | `DB_USERNAME`          | `postgres`                                       | DB username |
 | `DB_PASSWORD`          | `postgres`                                       | DB password |
 | `AI_BASE_URL`          | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** SDK appends `/chat/completions` automatically. |
-| `AI_API_KEY`           | `changeme`                                       | Global chat API key. Prefix `apikey ` for ArvanCloud: `apikey 283de96a-...` |
+| `AI_API_KEY`           | `changeme`                                       | Global chat API key. Use `apikey <key>` only if required by the OpenAI-compatible API. |
 | `AI_CHAT_MODEL`        | *(none — must set)*                              | Chat model name as returned by the provider |
 | `AI_MAX_TOKENS`        | `3000`                                           | Max completion tokens per response |
 | `AI_TEMPERATURE`       | `0.7`                                            | Sampling temperature (0=deterministic, 1=creative) |

@@ -132,6 +132,9 @@
                                             th:data-icon="${b.icon}"
                                             th:data-ragfilterkey="${b.ragFilterKey}"
                                             th:data-ragenabled="${b.ragEnabled}"
+                                            th:data-charts="${b.chartsEnabled}"
+                                            th:data-tables="${b.tablesEnabled}"
+                                            th:data-diagrams="${b.diagramsEnabled}"
                                             th:data-thinkingenabled="${b.thinkingEnabled}"
                                             th:data-departmentid="${b.department.id}"
                                             th:data-llmprovider="${b.llmProvider != null ? b.llmProvider.name() : 'GLOBAL'}"
@@ -237,7 +240,7 @@
                     </label>
                     <select class="pcb-select" name="llmProvider" id="llmProviderSelect" onchange="toggleLlmFields(this)">
                         <option value="GLOBAL">تنظیمات سراسری سیستم (Global)</option>
-                        <option value="OPENAI_COMPATIBLE">سرویس اختصاصی سازگار با OpenAI / vLLM / آروان‌کلاد</option>
+                        <option value="OPENAI_COMPATIBLE">سرویس اختصاصی سازگار با OpenAI</option>
                         <option value="OLLAMA">سرور محلی Ollama</option>
                     </select>
                 </div>
@@ -254,7 +257,7 @@
                             <label class="pcb-label" for="botLlmApiKey">کلید دسترسی (API Key)</label>
                             <input type="password" class="pcb-input mono" dir="ltr" name="llmApiKey" id="botLlmApiKey"
                                    placeholder="خالی = حفظ کلید قبلی">
-                            <span class="pcb-hint">برای آروان‌کلاد با پیشوند <code>apikey &lt;key&gt;</code> وارد شود.</span>
+                            <span class="pcb-hint">در صورت نیاز با پیشوند <code>apikey &lt;key&gt;</code> وارد شود.</span>
                         </div>
                         <div class="pcb-field" style="margin-bottom:0;">
                             <label class="pcb-label" for="botLlmModel">نام مدل (Model Name)</label>
@@ -272,7 +275,7 @@
 
                 <!-- Latency & Capability Controls -->
                 <div style="padding:0.8rem 0.95rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-subtle);">
-                    <div style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:0.35rem;">کنترل سرعت، پایگاه دانش و استدلال</div>
+                    <div style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:0.35rem;">قابلیت‌های دستیار و نوع نمایش پاسخ</div>
 
                     <label class="pcb-switch-row" for="botRagEnabled">
                         <input type="checkbox" name="ragEnabled" value="true" id="botRagEnabled" checked>
@@ -280,6 +283,21 @@
                         <span style="font-size:0.85rem;">جستجوی پایگاه دانش (RAG) قبل از ارسال پیام انجام شود</span>
                     </label>
 
+                    <label class="pcb-switch-row" for="botChartsEnabled">
+                        <input type="checkbox" name="chartsEnabled" value="true" id="botChartsEnabled" checked>
+                        <input type="hidden" name="_chartsEnabled" value="on">
+                        <span>نمودارهای تعاملی</span>
+                    </label>
+                    <label class="pcb-switch-row" for="botTablesEnabled">
+                        <input type="checkbox" name="tablesEnabled" value="true" id="botTablesEnabled" checked>
+                        <input type="hidden" name="_tablesEnabled" value="on">
+                        <span>جدول‌های تعاملی</span>
+                    </label>
+                    <label class="pcb-switch-row" for="botDiagramsEnabled">
+                        <input type="checkbox" name="diagramsEnabled" value="true" id="botDiagramsEnabled" checked>
+                        <input type="hidden" name="_diagramsEnabled" value="on">
+                        <span>فلوچارت و دیاگرام</span>
+                    </label>
                     <label class="pcb-switch-row" for="botThinkingEnabled">
                         <input type="checkbox" name="thinkingEnabled" value="true" id="botThinkingEnabled" checked>
                         <input type="hidden" name="_thinkingEnabled" value="on">
@@ -334,6 +352,9 @@
         document.getElementById('botLlmMaxTokens').value = '';
         document.getElementById('botRagEnabled').checked = true;
         document.getElementById('botThinkingEnabled').checked = true;
+        document.getElementById('botDiagramsEnabled').checked = true;
+        document.getElementById('botTablesEnabled').checked = true;
+        document.getElementById('botChartsEnabled').checked = true;
         document.getElementById('botActive').checked = true;
         updateBotIconPreview('');
         toggleLlmFields(document.getElementById('llmProviderSelect'));
@@ -358,6 +379,9 @@
         document.getElementById('botLlmMaxTokens').value    = btn.dataset.llmmaxtokens || '';
         document.getElementById('botRagEnabled').checked    = btn.dataset.ragenabled !== 'false';
         document.getElementById('botThinkingEnabled').checked = btn.dataset.thinkingenabled !== 'false';
+        document.getElementById('botDiagramsEnabled').checked = btn.dataset.diagrams !== 'false';
+        document.getElementById('botTablesEnabled').checked = btn.dataset.tables !== 'false';
+        document.getElementById('botChartsEnabled').checked = btn.dataset.charts !== 'false';
         document.getElementById('botActive').checked        = btn.dataset.active === 'true';
 
         updateBotIconPreview(btn.dataset.icon || '');

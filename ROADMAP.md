@@ -20,7 +20,7 @@
 Currently, chat responses use synchronous request/response calls (`ChatClient.call()`), holding the connection open until the entire reasoning block and final answer are generated. Phase 1 transitions chat generation to real-time streaming.
 
 ### 1.1. Backend Streaming Pipeline (Spring AI + SSE)
-- Switch `LlmService` from `.call().content()` to reactive token streaming via Spring AI's `.stream().content()` (`Flux<String>`), supporting **Ollama**, **vLLM / local OpenAI-compatible servers**, and **ArvanCloud / OpenAI-compatible APIs** uniformly.
+- Switch `LlmService` from `.call().content()` to reactive token streaming via Spring AI's `.stream().content()` (`Flux<String>`), supporting **Ollama**, **vLLM / local OpenAI-compatible servers**, and **OpenAI-compatible APIs** uniformly.
 - Add a streaming endpoint in `ChatApiController` (`POST /api/chat/stream` producing `text/event-stream` via `SseEmitter`) that:
   1. Verifies department access and persists the incoming user turn immediately.
   2. Emits session metadata (`sessionId`, `sessionTitle`) as the opening SSE event.
