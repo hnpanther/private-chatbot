@@ -55,21 +55,30 @@
 
     // ── 2. Dialogs, Dropdowns & Toasts ───────────────────────────────────────
 
+    const dialogTriggers = new WeakMap();
+    const dialogControls = 'button:enabled, a[href], input:enabled:not([type="hidden"]), select:enabled, textarea:enabled';
+
+    /** Move focus into the modal and remember the origin for keyboard navigation. */
     function openDialog(dialogId) {
         const backdrop = document.getElementById(dialogId);
-        if (!backdrop) return;
+        if (!backdrop || backdrop.classList.contains('open')) return;
+        const previous = document.querySelector('.pcb-dialog-backdrop.open');
+        if (previous) closeDialog(previous);
+        dialogTriggers.set(backdrop, document.activeElement);
         backdrop.classList.add('open');
-        const firstInput = backdrop.querySelector('input:not([type="hidden"]):not([disabled]), select, textarea');
-        if (firstInput) {
-            setTimeout(() => firstInput.focus(), 40);
-        }
+        backdrop.setAttribute('aria-hidden', 'false');
+        const field = backdrop.querySelector('input:enabled:not([type="hidden"]), select:enabled, textarea:enabled');
+        (field || backdrop.querySelector(dialogControls))?.focus();
     }
 
+    /** Restore focus before hiding the modal from assistive technology. */
     function closeDialog(dialogId) {
         const backdrop = typeof dialogId === 'string' ? document.getElementById(dialogId) : dialogId;
-        if (backdrop) {
-            backdrop.classList.remove('open');
-        }
+        if (!backdrop) return;
+        backdrop.classList.remove('open');
+        dialogTriggers.get(backdrop)?.focus();
+        dialogTriggers.delete(backdrop);
+        backdrop.setAttribute('aria-hidden', 'true');
     }
 
     function toast(message, type) {
@@ -502,6 +511,27 @@
             btn.addEventListener('click', () => closeDialog(btn.closest('.pcb-dialog-backdrop')));
         });
         document.querySelectorAll('.pcb-dialog-backdrop').forEach((backdrop) => {
+            const panel = backdrop.querySelector('.pcb-dialog');
+            panel?.setAttribute('role', 'dialog');
+            panel?.setAttribute('aria-modal', 'true');
+            const title = panel?.querySelector('.pcb-dialog-title');
+            if (title) {
+                if (!title.id) title.id = backdrop.id + '-title';
+                panel.setAttribute('aria-labelledby', title.id);
+            }
+            // Recompute the visible controls after conditional fields or search results change.
+            backdrop.addEventListener('keydown', (event) => {
+                if (event.key !== 'Tab') return;
+                const visible = Array.from(backdrop.querySelectorAll(dialogControls))
+                    .filter(control => control.getClientRects().length > 0);
+                const first = visible.at(0);
+                const last = visible.at(-1);
+                const boundary = event.shiftKey ? first : last;
+                if (boundary && document.activeElement === boundary) {
+                    event.preventDefault();
+                    (event.shiftKey ? last : first).focus();
+                }
+            });
             backdrop.addEventListener('click', (e) => {
                 if (e.target === backdrop) {
                     closeDialog(backdrop);

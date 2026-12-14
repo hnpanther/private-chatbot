@@ -73,6 +73,8 @@ class ChatAndAuthControllerTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get("/webjars/bootstrap/5.3.9/dist/js/bootstrap.bundle.min.js"))
                 .andExpect(status().isOk());
+        mockMvc.perform(get("/fonts/vazirmatn/Vazirmatn-Variable.woff2"))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/css/style.css"))
                 .andExpect(status().isOk());
         mockMvc.perform(get("/js/app.js"))

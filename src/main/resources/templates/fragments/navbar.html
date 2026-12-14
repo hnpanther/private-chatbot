@@ -8,6 +8,12 @@
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org"
       xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head>
+    <!-- Load the same local assets on public and authenticated pages. -->
+    <th:block th:fragment="styles">
+        <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
+        <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
+        <link rel="stylesheet" th:href="@{/css/style.css}">
+    </th:block>
     <script th:fragment="themeInit">
         (function () {
             try {
@@ -30,11 +36,11 @@
             <a class="brand-link" th:href="@{/chat}"
                data-cmd-nav data-cmd-label="محیط گفتگو" data-cmd-sub="صفحه اصلی چت‌بات‌ها" data-cmd-icon="bi bi-chat-square-dots">
                 <span class="brand-logo">
-                    <i class="bi bi-stars"></i>
+                    <i class="bi bi-intersect"></i>
                 </span>
                 <span class="brand-titles">
                     <span class="brand-title-main">دستیار هوشمند سازمانی</span>
-                    <span class="brand-title-sub">فضای کاری خصوصی و پایگاه دانش RAG</span>
+                    <span class="brand-title-sub">فضای کار و دانش سازمان</span>
                 </span>
             </a>
 
@@ -110,7 +116,7 @@
 
     <!-- Global Ctrl+K Command Palette Dialog -->
     <div class="pcb-dialog-backdrop" id="cmdPaletteDialog" aria-hidden="true">
-        <div class="pcb-dialog">
+        <div class="pcb-dialog" aria-label="جستجوی سریع">
             <div class="pcb-dialog-header" style="padding:0.75rem 1rem;">
                 <div class="search-box" style="flex:1;">
                     <i class="bi bi-search"></i>
@@ -127,7 +133,7 @@
 
 <!-- ==================== Permission-Aware Admin Navigation Sidebar ==================== -->
 <aside th:fragment="adminSidebar(activeTab)" class="admin-sidebar-card">
-    <div class="admin-sidebar-heading">ماژول‌های مدیریتی</div>
+    <div class="admin-sidebar-heading">مدیریت فضای کار</div>
 
     <a th:href="@{/admin}"
        th:classappend="${activeTab == 'dashboard'} ? 'active' : ''"

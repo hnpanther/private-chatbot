@@ -53,7 +53,7 @@ docker run -d \
   -e POSTGRES_DB=chatbot_db \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
-  -p 5432:5432 \
+  -p 5433:5432 \
   pgvector/pgvector:0.8.7-pg18-trixie
 ```
 
@@ -83,6 +83,14 @@ Or on Windows:
 mvnw.cmd spring-boot:run
 ```
 
+#### Database migrations
+
+On startup Flyway applies the SQL in `src/main/resources/db/migration/common` and, on PostgreSQL, `db/migration/postgresql`. Hibernate then validates the entity mappings. Use a new versioned migration for subsequent schema changes. H2 tests run the same relational migration.
+
+- **New database:** Use the PostgreSQL image with pgvector installed. The migration account needs permission to create tables and indexes. A database administrator can preinstall the `vector` extension if the application account cannot install it.
+- **Existing Hibernate-managed database:** Back up the database and compare its relational tables, constraints and identity columns with `common/V1__relational_schema.sql`. Resolve differences first. For a database that matches V1, set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for the first startup only. This records V1 as the baseline. V2 adopts the existing vector table and index, checks the embedding width and preserves its rows. Remove the override after this startup. An empty database should use the defaults.
+- **Embedding width:** Set `PGVECTOR_DIMENSIONS` before the first migration. Changing the width of an existing store requires a separate migration and re-embedding its documents.
+
 ### 4. Log in
 
 Open `http://localhost:8081/login`
@@ -95,7 +103,7 @@ Default credentials (change immediately in production):
 
 | Variable                | Default                                          | Description |
 |-------------------------|--------------------------------------------------|-------------|
-| `DB_URL`                | `jdbc:postgresql://localhost:5432/chatbot_db`    | PostgreSQL JDBC URL |
+| `DB_URL`                | `jdbc:postgresql://localhost:5433/chatbot_db`    | PostgreSQL JDBC URL |
 | `DB_USERNAME`           | `postgres`                                       | Database username |
 | `DB_PASSWORD`           | `postgres`                                       | Database password |
 | `AI_BASE_URL`           | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** The SDK appends `/chat/completions` automatically. Example: `https://api.arvancloud.ir/ai/v1` |
@@ -1277,11 +1285,7 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
 
 Bootstrap CSS/JS and Bootstrap Icons are bundled as Maven WebJars — no internet connection is needed at runtime. WebJar resources are served at `/webjars/**` by Spring Boot automatically.
 
-The Vazirmatn font is loaded from the system font stack (`Tahoma`, `Segoe UI`, `Arial` as fallbacks). If you want to use Vazirmatn in an offline environment:
-
-1. Download the Vazirmatn woff2 files from the Vazirmatn GitHub releases.
-2. Place them in `src/main/resources/static/fonts/`.
-3. Add a `@font-face` rule to `static/css/style.css` pointing to `/fonts/Vazirmatn.woff2`.
+Spring Boot serves the bundled Vazirmatn variable font from `/fonts/vazirmatn/Vazirmatn-Variable.woff2`. Its SIL Open Font License is included alongside the font.
 
 ## Active Directory & Authentication
 

@@ -13,8 +13,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title th:text="${selectedBot != null ? selectedBot.name + ' | دستیار هوشمند سازمانی' : 'دستیار هوشمند سازمانی'}">دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
-    <link rel="stylesheet" th:href="@{/css/style.css}">
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
 </head>
 <body class="workspace-body">
 
@@ -23,22 +22,27 @@
 <!-- Mobile Drawer Backdrop -->
 <div id="mobileBackdrop" class="ws-mobile-backdrop" onclick="closeMobileDrawers()"></div>
 
-<div class="workspace-shell">
+<div class="workspace-shell" th:classappend="${selectedBot == null} ? 'directory-view'">
 
     <!-- ==================== Panel 1: Chatbots Directory ==================== -->
-    <aside id="chatbotSidebar" class="ws-bots-panel">
+    <aside id="chatbotSidebar" class="ws-bots-panel" th:role="${selectedBot == null ? 'main' : 'complementary'}">
+        <header th:if="${selectedBot == null}" class="directory-heading">
+            <span class="directory-mark" aria-hidden="true"><i class="bi bi-intersect"></i></span>
+            <h1>فضای گفتگوی سازمان</h1>
+            <p>برای شروع گفتگو، دستیار واحد خود را انتخاب کنید.</p>
+        </header>
         <div class="ws-panel-header">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.55rem;">
                 <span style="font-weight:700;font-size:0.86rem;display:flex;align-items:center;gap:0.4rem;">
                     <i class="bi bi-robot" style="color:var(--brand);"></i>
-                    <span>چت‌بات‌های در دسترس</span>
+                    <span>دستیارهای در دسترس</span>
                 </span>
                 <span class="pcb-badge pcb-badge-brand" th:text="${chatBots != null ? chatBots.size() : 0}">0</span>
             </div>
             <div class="search-box" th:if="${chatBots != null and !chatBots.isEmpty()}">
                 <i class="bi bi-search"></i>
                 <input type="text" id="botSearchInput" class="pcb-input" style="padding-top:0.36rem;padding-bottom:0.36rem;font-size:0.8rem;"
-                       placeholder="فیلتر چت‌بات یا واحد...">
+                       aria-label="جستجوی دستیار یا واحد" placeholder="جستجوی دستیار یا واحد…">
             </div>
         </div>
 
@@ -48,6 +52,7 @@
                 <small>هیچ چت‌بات فعالی برای واحد سازمانی شما تعریف نشده است.</small>
             </div>
 
+            <p id="botSearchEmpty" class="directory-empty" hidden role="status">دستیاری با این نام یا واحد پیدا نشد.</p>
             <div th:each="bot : ${chatBots}" class="bot-list-entry">
                 <a th:href="@{/chat/{id}(id=${bot.id})}"
                    th:classappend="${selectedBot != null and selectedBot.id == bot.id} ? 'active' : ''"
@@ -71,23 +76,6 @@
             </div>
         </div>
     </aside>
-
-    <!-- ==================== Landing Empty State (No Bot Selected) ==================== -->
-    <main th:if="${selectedBot == null}" class="ws-chat-main" style="justify-content:center;">
-        <div class="empty-hero">
-            <div class="empty-hero-icon">
-                <i class="bi bi-chat-square-quote"></i>
-            </div>
-            <h2 style="margin:0 0 0.35rem 0;font-size:1.18rem;font-weight:800;">به فضای گفتگوی هوشمند سازمانی خوش آمدید</h2>
-            <p style="margin:0 0 1.2rem 0;max-width:440px;font-size:0.86rem;color:var(--text-muted);">
-                یکی از دستیارهای تخصصی واحد خود را از ستون سمت راست انتخاب کنید یا با کلیدهای <kbd class="kbd-badge">Ctrl K</kbd> در مکالمات قبلی جستجو نمایید.
-            </p>
-            <button type="button" class="pcb-btn pcb-btn-primary mobile-only" onclick="toggleDrawer('chatbotSidebar')">
-                <i class="bi bi-robot"></i>
-                <span>مشاهده فهرست چت‌بات‌ها</span>
-            </button>
-        </div>
-    </main>
 
     <!-- ==================== Panel 2: Conversation History Sidebar ==================== -->
     <aside th:if="${selectedBot != null}" id="sessionSidebar" class="ws-sessions-panel">
@@ -163,7 +151,7 @@
     </aside>
 
     <!-- ==================== Panel 3: Active Chat Stream & Composer ==================== -->
-    <section th:if="${selectedBot != null}" class="ws-chat-main">
+    <main th:if="${selectedBot != null}" class="ws-chat-main">
 
         <!-- Chat Header -->
         <header class="ws-chat-header">
@@ -228,7 +216,7 @@
                     </div>
                     <h2 style="margin:0 0 0.3rem 0;font-size:1.12rem;font-weight:800;" th:text="${selectedBot.name}"></h2>
                     <p style="margin:0;max-width:460px;font-size:0.84rem;color:var(--text-muted);"
-                       th:text="${selectedBot.description != null and !selectedBot.description.isBlank() ? selectedBot.description : 'سوال خود را بپرسید تا پاسخ به صورت زنده (استریم کلمه‌به‌کلمه) و مستند به پایگاه دانش واحد تولید شود.'}">
+                       th:text="${selectedBot.description != null and !selectedBot.description.isBlank() ? selectedBot.description : 'پرسش خود را بنویسید یا با یکی از پیشنهادهای زیر شروع کنید.'}">
                     </p>
                     <div class="starter-chips">
                         <button type="button" class="starter-chip"
@@ -299,7 +287,7 @@
             <div class="ws-composer-inner">
                 <div class="composer-card">
                     <div class="composer-row">
-                        <textarea class="composer-input" id="userInput" rows="1" dir="auto"
+                        <textarea class="composer-input" id="userInput" aria-label="متن پیام" rows="1" dir="auto"
                                   placeholder="پیام خود را بنویسید..."></textarea>
                         <button class="send-stop-btn" id="sendStopBtn" type="button" title="ارسال پیام">
                             <i class="bi bi-send-fill" id="sendStopIcon"></i>
@@ -329,7 +317,7 @@
             </div>
         </footer>
 
-    </section>
+    </main>
 </div>
 
 <!-- Inline Session Rename Dialog -->
@@ -907,9 +895,13 @@
         if (botSearch) {
             botSearch.addEventListener('input', () => {
                 const q = botSearch.value.trim().toLowerCase();
-                document.querySelectorAll('#chatbotListContainer .bot-list-entry').forEach((entry) => {
-                    entry.style.display = !q || entry.textContent.toLowerCase().includes(q) ? '' : 'none';
+                const entries = document.querySelectorAll('#chatbotListContainer .bot-list-entry');
+                let matches = 0;
+                entries.forEach((entry) => {
+                    entry.hidden = !entry.textContent.toLowerCase().includes(q);
+                    if (!entry.hidden) matches++;
                 });
+                document.getElementById('botSearchEmpty').hidden = matches > 0;
             });
         }
 

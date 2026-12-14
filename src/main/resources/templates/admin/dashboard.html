@@ -10,8 +10,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>داشبورد مدیریت | دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
-    <link rel="stylesheet" th:href="@{/css/style.css}">
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
 </head>
 <body>
 
@@ -25,9 +24,9 @@
             <div>
                 <h1 class="page-title">
                     <i class="bi bi-grid-1x2" style="color:var(--brand);"></i>
-                    <span>داشبورد مدیریت و تحلیل سامانه</span>
+                    <span>نمای کلی سازمان</span>
                 </h1>
-                <p class="page-subtitle">نمای کلی کاربران، چت‌بات‌ها، اسناد پایگاه دانش RAG و مصرف توکن مدل‌ها</p>
+                <p class="page-subtitle">وضعیت فضای کار، فعالیت گفتگوها و مصرف مدل‌ها</p>
             </div>
             <a th:href="@{/chat}" class="pcb-btn">
                 <i class="bi bi-chat-dots"></i>
@@ -35,7 +34,8 @@
             </a>
         </div>
 
-        <!-- Primary Entity & Analytics Counters -->
+        <!-- Group inventory separately from conversation activity. -->
+        <h2 class="overview-heading">منابع سازمان</h2>
         <div class="stats-grid">
             <div class="stat-tile">
                 <div class="stat-tile-icon" style="background:var(--brand-soft);color:var(--brand);">
@@ -77,6 +77,10 @@
                 </div>
             </div>
 
+        </div>
+
+        <h2 class="overview-heading">فعالیت و مصرف</h2>
+        <div class="stats-grid">
             <div class="stat-tile">
                 <div class="stat-tile-icon" style="background:var(--danger-soft);color:var(--danger);">
                     <i class="bi bi-collection-fill"></i>
@@ -118,64 +122,18 @@
             </div>
         </div>
 
-        <!-- Quick Module Cards -->
-        <h2 style="font-size:0.92rem;font-weight:700;color:var(--text-muted);margin:0 0 0.8rem 0;">ماژول‌های عملیاتی</h2>
-        <div class="action-cards-grid">
-            <div class="pcb-card" style="padding:1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:1rem;">
-                <div>
-                    <div class="stat-tile-icon" style="background:var(--warning-soft);color:var(--warning);margin-bottom:0.85rem;">
-                        <i class="bi bi-database-up"></i>
-                    </div>
-                    <h3 style="margin:0 0 0.35rem 0;font-size:0.98rem;">پایگاه دانش و بارگذاری اسناد (RAG)</h3>
-                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
-                        بارگذاری فایل‌های PDF، Word، Excel، متن و تصاویر اسکن‌شده در پوشه محلی <code>data/</code>، استخراج متن با Apache Tika و اختصاص به چت‌بات‌های دلخواه.
-                    </p>
-                </div>
-                <div>
-                    <a th:href="@{/admin/documents}" class="pcb-btn pcb-btn-primary pcb-btn-sm">
-                        <span>مدیریت اسناد RAG</span>
-                        <i class="bi bi-arrow-left"></i>
-                    </a>
-                </div>
-            </div>
-
-            <div class="pcb-card" style="padding:1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:1rem;">
-                <div>
-                    <div class="stat-tile-icon" style="background:var(--info-soft);color:var(--info);margin-bottom:0.85rem;">
-                        <i class="bi bi-cpu"></i>
-                    </div>
-                    <h3 style="margin:0 0 0.35rem 0;font-size:0.98rem;">پیکربندی چت‌بات‌ها و مدل‌ها</h3>
-                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
-                        تنظیم System Prompt، اتصال به Ollama یا vLLM / OpenAI، کنترل فعال‌سازی RAG و کلید استدلال (Thinking) به ازای هر دستیار.
-                    </p>
-                </div>
-                <div>
-                    <a th:href="@{/admin/chatbots}" class="pcb-btn pcb-btn-sm">
-                        <span>مدیریت چت‌بات‌ها</span>
-                        <i class="bi bi-arrow-left"></i>
-                    </a>
-                </div>
-            </div>
-
-            <div class="pcb-card" sec:authorize="hasRole('ADMIN')"
-                 style="padding:1.25rem;display:flex;flex-direction:column;justify-content:space-between;gap:1rem;">
-                <div>
-                    <div class="stat-tile-icon" style="background:var(--brand-soft);color:var(--brand);margin-bottom:0.85rem;">
-                        <i class="bi bi-person-gear"></i>
-                    </div>
-                    <h3 style="margin:0 0 0.35rem 0;font-size:0.98rem;">مدیریت کاربران و Active Directory</h3>
-                    <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
-                        ایجاد حساب‌های کاربری، تعیین شیوه ورود (داخلی یا LDAPS)، تخصیص نقش مدیر واحد (<code>DEPT_ADMIN</code>) و باز کردن قفل موقت.
-                    </p>
-                </div>
-                <div>
-                    <a th:href="@{/admin/users}" class="pcb-btn pcb-btn-sm">
-                        <span>مدیریت کاربران</span>
-                        <i class="bi bi-arrow-left"></i>
-                    </a>
-                </div>
-            </div>
-        </div>
+        <!-- Only present shortcuts that the current account can open. -->
+        <nav class="overview-actions" aria-label="دسترسی سریع مدیریت">
+            <a sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS')" th:href="@{/admin/documents}">
+                <i class="bi bi-folder2-open"></i><span>مدیریت پایگاه دانش</span><i class="bi bi-arrow-left"></i>
+            </a>
+            <a sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS')" th:href="@{/admin/chatbots}">
+                <i class="bi bi-robot"></i><span>پیکربندی دستیارها</span><i class="bi bi-arrow-left"></i>
+            </a>
+            <a sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_USERS')" th:href="@{/admin/users}">
+                <i class="bi bi-people"></i><span>مدیریت کاربران</span><i class="bi bi-arrow-left"></i>
+            </a>
+        </nav>
     </main>
 </div>
 

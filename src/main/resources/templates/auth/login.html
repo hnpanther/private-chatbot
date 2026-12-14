@@ -9,8 +9,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ورود به سامانه | دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
-    <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
-    <link rel="stylesheet" th:href="@{/css/style.css}">
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
 </head>
 <body>
 
@@ -23,16 +22,15 @@
         </button>
     </div>
 
-    <div class="login-box">
-        <div style="text-align:center;margin-bottom:1.6rem;">
-            <div class="brand-logo" style="width:56px;height:56px;border-radius:1rem;font-size:1.75rem;margin-bottom:0.85rem;">
-                <i class="bi bi-stars"></i>
-            </div>
-            <h1 style="margin:0 0 0.25rem 0;font-size:1.25rem;font-weight:800;">دستیار هوشمند سازمانی</h1>
-            <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">
-                جهت دسترسی به چت‌بات‌های تخصصی و پایگاه دانش واحد خود وارد شوید
-            </p>
-        </div>
+    <main class="signin-layout">
+        <section class="signin-brand" aria-label="دستیار هوشمند سازمانی">
+            <i class="bi bi-intersect signin-mark" aria-hidden="true"></i>
+            <div class="signin-art" aria-hidden="true"><i class="bi bi-chat-square-text"></i><i class="bi bi-chat-square-dots"></i></div>
+            <div><h2>دستیار هوشمند سازمانی</h2><p>گفتگو با دستیارهای تخصصی و دسترسی به دانش واحد شما</p></div>
+        </section>
+        <section class="login-box">
+            <h1>ورود به فضای کار</h1>
+            <p class="signin-intro">با حساب کاربری سازمان خود وارد شوید.</p>
 
         <!-- Feedback Alerts -->
         <div th:if="${lockedMsg}" class="pcb-alert pcb-alert-warning" role="alert">
@@ -65,7 +63,7 @@
                 <label for="username" class="pcb-label">نام کاربری</label>
                 <div class="pcb-input-group">
                     <span class="pcb-input-addon"><i class="bi bi-person"></i></span>
-                    <input type="text" class="pcb-input mono" dir="ltr" style="text-align:right;"
+                    <input type="text" class="pcb-input" dir="ltr" style="text-align:right;"
                            id="username" name="username"
                            placeholder="نام کاربری سازمانی" autocomplete="username" autofocus required>
                 </div>
@@ -75,7 +73,7 @@
                 <label for="password" class="pcb-label">رمز عبور</label>
                 <div class="pcb-input-group">
                     <span class="pcb-input-addon"><i class="bi bi-shield-lock"></i></span>
-                    <input type="password" class="pcb-input mono" dir="ltr" style="text-align:right;"
+                    <input type="password" class="pcb-input" dir="ltr" style="text-align:right;"
                            id="password" name="password"
                            placeholder="••••••••" autocomplete="current-password" required>
                     <button type="button" class="pcb-input-addon" id="togglePasswordBtn"
@@ -92,13 +90,8 @@
             </button>
         </form>
 
-        <div style="text-align:center;margin-top:1.35rem;padding-top:1rem;border-top:1px solid var(--border-subtle);">
-            <span style="font-size:0.75rem;color:var(--text-muted);display:inline-flex;align-items:center;gap:0.35rem;">
-                <i class="bi bi-shield-check" style="color:var(--success);"></i>
-                <span>شبکه خصوصی درون‌سازمانی (۱۰۰٪ آفلاین و ایزوله)</span>
-            </span>
-        </div>
-    </div>
+        </section>
+    </main>
 </div>
 
 <script th:src="@{/js/app.js}"></script>
