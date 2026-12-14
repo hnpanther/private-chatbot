@@ -16,6 +16,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -31,7 +32,7 @@ import static org.mockito.Mockito.*;
 
 /**
  * Unit tests verifying Phase 1 &amp; Phase 2 capabilities in {@link LlmService}:
- * per-chatbot RAG skip toggle, Thinking ({@code /no_think}) control, token streaming,
+ * per-chatbot RAG skip toggle, native thinking control, token streaming,
  * scoped in-app document visibility, and grounded {@code RagCitationDto} extraction.
  */
 @ExtendWith(MockitoExtension.class)
@@ -110,7 +111,7 @@ class LlmServiceStreamingAndScopedRagTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void streamChat_emitsTokenDeltasAndInjectsNoThinkForQwen3OnlyWhenThinkingDisabled() {
+    void streamChat_preservesUserTextAndSetsGlobalQwenOptions() {
         ChatBot bot = new ChatBot();
         bot.setId(1L);
         bot.setLlmProvider(ChatBot.LlmProvider.GLOBAL);
@@ -120,10 +121,11 @@ class LlmServiceStreamingAndScopedRagTest {
         prevAssistantWithThink.setRole(ChatMessage.Role.ASSISTANT);
         prevAssistantWithThink.setContent("<think>طولانی...</think>پاسخ کوتاه قبلی");
 
-        // 1. Qwen3 family model -> appends /no_think switch
+        // 1. Global Qwen requests use provider options and preserve the original question.
         ReflectionTestUtils.setField(llmService, "globalModel", "Qwen/Qwen3-4B-AWQ");
         ArgumentCaptor<List<Message>> msgCaptor = ArgumentCaptor.forClass(List.class);
-        when(defaultChatClient.prompt().messages(msgCaptor.capture()).stream().chatResponse())
+        when(defaultChatClient.prompt().messages(msgCaptor.capture())
+                .options(any(OpenAiChatOptions.Builder.class)).stream().chatResponse())
                 .thenReturn(Flux.just("سلام", " ", "کاربر").map(this::chunk));
 
         List<String> tokens = llmService.streamChat(
@@ -134,7 +136,7 @@ class LlmServiceStreamingAndScopedRagTest {
         assertThat(tokens).containsExactly("سلام", " ", "کاربر");
         List<Message> sentQwen = msgCaptor.getValue();
         assertThat(sentQwen.get(1).getText()).isEqualTo("پاسخ کوتاه قبلی");
-        assertThat(sentQwen.get(2).getText()).endsWith("/no_think");
+        assertThat(sentQwen.get(2).getText()).isEqualTo("سوال جدید");
 
         // 2. Non-Qwen3 model (e.g. Gemma 3 on vLLM) with blank systemPrompt -> no synthetic English SystemMessage,
         //    orphaned unanswered USER turns in history dropped, and no /no_think suffix appended
@@ -143,6 +145,8 @@ class LlmServiceStreamingAndScopedRagTest {
         orphanedFailedUserTurn.setRole(ChatMessage.Role.USER);
         orphanedFailedUserTurn.setContent("پیام خطاخورده قبلی");
 
+        when(defaultChatClient.prompt().messages(msgCaptor.capture()).stream().chatResponse())
+                .thenReturn(Flux.just(chunk("ok")));
         llmService.streamChat(
                         bot, List.of(prevAssistantWithThink, orphanedFailedUserTurn), "سوال جدید",
                         LlmService.RagRetrievalResult.empty(), false)

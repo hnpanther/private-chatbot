@@ -15,6 +15,7 @@ import java.util.EnumSet;
  * @param source     human-readable source document filename (e.g., {@code "hr-policy.pdf"})
  * @param location   unit/page/chunk label (e.g., {@code "Page 4"} or {@code "Chunk 2"})
  * @param snippet    short excerpt from the matched chunk shown in the expandable citation preview
+ * @param semanticScore highest cosine similarity among selected chunks at this location
  * @param methods    retrieval paths for this citation, omitted for legacy replies and non-admins
  * @param documentId database ID of the {@code KnowledgeDocument} if uploaded in-app, or null for external chunks
  */
@@ -23,7 +24,8 @@ public record RagCitationDto(
         String location,
         String snippet,
         Long documentId,
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) Set<Method> methods
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) Set<Method> methods,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Double semanticScore
 ) {
     /** Retrieval provenance describes evidence supplied to the model, not claims it generated. */
     public enum Method { SEMANTIC, KEYWORD, EXACT }
@@ -31,6 +33,13 @@ public record RagCitationDto(
     /** Legacy JSON has no provenance. Never infer a method for those replies. */
     public RagCitationDto {
         methods = methods == null || methods.isEmpty() ? Set.of() : Collections.unmodifiableSet(EnumSet.copyOf(methods));
+        if (!methods.contains(Method.SEMANTIC) || semanticScore == null || !Double.isFinite(semanticScore)
+                || semanticScore < -1 || semanticScore > 1) semanticScore = null;
+    }
+
+    /** Retain compatibility with stored citations that predate semantic scores. */
+    public RagCitationDto(String source, String location, String snippet, Long documentId, Set<Method> methods) {
+        this(source, location, snippet, documentId, methods, null);
     }
 
     /** A citation safe for ordinary citation viewers. */
@@ -43,7 +52,9 @@ public record RagCitationDto(
         var combined = EnumSet.noneOf(Method.class);
         combined.addAll(methods);
         combined.addAll(other.methods);
-        return new RagCitationDto(source, location, snippet, documentId, combined);
+        boolean higher = other.semanticScore != null && (semanticScore == null || other.semanticScore > semanticScore);
+        return new RagCitationDto(source, location, higher ? other.snippet : snippet, documentId,
+                combined, higher ? other.semanticScore : semanticScore);
     }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

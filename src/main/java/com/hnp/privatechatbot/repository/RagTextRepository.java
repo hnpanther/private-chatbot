@@ -38,6 +38,19 @@ public class RagTextRepository {
         this.jdbc = jdbc;
     }
 
+    /** Inspect only the first lines of the matched in-app worksheet to verify its column layout. */
+    public String worksheetHeader(long documentId, String page) {
+        return jdbc.query("""
+                SELECT left(content, 512) FROM vector_store
+                WHERE metadata->>'document_id' = ? AND coalesce(metadata->>'page', '') = ?
+                ORDER BY (metadata->>'chunk_index')::int LIMIT 1
+                """, rs -> {
+            if (!rs.next()) return "";
+            String first = rs.getString(1);
+            return first == null ? "" : first.lines().limit(2).collect(java.util.stream.Collectors.joining(" "));
+        }, Long.toString(documentId), page);
+    }
+
     /** Stream candidates so out-of-scope documents cannot exhaust the authorized result limit. */
     @Transactional(readOnly = true)
     public List<Document> search(String identifier, List<String> words, int limit,

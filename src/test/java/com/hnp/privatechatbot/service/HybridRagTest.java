@@ -7,6 +7,8 @@ import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.repository.RagTextRepository;
 import org.junit.jupiter.api.Test;
+import com.hnp.privatechatbot.util.AnswerText;
+import reactor.core.publisher.Flux;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -59,6 +61,47 @@ class HybridRagTest {
     }
 
     @Test
+    void simplePhoneOwnerLookupUsesNoModelAndReturnsOnlyTheVerifiedName() {
+        candidates(new Document("واحد ۱۲۳۴ الف نمونه ۰۹۱۲۰۰۰۰۰۰۰ ۱۲۳۴۵۶۷۸۹۰",
+                Map.of("document_id", 9L, "source", "directory.xlsx", "page", 1)));
+        when(text.worksheetHeader(9L, "1")).thenReturn(
+                "واحد کارمند کد پرسنلی کارمند نام و نام خانوادگی کارمند تلفن همراه کارمند شماره ملی کارمند");
+        String question = "شماره 9120000000 مال کیه";
+        var result = llm.retrieveRag(bot, List.of(), question);
+        String expected = "این شماره متعلق به الف نمونه است.";
+        assertThat(llm.chatWithRag(bot, List.of(), question, result, false)).isEqualTo(expected);
+        assertThat(llm.streamChat(bot, List.of(), question, result, false).blockFirst()).isEqualTo(expected);
+        assertThat(result.citations().getFirst().semanticScore()).isNull();
+        bot.setSystemPrompt("Only answer policy questions");
+        assertThat(llm.retrieveRag(bot, List.of(), question).directAnswer()).isNull();
+        verifyNoInteractions(vectors);
+    }
+
+    @Test
+    void ambiguousOrUnknownLayoutDoesNotInventAnOwner() {
+        String q = "شماره 9120000000 مال کیه";
+        var lookup = RagLookup.parse(q, q);
+        var first = sheet("1", "الف 09120000000");
+        assertThat(PhoneOwnerLookup.answer(List.of(first), lookup, "نام و نام خانوادگی تلفن همراه"))
+                .isEqualTo("این شماره متعلق به الف است.");
+        assertThat(PhoneOwnerLookup.answer(List.of(first), lookup, "شناسه")).isNull();
+        assertThat(PhoneOwnerLookup.answer(List.of(first, sheet("1", "ب 09120000000")), lookup, "نام همراه"))
+                .contains("چند ردیف").doesNotContain("الف");
+    }
+
+    @Test
+    void reasoningIsNeverEmittedEvenWhenSplitAcrossProviderDeltas() {
+        var stream = Flux.just("<tho", "ught>private", "</th", "ought>", "جواب", "<THINK>", "hidden");
+        assertThat(AnswerText.visible(stream).collectList().block()).containsExactly("جواب");
+        assertThat(AnswerText.clean("<think>private</think><thought>notes</thought>answer")).isEqualTo("answer");
+        assertThat(AnswerText.clean("2 < 3")).isEqualTo("2 < 3");
+        assertThat(AnswerText.clean("preamble <think>notes <think>more")).isEmpty();
+        assertThat(AnswerText.clean("<thought>incomplete")).isEmpty();
+        assertThat(AnswerText.clean("\n</think>planning <think>incomplete")).isEmpty();
+        assertThat(AnswerText.clean("\n</think>actual answer")).contains("actual answer");
+    }
+
+    @Test
     void personnelCodeRequiresDigitBoundaries() {
         candidates(sheet("1", "first 3211\nsecond ۳۲۱"));
         assertThat(llm.retrieveRag(bot, List.of(), "کد پرسنلی 321").contextText())
@@ -92,6 +135,11 @@ class HybridRagTest {
         var result = llm.retrieveRag(bot, List.of(), "باسکول");
         assertThat(result.contextText()).containsOnlyOnce("باسکول");
         assertThat(result.citations().getFirst().methods()).containsExactlyInAnyOrder(Method.KEYWORD, Method.SEMANTIC);
+        assertThat(result.citations().getFirst().semanticScore()).isEqualTo(0.9);
+        var stronger = new RagCitationDto("guide", "", "best", null, Set.of(Method.SEMANTIC), 0.94);
+        var merged = result.citations().getFirst().mergeMethods(stronger);
+        assertThat(merged.semanticScore()).isEqualTo(0.94);
+        assertThat(merged.snippet()).isEqualTo("best");
         doThrow(new IllegalStateException()).when(text).search(isNull(), anyList(), anyInt(), any());
         assertThat(llm.retrieveRag(bot, List.of(), "باسکول").citations().getFirst().methods())
                 .containsExactly(Method.SEMANTIC);
@@ -107,13 +155,13 @@ class HybridRagTest {
 
     @Test
     void provenanceIsStoredButOnlyAdministratorsReceiveIt() {
-        var sources = List.of(new RagCitationDto("guide", "page", "text", 1L, Set.of(Method.KEYWORD)));
+        var sources = List.of(new RagCitationDto("guide", "page", "text", 1L, Set.of(Method.KEYWORD, Method.SEMANTIC), 0.875));
         var stored = RagCitationDto.fromJson(RagCitationDto.toJson(sources));
         var viewer = new User();
         assertThat(ChatService.visibleCitations(viewer, stored)).isEmpty();
         viewer.setRoles(Set.of(new Role("ROLE_DEPT_ADMIN", "Manager")));
         String limited = RagCitationDto.toJson(ChatService.visibleCitations(viewer, stored));
-        assertThat(limited).contains("guide").doesNotContain("methods", "KEYWORD");
+        assertThat(limited).contains("guide").doesNotContain("methods", "KEYWORD", "semanticScore", "0.875");
         assertThat(RagCitationDto.fromJson(limited).getFirst().methods()).isEmpty();
         viewer.setRoles(Set.of(new Role("ROLE_ADMIN", "Administrator")));
         assertThat(ChatService.visibleCitations(viewer, stored)).isEqualTo(sources);

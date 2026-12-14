@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.entity;
 
+import com.hnp.privatechatbot.util.AnswerText;
 import jakarta.persistence.*;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -33,6 +34,14 @@ public class ChatMessage {
 
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
+
+    /** Hide legacy reasoning from chat history, clipboard, exports and the audit view. */
+    @Transient
+    public String getDisplayContent() {
+        if (role != Role.ASSISTANT) return content;
+        String answer = AnswerText.clean(content);
+        return answer.isBlank() ? "پاسخ نهایی از مدل دریافت نشد." : answer;
+    }
 
     /** Validated ordered blocks for assistant replies. Null keeps legacy Markdown unchanged. */
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)

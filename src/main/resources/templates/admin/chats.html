@@ -50,7 +50,7 @@
                         <strong th:text="${m.role.name() == 'USER' ? 'کاربر' : 'دستیار'}"></strong>
                         <span th:text="${@shamsi.format(m.createdAt)}"></span>
                     </div>
-                    <div style="white-space:pre-wrap;font-size:0.86rem;" dir="auto" th:text="${m.content}"></div>
+                    <div style="white-space:pre-wrap;font-size:0.86rem;" dir="auto" th:text="${m.displayContent}"></div>
                     <!-- Only full administrators receive the stored retrieval breakdown. -->
                     <details th:if="${auditSources != null and auditSources[m.id] != null}" class="mt-2">
                         <summary class="small">منابع بازیابی‌شده برای پاسخ</summary>
@@ -59,6 +59,8 @@
                             <span th:text="${source.location}"></span>
                             <span class="rag-method" th:each="method : ${source.methods}"
                                   th:text="${method.name() == 'SEMANTIC' ? 'معنایی (RAG)' : (method.name() == 'EXACT' ? 'تطبیق دقیق' : 'کلیدواژه')}"></span>
+                            <span class="rag-method" th:if="${source.semanticScore != null}"
+                                  th:text="${'شباهت معنایی ' + #numbers.formatDecimal(source.semanticScore * 100, 1, 1) + '٪'}"></span>
                         </div>
                     </details>
                 </div>

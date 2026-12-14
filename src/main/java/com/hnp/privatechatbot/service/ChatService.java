@@ -402,7 +402,7 @@ public class ChatService {
                     : "### " + session.getChatBot().getName();
             String time = shamsi != null ? " (" + shamsi.format(msg.getCreatedAt()) + ")" : "";
             md.append(roleHeader).append(time).append("\n\n");
-            md.append(msg.getContent() != null ? msg.getContent() : "").append("\n\n");
+            md.append(msg.getDisplayContent() != null ? msg.getDisplayContent() : "").append("\n\n");
 
             List<RagCitationDto> citations = visibleCitations(user, RagCitationDto.fromJson(msg.getRagSources()));
             if (!citations.isEmpty()) {

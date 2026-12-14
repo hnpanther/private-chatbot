@@ -178,9 +178,10 @@ class ChatAndAuthControllerTest {
         var blocks = parser.finish();
         org.assertj.core.api.Assertions.assertThat(blocks).hasSize(3);
         aiMsg.setRichBlocks(com.hnp.privatechatbot.service.RichReply.serialize(blocks));
+        aiMsg.setContent("<thought>private-token</thought>" + aiMsg.getContent());
         aiMsg.setSession(session);
         aiMsg.setRagSources(RagCitationDto.toJson(List.of(new RagCitationDto(
-                "leave.pdf", "page", "policy", 1L, Set.of(RagCitationDto.Method.KEYWORD)))));
+                "leave.pdf", "page", "policy", 1L, Set.of(RagCitationDto.Method.KEYWORD, RagCitationDto.Method.SEMANTIC), 0.875))));
 
         when(userService.findByUsername("alice")).thenReturn(alice);
         when(chatService.getAccessibleChatBots(alice)).thenReturn(List.of(bot));
@@ -198,10 +199,13 @@ class ChatAndAuthControllerTest {
         // Re-evaluate visibility on every reload, including after a role downgrade.
         alice.setRoles(Set.of(new Role("ROLE_ADMIN", "Admin")));
         mockMvc.perform(get("/chat/5").param("sessionId", "42"))
+                .andExpect(content().string(not(containsString("private-token"))))
+                .andExpect(content().string(containsString("&quot;semanticScore&quot;:0.875")))
                 .andExpect(content().string(containsString("&quot;methods&quot;")));
         alice.setRoles(Set.of(new Role("ROLE_DEPT_ADMIN", "Manager")));
         mockMvc.perform(get("/chat/5").param("sessionId", "42"))
                 .andExpect(content().string(containsString("leave.pdf")))
+                .andExpect(content().string(not(containsString("&quot;semanticScore&quot;"))))
                 .andExpect(content().string(not(containsString("&quot;methods&quot;"))));
 
         when(sessions.findAll(any(Pageable.class))).thenReturn(Page.empty());
@@ -210,6 +214,8 @@ class ChatAndAuthControllerTest {
         mockMvc.perform(get("/admin/chats").param("sessionId", "42").with(user("admin").roles("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("leave.pdf")))
+                .andExpect(content().string(not(containsString("private-token"))))
+                .andExpect(content().string(containsString("شباهت معنایی")))
                 .andExpect(content().string(containsString("کلیدواژه")));
         mockMvc.perform(get("/admin/chats").param("sessionId", "42").with(user("auditor").authorities(
                         new org.springframework.security.core.authority.SimpleGrantedAuthority("PERM_ADMIN_AUDIT_CHATS"))))

@@ -50,7 +50,7 @@ record RagLookup(Pattern identifier, List<String> words) {
     }
 
     /** Keep letter and digit folding consistent with the indexed PostgreSQL expression. */
-    private static String fold(String text) {
+    static String fold(String text) {
         StringBuilder out = new StringBuilder();
         for (char c : text.toLowerCase(Locale.ROOT).toCharArray()) {
             out.append(switch (c) {

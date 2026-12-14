@@ -270,7 +270,7 @@
                             <div class="turn-bubble"
                                  th:attr="data-role=${msg.role.name()},dir=${msg.role.name() == 'USER' ? 'auto' : null}"
                                  th:data-blocks="${displayBlocks[msg.id]}"
-                                 th:text="${msg.content}"></div>
+                                 th:text="${msg.displayContent}"></div>
 
                             <!-- Grounded RAG Citations Container (rendered only for roles with CHAT_VIEW_CITATIONS) -->
                             <div th:if="${canViewCitations and msg.role.name() == 'ASSISTANT' and displayCitations != null and displayCitations[msg.id] != null}"
@@ -281,7 +281,7 @@
                                 <span class="turn-time" th:text="${@shamsi.format(msg.createdAt)}"></span>
                                 <button th:if="${msg.role.name() == 'ASSISTANT'}"
                                         type="button" class="turn-action-btn"
-                                        th:data-raw-msg="${msg.content}"
+                                        th:data-raw-msg="${msg.displayContent}"
                                         onclick="window.PcbUI.copyMessageBubble(this)"
                                         title="کپی متن پاسخ">
                                     <i class="bi bi-clipboard"></i>
@@ -492,6 +492,11 @@
                 const badge = document.createElement('span');
                 badge.className = 'rag-method';
                 badge.textContent = labels[method];
+                if (method === 'SEMANTIC' && Number.isFinite(cit.semanticScore)) {
+                    const percent = new Intl.NumberFormat('fa-IR', {style: 'percent', maximumFractionDigits: 1});
+                    badge.textContent += ' · ' + percent.format(cit.semanticScore);
+                    badge.title = 'بیشترین شباهت معنایی قطعه‌های بازیابی‌شده از این بخش';
+                }
                 pill.appendChild(badge);
             }
             pill.addEventListener('click', () => {

@@ -62,6 +62,13 @@ public final class RichReply {
     /** Recover previously rejected diagrams on read without rewriting stored answers. */
     public static String displayBlocks(ChatBot bot, ChatMessage message) {
         String stored = message.getRichBlocks();
+        String visible = message.getDisplayContent();
+        if (message.getRole() == ChatMessage.Role.ASSISTANT && !java.util.Objects.equals(visible, message.getContent())) {
+            // Stored block offsets refer to the unfiltered legacy text.
+            RichReply rebuilt = new RichReply(bot);
+            rebuilt.feed(visible);
+            return serialize(rebuilt.finish());
+        }
         if (message.getRole() != ChatMessage.Role.ASSISTANT || !bot.isDiagramsEnabled()
                 || stored != null || !MERMAID_MARKER.matcher(message.getContent()).find()) {
             return stored;
