@@ -166,6 +166,7 @@ class RichReplyTest {
                 TABLE.replace("42", "42,43"), TABLE + "more", TABLE.substring(0, TABLE.length()-1),
                 "```table\n{\"columns\":[\"a\"],\"rows\":[[1]],\"html\":true}\n```",
                 "```mermaid\nflowchart TD\nclick A \"https://example.invalid\"\n```",
+                "```mermaid\nflowchart TD\nA[https://example.invalid] --> B\n```",
                 "```mermaid\nflowchart TD\nA[<img src=x>]\n```",
                 "```mermaid\nflowchart TD\n%%{init: {}}%%\n```",
                 "<think>\n" + TABLE + "\n</think>", "```text\n" + TABLE + "\n```"}) {
@@ -280,6 +281,82 @@ class RichReplyTest {
         var thinking = new RichReply(bot);
         thinking.feed("<think>\nchart: {\"chartType\":\"bar\",\"categories\":[\"A\"],\"series\":[{\"name\":\"N\",\"data\":[1]}]}\n</think>");
         assertThat(thinking.finish()).isEmpty();
+    }
+
+    @Test
+    void mermaidPieWithCopyCaptionBecomesAPieChart() {
+        String raw = "توضیح\nmermaid\n کپی\npie\n    title تعداد پرسنل فعال (بر اساس فایل موجود)\n"
+                + "    \"آقایان (هادی نیکوئی)\" : 1\n    \"خانم‌ها\" : 0\nپایان";
+        var parser = new RichReply(bot);
+        for (int i = 0; i < raw.length(); i++) parser.feed(raw.substring(i, i + 1));
+        var blocks = parser.finish();
+        assertThat(blocks).hasSize(1);
+        assertThat(blocks.getFirst().type()).isEqualTo("mermaid");
+        assertThat(raw.substring(blocks.getFirst().start(), blocks.getFirst().end()))
+                .contains("mermaid", "خانم‌ها").doesNotContain("پایان");
+        assertThat(blocks.getFirst().end()).isEqualTo(raw.indexOf("پایان"));
+        assertThat(blocks.getFirst().data().toString()).contains("تعداد پرسنل فعال", "هادی نیکوئی", "pie");
+
+        var message = new ChatMessage();
+        message.setRole(ChatMessage.Role.ASSISTANT);
+        message.setContent(raw);
+        assertThat(RichReply.displayBlocks(bot, message)).isEqualTo(RichReply.serialize(blocks));
+
+        var fenced = new RichReply(bot);
+        fenced.feed("""
+                ```mermaid
+                pie showData
+                    title Sales
+                    "A" : 1
+                    "B" : 0
+                ```
+                """);
+        assertThat(fenced.finish()).extracting(ReplyBlock::type).containsExactly("mermaid");
+
+        var rejected = new RichReply(bot);
+        rejected.feed("mermaid\npie\n    title Bad\n    \"A\" : -1\n");
+        assertThat(rejected.finish()).isEmpty();
+
+        bot.setChartsEnabled(false);
+        var diagram = new RichReply(bot);
+        diagram.feed(raw);
+        assertThat(diagram.finish()).extracting(ReplyBlock::type).containsExactly("mermaid");
+        bot.setDiagramsEnabled(false);
+        var hidden = new RichReply(bot);
+        hidden.feed(raw);
+        assertThat(hidden.finish()).isEmpty();
+    }
+
+    @Test
+    void standardMermaidDiagramsRenderAndActionsStayText() {
+        for (String body : new String[]{
+                "stateDiagram-v2\n[*] --> Active\nActive --> Done\nstate Active {\n  [*] --> Working\n}",
+                "timeline\n    title تاریخچه\n    1400 : شروع",
+                "gitGraph\n    commit id: \"اول\"",
+                "journey\n    title روز کاری\n    section کار\n      انجام: 5: کاربر",
+                "classDiagram\n    class سفارش {\n      +ثبت()\n    }",
+                "quadrantChart\n    title اولویت\n    x-axis کم --> زیاد\n    y-axis کم --> زیاد\n    مورد: [0.3, 0.6]"
+        }) {
+            var parser = new RichReply(bot);
+            parser.feed("```mermaid\n" + body + "\n```");
+            assertThat(parser.finish()).as(body).extracting(ReplyBlock::type).containsExactly("mermaid");
+        }
+        for (String body : new String[]{
+                "stateDiagram-v2\n[*] --> A\nclick A href \"javascript:alert(1)\"",
+                "timeline\n    title <img src=x>",
+                "pie\n    title T\n    \"A\" : 1\n    %%{init: {}}%%"
+        }) {
+            var parser = new RichReply(bot);
+            parser.feed("```mermaid\n" + body + "\n```");
+            assertThat(parser.finish()).as(body).isEmpty();
+        }
+    }
+
+    @Test
+    void copyCaptionOnItsOwnLineStillOpensAFlowchart() {
+        var parser = new RichReply(bot);
+        parser.feed("mermaid\nکپی\nflowchart TD\nA --> B\n");
+        assertThat(parser.finish()).extracting(ReplyBlock::type).containsExactly("mermaid");
     }
 
     @Test

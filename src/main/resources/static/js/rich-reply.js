@@ -356,10 +356,12 @@
         frame.title = 'دیاگرام؛ برای زوم از چرخ موس و برای جابه‌جایی از کشیدن استفاده کنید';
         frame.setAttribute('sandbox','allow-scripts');
         const nonce = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('');
+        // Same-origin static file only. The frame CSP also forbids connect, workers and remote images.
         const url = location.origin + '/js/vendor/mermaid/mermaid.min.js';
         frame.srcdoc = '<!doctype html><html lang="fa"><meta charset="utf-8">' +
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-' +
-            nonce + '\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; base-uri \'none\'; form-action \'none\'">' +
+            nonce + '\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; ' +
+            'worker-src \'none\'; object-src \'none\'; base-uri \'none\'; form-action \'none\'">' +
             '<style>html,body{height:100%;margin:0;overflow:hidden}html{touch-action:none;cursor:grab;user-select:none}' +
             '#root{width:max-content;transform-origin:0 0;pointer-events:none}svg{display:block}text,tspan{font-family:Vazirmatn!important}</style>' +
             '<div id="root"></div><script nonce="' + nonce + '" src="' + url + '"></script>' +
@@ -533,6 +535,8 @@
         if (labeled && unclosedObject(labeled[3])) {
             return next.slice(0, labeled.index) + labeled[1] + 'در حال آماده‌سازی نمایش…';
         }
+        next = next.replace(/(^|\n)[ \t]*mermaid[ \t]*(?:\n+[ \t]*[کك]پی(?:[ \t]+کد)?[ \t]*)?\n+[ \t]*pie\b[\s\S]*$/i,
+            '$1در حال آماده‌سازی نمایش…');
         return next.replace(/(^|\n)[ \t]*(?:chart|table)[ \t]*:[ \t]*$/i, '$1در حال آماده‌سازی نمایش…');
     }
 

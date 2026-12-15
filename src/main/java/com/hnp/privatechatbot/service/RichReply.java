@@ -26,8 +26,16 @@ public final class RichReply {
     private static final int MAX_ROWS = 500;
     private static final int MAX_COLUMNS = 20;
     private static final Set<String> CHARTS = Set.of("bar", "line", "pie", "radar", "mixed");
-    private static final Pattern DIAGRAM = Pattern.compile(
-            "^(flowchart|graph|sequenceDiagram|erDiagram|classDiagram|gantt|mindmap|architecture-beta)\\s");
+    /**
+     * Diagram kinds compiled into {@code /js/vendor/mermaid/mermaid.min.js}.
+     * Types absent from that file, such as ZenUML, stay plain text so the page never
+     * tries to download an extra renderer. Longer names stay ahead of their prefixes.
+     */
+    private static final String DIAGRAM_NAME = "(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|"
+            + "erDiagram|journey|gantt|pie|quadrantChart|requirementDiagram|gitGraph|mindmap|timeline|"
+            + "sankey(?:-beta)?|xychart(?:-beta)?|block(?:-beta)?|packet(?:-beta)?|kanban|architecture(?:-beta)?|"
+            + "treemap|radar(?:-beta)?|wardley(?:-beta)?|C4(?:Context|Container|Component|Dynamic|Deployment)|info)";
+    private static final Pattern DIAGRAM = Pattern.compile("^" + DIAGRAM_NAME + "(?:\\s|$)");
     private static final String COLOR = "(?:fill|stroke)\\h*:\\h*#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?";
     private static final String NODE_ID = "[A-Za-z_][A-Za-z_0-9-]{0,79}";
     // Match complete declarations with bounded numeric values, never arbitrary CSS expressions.
@@ -47,12 +55,20 @@ public final class RichReply {
     private static final Pattern RECOVERABLE_FENCE = Pattern.compile(
             "(?im)^\\h*```\\h*" + FLOW_FENCE.pattern() + "\\h*\\R\\s*(?:flowchart|graph)\\h+");
     // Models often copy the one-line example instead of wrapping it in a fence.
+    private static final Pattern PIE_HEADER = Pattern.compile("(?i)pie(?:\\h+showData)?");
+    private static final Pattern PIE_TITLE = Pattern.compile("(?i)title\\h+(\\S.*)");
+    private static final Pattern PIE_SLICE = Pattern.compile(
+            "^\"([^\"\\n]{1,160})\"\\h*[:：]\\h*([+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+))\\h*$");
     private static final Pattern LABELED = Pattern.compile("(?i)^(chart|table)\\h*:\\h*(.*)$");
     private static final Pattern LABEL_PREFIX = Pattern.compile("(?i)^(chart|table)\\h*:\\h*");
     private static final Pattern RECOVERABLE_VISUAL = Pattern.compile(
             "(?im)^\\h*(?:```\\h*(?:chart|table|json)\\b|(?:chart|table)\\h*:)");
+    // Stereotypes such as <<fork>> are legitimate. HTML, actions and any remote URL are not:
+    // the diagram frame has no network access, and air-gapped hosts must not be given a URL to fetch.
     private static final Pattern UNSAFE = Pattern.compile(
-            "(?i)%%|[<>](?=[a-z/!])|\\b(click|href|link|links|callback|style|classDef|linkStyle|icon|img|image)\\b|(?:https?|javascript|data):|url\\s*\\(");
+            "(?i)(?<!<)</?[a-z][\\w:-]*|\\b(?:click|callback)\\b|\\bhref\\b|(?:https?|javascript|data):|url\\s*\\(");
+    private static final Pattern FLOW_UNSAFE = Pattern.compile(
+            "(?i)\\b(?:style|classDef|linkStyle|icon|img|image|link|links)\\b");
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
@@ -72,6 +88,8 @@ public final class RichReply {
     private boolean bareDiagram;
     /** Collects a chart:/table: object that was not wrapped in a closing fence. */
     private boolean loose;
+    /** A bare mermaid pie stops at the first line that is not a title or a slice. */
+    private boolean pieDiagram;
 
     /** Keep all mutable state local to a single turn. */
     public RichReply(ChatBot bot) {
@@ -146,11 +164,26 @@ public final class RichReply {
             fence = null;
         }
         if (bareDiagram && body.isEmpty()) {
-            if (text.isEmpty()) return;
-            if (!DIAGRAM.matcher(text).find()) {
+            if (text.isEmpty() || copyLabel(text)) return;
+            if (PIE_HEADER.matcher(text).matches()) {
+                pieDiagram = true;
+            } else if (!DIAGRAM.matcher(text).find()) {
                 bareDiagram = false;
                 fence = null;
             }
+        }
+        // Keep the prose after the last slice outside the chart range.
+        if (pieDiagram) {
+            if (text.isEmpty() || body.isEmpty() || pieContinuation(text)) {
+                if (body.length() <= MAX_PAYLOAD) body.append(line).append('\n');
+                return;
+            }
+            int nextStart = offset - line.length();
+            if (body.length() <= MAX_PAYLOAD) validate(body.toString().strip(), nextStart);
+            pieDiagram = false;
+            bareDiagram = false;
+            fence = null;
+            body.setLength(0);
         }
         // A rejected continuation is parsed again so a later fence on that line still opens.
         if (loose) {
@@ -253,6 +286,28 @@ public final class RichReply {
         fence = null;
         bareDiagram = false;
         loose = false;
+        pieDiagram = false;
+    }
+
+    /** The copy control's caption is sometimes emitted on its own line under the mermaid label. */
+    private static boolean copyLabel(String text) {
+        return text.equals("کپی") || text.equals("كپی") || text.equals("کپی کد") || text.equals("كپی کد");
+    }
+
+    private static boolean pieContinuation(String text) {
+        return text.startsWith("%%") || PIE_TITLE.matcher(text).matches() || PIE_SLICE.matcher(text).matches();
+    }
+
+    /** Mermaid's bundled pie parser accepts zero and rejects a minus sign. */
+    private static boolean negativePieSlice(String text) {
+        var slice = PIE_SLICE.matcher(text);
+        if (!slice.matches()) return false;
+        try {
+            double value = Double.parseDouble(slice.group(2));
+            return !Double.isFinite(value) || value < 0;
+        } catch (NumberFormatException ex) {
+            return true;
+        }
     }
 
     /** Drop ordinary comment lines and reject directives, interactive commands and unsafe styles. */
@@ -261,13 +316,17 @@ public final class RichReply {
         var lines = new ArrayList<String>();
         for (String line : PLAIN_BREAK.matcher(source).replaceAll(" ").lines().toList()) {
             String trimmed = line.strip();
-            if (flow && trimmed.startsWith("%%")) {
+            // Comments are safe. An init directive is not, on any diagram type.
+            if (trimmed.startsWith("%%")) {
                 if (trimmed.substring(2).stripLeading().startsWith("{")) return null;
                 continue;
             }
             boolean declaration = flow && (NODE_STYLE.matcher(trimmed).matches()
                     || CLASS_ASSIGNMENT.matcher(trimmed).matches());
-            if (!declaration && (UNSAFE.matcher(line).find() || flow && CLASS_TOKEN.matcher(line).find())) {
+            // A negative pie slice cannot be drawn by the local renderer, so keep the source as text.
+            if (source.startsWith("pie") && negativePieSlice(trimmed)) return null;
+            if (!declaration && (UNSAFE.matcher(line).find()
+                    || flow && (FLOW_UNSAFE.matcher(line).find() || CLASS_TOKEN.matcher(line).find()))) {
                 return null;
             }
             lines.add(line);
@@ -415,7 +474,7 @@ public final class RichReply {
                 {"title":"Sales","columns":["Month","Sales"],"rows":[["A",1],["B",2]]}
                 ```
                 Same-line form: table: {"title":"Sales","columns":["Month","Sales"],"rows":[["A",1],["B",2]]}""");
-        if (bot.isDiagramsEnabled()) formats.add("mermaid: plain flowchart, graph, sequenceDiagram, classDiagram, erDiagram, gantt, mindmap or architecture-beta source. Always label the fence mermaid. Use spaces instead of HTML line breaks. No HTML, URLs, actions or directives.");
+        if (bot.isDiagramsEnabled()) formats.add("mermaid: any diagram the bundled renderer understands, including flowchart, sequenceDiagram, classDiagram, stateDiagram-v2, erDiagram, gantt, mindmap, timeline, journey, gitGraph, quadrantChart, xychart, block, sankey, architecture, C4 and pie. Always label the fence mermaid. Use spaces instead of HTML line breaks. No HTML, URLs, actions or directives.");
         if (formats.isEmpty()) return "";
         String labels = bot.isChartsEnabled() && bot.isTablesEnabled() ? "chart: or table:"
                 : bot.isChartsEnabled() ? "chart:" : "table:";
