@@ -110,6 +110,7 @@
             const body = new FormData();
             body.append('chatbotId', options.botId);
             body.append('draftKey', draftKey());
+            if (options.sessionId) body.append('sessionId', options.sessionId);
             body.append('file', file);
             try {
                 const res = await fetch('/api/chat/attachments', {

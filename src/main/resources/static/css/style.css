@@ -1084,12 +1084,27 @@ body.workspace-body {
     color: var(--brand);
 }
 
+.session-title-line {
+    display: flex;
+    align-items: center;
+    gap: 0.28rem;
+    min-width: 0;
+}
+
 .session-title-text {
     font-size: 0.83rem;
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
+}
+
+/* Visible marker for a conversation that has a private file. Stays outside the ellipsis. */
+.session-file-mark {
+    flex-shrink: 0;
+    font-size: 0.72rem;
+    color: var(--brand);
 }
 
 .session-date-text {

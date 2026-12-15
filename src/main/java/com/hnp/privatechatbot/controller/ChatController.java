@@ -7,6 +7,7 @@ import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatAttachmentPolicyService;
+import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.UserService;
@@ -40,6 +41,7 @@ public class ChatController {
     private final ChatService chatService;
     private final UserService userService;
     private final ChatAttachmentPolicyService attachmentPolicy;
+    private final ChatAttachmentService attachments;
 
     /** Renders the chat home page with the list of accessible chatbots. */
     @GetMapping
@@ -92,6 +94,7 @@ public class ChatController {
         model.addAttribute("chatBots", chatBots);
         model.addAttribute("selectedBot", selectedBot);
         model.addAttribute("sessions", sessions);
+        model.addAttribute("sessionsWithFiles", attachments.sessionIdsWithFiles(user, selectedBot));
         model.addAttribute("activeSession", activeSession);
         model.addAttribute("currentUser", user);
         populateCapabilityFlags(user, model);

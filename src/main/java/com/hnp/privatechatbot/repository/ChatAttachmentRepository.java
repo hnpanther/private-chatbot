@@ -38,13 +38,36 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
                      @Param("session") ChatSession session,
                      @Param("states") Collection<AttachmentState> states);
 
+    /** Same bytes already waiting in this composer, not yet bound to a conversation. */
     @Query("""
             select case when count(a) > 0 then true else false end from ChatAttachment a
-            where a.owner = :owner and a.sha256 = :sha256 and a.state in :states
+            where a.owner = :owner and a.sha256 = :sha256 and a.draftKey = :draftKey
+              and a.session is null and a.state in :states
             """)
-    boolean existsActive(@Param("owner") User owner,
-                         @Param("sha256") String sha256,
-                         @Param("states") Collection<AttachmentState> states);
+    boolean existsUnboundDraft(@Param("owner") User owner,
+                               @Param("sha256") String sha256,
+                               @Param("draftKey") String draftKey,
+                               @Param("states") Collection<AttachmentState> states);
+
+    /** Same bytes already attached inside one conversation. Other conversations do not count. */
+    @Query("""
+            select case when count(a) > 0 then true else false end from ChatAttachment a
+            where a.owner = :owner and a.session = :session and a.sha256 = :sha256 and a.state in :states
+            """)
+    boolean existsInSession(@Param("owner") User owner,
+                            @Param("session") ChatSession session,
+                            @Param("sha256") String sha256,
+                            @Param("states") Collection<AttachmentState> states);
+
+    /** Conversations of this bot that still have a private file, for the session-list marker. */
+    @Query("""
+            select distinct a.session.id from ChatAttachment a
+            where a.owner = :owner and a.chatBot = :chatBot
+              and a.session is not null and a.state in :states
+            """)
+    List<Long> findSessionIdsWithFiles(@Param("owner") User owner,
+                                      @Param("chatBot") ChatBot chatBot,
+                                      @Param("states") Collection<AttachmentState> states);
 
     @Query("""
             select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a

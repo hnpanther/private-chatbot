@@ -121,7 +121,12 @@
                        style="margin-top:3px;font-size:0.78rem;flex-shrink:0;"
                        th:styleappend="${s.pinned ? 'color:var(--brand);' : ''}"></i>
                     <div style="min-width:0;flex:1;">
-                        <div class="session-title-text" th:data-session-title="${s.id}" th:text="${s.title}"></div>
+                        <div class="session-title-line">
+                            <div class="session-title-text" th:data-session-title="${s.id}" th:text="${s.title}"></div>
+                            <i th:if="${sessionsWithFiles != null and sessionsWithFiles.contains(s.id)}"
+                               class="bi bi-paperclip session-file-mark"
+                               title="این گفتگو فایل پیوست دارد"></i>
+                        </div>
                         <div class="session-date-text" th:text="${@shamsi.format(s.updatedAt)}"></div>
                     </div>
                 </a>
@@ -628,7 +633,9 @@
             <a href="/chat/${selectedBotId}?sessionId=${sessionId}" class="session-link">
                 <i class="bi bi-chat-text" style="margin-top:3px;font-size:0.78rem;flex-shrink:0;"></i>
                 <div style="min-width:0;flex:1;">
-                    <div class="session-title-text" data-session-title="${sessionId}">${window.PcbUI.escapeHtml(title || 'مکالمه جدید')}</div>
+                    <div class="session-title-line">
+                        <div class="session-title-text" data-session-title="${sessionId}">${window.PcbUI.escapeHtml(title || 'مکالمه جدید')}</div>
+                    </div>
                     <div class="session-date-text">${toShamsi(new Date())}</div>
                 </div>
             </a>
@@ -698,7 +705,8 @@
         };
 
         try {
-            const url = `/api/chat/stream${isRegenerate ? '?regenerate=true' : ''}`;
+            const turnHasFile = !isRegenerate && (window.PcbAttachments?.claimIds().length > 0);
+        const url = `/api/chat/stream${isRegenerate ? '?regenerate=true' : ''}`;
             const res = await fetch(url, {
                 method: 'POST',
                 headers: {
@@ -754,7 +762,7 @@
                 while ((boundary = buffer.indexOf('\n\n')) !== -1) {
                     const rawEvent = buffer.substring(0, boundary);
                     buffer = buffer.substring(boundary + 2);
-                    handleSseFrame(rawEvent, assistantUi, (delta) => {
+                    handleSseFrame(rawEvent, assistantUi, turnHasFile, (delta) => {
                         fullText += delta;
                         scheduleMarkdownRender(true);
                     }, (errText) => {
@@ -794,7 +802,16 @@
         }
     }
 
-    function handleSseFrame(frameText, assistantUi, onDelta, onError) {
+    function markSessionHasFile(sessionId) {
+        const line = document.querySelector(`[data-session-row="${sessionId}"] .session-title-line`);
+        if (!line || line.querySelector('.session-file-mark')) return;
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-paperclip session-file-mark';
+        icon.title = 'این گفتگو فایل پیوست دارد';
+        line.append(icon);
+    }
+
+    function handleSseFrame(frameText, assistantUi, turnHasFile, onDelta, onError) {
         const lines = frameText.split(/\r?\n/);
         let eventName = 'message';
         const dataLines = [];
@@ -834,6 +851,7 @@
                     }
                 }
             }
+            if (turnHasFile && payload.sessionId) markSessionHasFile(payload.sessionId);
         } else if (eventName === 'citations') {
             if (canViewCitations) {
                 populateCitationsBar(assistantUi.citationsBar, payload.citations);

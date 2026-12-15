@@ -33,12 +33,13 @@ public class ChatAttachmentController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> upload(@RequestParam Long chatbotId,
+                                    @RequestParam(required = false) Long sessionId,
                                     @RequestParam String draftKey,
                                     @RequestParam("file") MultipartFile file,
                                     @AuthenticationPrincipal UserDetails principal) {
         User user = userService.findByUsername(principal.getUsername());
         try {
-            return ResponseEntity.accepted().body(view(attachments.upload(user, chatbotId, draftKey, file)));
+            return ResponseEntity.accepted().body(view(attachments.upload(user, chatbotId, sessionId, draftKey, file)));
         } catch (StorageUnavailableException ex) {
             return storageDown();
         } catch (SecurityException ex) {

@@ -17,8 +17,10 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -67,9 +69,13 @@ public class ChatAttachmentService {
         this.extraction = extraction;
     }
 
-    /** Accepts one file into the caller's draft after type, size and quota checks. */
+    /**
+     * Accepts one file into the caller's draft after type, size and quota checks.
+     * The same bytes may be attached again in another conversation. A duplicate is rejected
+     * only when this composer or this conversation already holds that file.
+     */
     @Transactional
-    public ChatAttachment upload(User user, Long chatbotId, String draftKey, MultipartFile file)
+    public ChatAttachment upload(User user, Long chatbotId, Long sessionId, String draftKey, MultipartFile file)
             throws StorageUnavailableException {
         ChatAttachmentPolicyService.Policy policy = requireUpload(user);
         String draft = normalizeDraft(draftKey);
@@ -112,8 +118,8 @@ public class ChatAttachmentService {
             if (stored.sizeBytes() > policy.maxBytes()) {
                 throw new IllegalArgumentException("حجم فایل از سقف مجاز گروه شما بیشتر است");
             }
-            if (attachmentRepository.existsActive(user, stored.sha256Hex(), ACTIVE)) {
-                throw new IllegalArgumentException("این فایل را قبلاً بارگذاری کرده‌اید");
+            if (duplicateInThisConversation(user, bot, sessionId, draft, stored.sha256Hex())) {
+                throw new IllegalArgumentException("این فایل در همین گفتگو قبلاً پیوست شده است");
             }
             try (InputStream in = storage.openStream(stored.storedRelativePath())) {
                 AttachmentFormat actual = ChatFileInspector.inspect(stored.originalFilename(), in);
@@ -148,6 +154,12 @@ public class ChatAttachmentService {
             log.warn("Private upload rejected after storage for user={}: {}", user.getUsername(), ex.getMessage());
             throw new IllegalArgumentException("فایل پذیرفته نشد");
         }
+    }
+
+    /** Session ids of this bot that should show a paperclip in the conversation list. */
+    @Transactional(readOnly = true)
+    public Set<Long> sessionIdsWithFiles(User user, ChatBot bot) {
+        return new LinkedHashSet<>(attachmentRepository.findSessionIdsWithFiles(user, bot, ACTIVE));
     }
 
     @Transactional
@@ -526,6 +538,18 @@ public class ChatAttachmentService {
             throw new IllegalArgumentException("این فایل دیگر در دسترس نیست");
         }
         return row;
+    }
+
+    /** A private copy in another chat is a different file. Only this draft or this session blocks a repeat. */
+    private boolean duplicateInThisConversation(User user, ChatBot bot, Long sessionId, String draft, String sha256) {
+        if (attachmentRepository.existsUnboundDraft(user, sha256, draft, ACTIVE)) {
+            return true;
+        }
+        if (sessionId == null) {
+            return false;
+        }
+        ChatSession session = ownedSession(user, sessionId, bot);
+        return attachmentRepository.existsInSession(user, session, sha256, ACTIVE);
     }
 
     private ChatAttachmentPolicyService.Policy requireUpload(User user) {
