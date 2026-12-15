@@ -73,6 +73,23 @@ public class LlmService {
             this(contextText, citations, null);
         }
 
+        /** Avoid carrying unrelated answers into document-scoped generation. */
+        private boolean scoped() {
+            return !citations.isEmpty() && citations.getFirst().diagnostics() != null;
+        }
+
+        /** A file attached to this turn must reach the model even for direct catalog requests. */
+        public static RagRetrievalResult withFiles(RagRetrievalResult result, String files) {
+            if (files == null || files.isBlank() || result == null || result.directAnswer() == null) return result;
+            if (!result.scoped()) return empty();
+            var citations = new ArrayList<>(result.citations());
+            var trace = citations.getFirst().diagnostics();
+            citations.set(0, citations.getFirst().withDiagnostics(new RagCitationDto.Diagnostics(
+                    trace.intent(), trace.documentType(), trace.identifiers(), trace.accessibleFiles(),
+                    trace.matchedGroups(), trace.matchedFiles(), trace.candidateChunks(), trace.selectedChunks(), true)));
+            return new RagRetrievalResult(result.directAnswer(), List.copyOf(citations));
+        }
+
         public static RagRetrievalResult empty() {
             return new RagRetrievalResult("", Collections.emptyList());
         }
@@ -81,6 +98,8 @@ public class LlmService {
     private final ChatClient defaultChatClient;
     private VectorStore vectorStore;
     private RagTextRepository textRepository;
+    @Autowired
+    private CatalogRetrieval catalogRetrieval;
 
     /** Keep local passage retrieval independent of the embedding client. */
     @Autowired
@@ -199,7 +218,7 @@ public class LlmService {
         if (rag != null && rag.directAnswer() != null) return rag.directAnswer();
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
-        List<Message> messages = buildMessages(chatBot, history, userMessage, ragContext, allowThinking);
+        List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext, allowThinking);
         ChatClient client = resolveChatClient(chatBot);
 
         try {
@@ -247,7 +266,7 @@ public class LlmService {
         if (rag != null && rag.directAnswer() != null) return Flux.just(rag.directAnswer());
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
-        List<Message> messages = buildMessages(chatBot, history, userMessage, ragContext, allowThinking);
+        List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext, allowThinking);
         ChatClient client = resolveChatClient(chatBot);
 
         log.debug("streamChat(): chatbotId={}, provider={}, allowThinking={}, ragCitations={}",
@@ -277,7 +296,7 @@ public class LlmService {
             log.debug("RAG skipped (disabled on chatbot id={})", chatBot.getId());
             return RagRetrievalResult.empty();
         }
-        if (vectorStore == null && textRepository == null) {
+        if (vectorStore == null && textRepository == null && catalogRetrieval == null) {
             log.debug("RAG skipped (no search backend available)");
             return RagRetrievalResult.empty();
         }
@@ -287,6 +306,18 @@ public class LlmService {
             return RagRetrievalResult.empty();
         }
         String ragQuery = buildRagQuery(history, userMessage);
+        if (catalogRetrieval != null && chatBot.getId() != null) {
+            try {
+                String scopedQuestion = ragQueryHistoryTurns > 0
+                        ? CatalogQuery.resolveReference(userMessage, history) : userMessage;
+                var routed = catalogRetrieval.route(chatBot.getId(), scopedQuestion, vectorStore,
+                        ragTopK, ragSimilarityThreshold);
+                if (routed != null) return routed;
+            } catch (RuntimeException e) {
+                log.warn("Document catalog unavailable for bot id={}", chatBot.getId(), e);
+                return new RagRetrievalResult("", List.of(), "فهرست اسناد موقتاً در دسترس نیست.");
+            }
+        }
         return retrieveRagResult(chatBot, ragQuery, userMessage);
     }
 
@@ -483,7 +514,7 @@ public class LlmService {
                 String source = extractSourceName(meta);
                 String location = extractLocationLabel(meta);
                 Long docId = extractDocumentId(meta);
-                String text = doc.getText() != null ? doc.getText().trim() : "";
+                String text = CatalogExtractor.repairHeader(source, doc.getText().trim());
 
                 if (!source.isBlank()) {
                     String header = location.isBlank()

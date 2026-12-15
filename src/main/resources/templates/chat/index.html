@@ -511,7 +511,7 @@
             const locText = cit.location ? ` • ${cit.location}` : '';
             pill.innerHTML = `<i class="bi bi-file-earmark-text"></i><span>${window.PcbUI.escapeHtml(cit.source + locText)}</span>`;
             // Only administrator responses include retrieval methods. Legacy citations have none.
-            const labels = {SEMANTIC: 'معنایی (RAG)', KEYWORD: 'کلیدواژه', EXACT: 'تطبیق دقیق'};
+            const labels = {SEMANTIC: 'معنایی (RAG)', KEYWORD: 'کلیدواژه', EXACT: 'تطبیق دقیق', METADATA: 'شناسنامهٔ سند'};
             for (const method of cit.methods || []) {
                 if (!Object.hasOwn(labels, method)) continue;
                 const badge = document.createElement('span');
@@ -540,6 +540,27 @@
         });
 
         container.appendChild(pillsWrap);
+        // Diagnostics are removed by the server before non-admin responses are serialized.
+        const trace = citations[0]?.diagnostics;
+        if (trace) {
+            const panel = document.createElement('details');
+            const caption = document.createElement('summary');
+            caption.textContent = 'جزئیات بازیابی اسناد';
+            panel.appendChild(caption);
+            const fields = [
+                ['نوع درخواست',trace.intent],['نوع سند',trace.documentType],['شناسه',trace.identifiers],
+                ['فایل‌های مجاز این نوع',trace.accessibleFiles],['گروه‌های منتخب',trace.matchedGroups],
+                ['فایل‌های منتخب',trace.matchedFiles],['قطعات موجود',trace.candidateChunks],
+                ['قطعات منتخب',trace.selectedChunks],['تولید پاسخ',trace.modelUsed ? 'مدل' : 'مستقیم']
+            ];
+            for (const [label, value] of fields) {
+                if (value === '') continue;
+                const line = document.createElement('div');
+                line.textContent = label + ' · ' + value;
+                panel.appendChild(line);
+            }
+            container.appendChild(panel);
+        }
         container.appendChild(previewBox);
     }
 

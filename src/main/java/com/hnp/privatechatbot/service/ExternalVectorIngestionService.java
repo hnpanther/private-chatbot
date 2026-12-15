@@ -51,6 +51,9 @@ public class ExternalVectorIngestionService {
     /** Marker prefix used on {@code storedPath} when an external caller sends pre-embedded chunks without a binary file. */
     public static final String EXTERNAL_VIRTUAL_PATH_PREFIX = "external://";
 
+    @Autowired
+    private DocumentCatalogService catalog;
+
     private final KnowledgeDocumentRepository documentRepository;
     private final ChatBotRepository chatBotRepository;
     private final DocumentStorageService storageService;
@@ -167,6 +170,7 @@ public class ExternalVectorIngestionService {
         KnowledgeDocument savedDoc = documentRepository.save(doc);
 
         List<PgVectorJdbcChunkStore.VectorRow> preEmbeddedRows = new ArrayList<>();
+        List<Document> cover = new ArrayList<>();
         List<Document> unembeddedSpringDocs = new ArrayList<>();
         List<String> chunkIds = new ArrayList<>(req.getChunks().size());
         long totalChars = 0L;
@@ -204,6 +208,7 @@ public class ExternalVectorIngestionService {
                 meta.put("unit_label", chunk.getUnitLabel().trim());
             }
 
+            if (i < 8) cover.add(new Document(uuid, normalizedText, meta));
             if (chunk.getEmbedding() != null && !chunk.getEmbedding().isEmpty()) {
                 jdbcChunkStore.validateEmbedding(chunk.getEmbedding(), i);
                 preEmbeddedRows.add(new PgVectorJdbcChunkStore.VectorRow(
@@ -240,6 +245,10 @@ public class ExternalVectorIngestionService {
         savedDoc.setVectorChunkIds(String.join(",", chunkIds));
         savedDoc.setIndexedAt(LocalDateTime.now());
         KnowledgeDocument finalized = documentRepository.save(savedDoc);
+        if (catalog != null) {
+            documentRepository.flush();
+            catalog.indexed(finalized, cover);
+        }
 
         log.info("External API ingested document id={}, file='{}', fileStored={}, preEmbeddedChunks={}, serverEmbeddedChunks={}",
                 finalized.getId(), finalized.getOriginalFilename(), storedFile != null,

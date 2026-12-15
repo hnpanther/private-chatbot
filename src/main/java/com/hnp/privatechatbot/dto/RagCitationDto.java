@@ -25,10 +25,27 @@ public record RagCitationDto(
         String snippet,
         Long documentId,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) Set<Method> methods,
-        @JsonInclude(JsonInclude.Include.NON_NULL) Double semanticScore
+        @JsonInclude(JsonInclude.Include.NON_NULL) Double semanticScore,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Diagnostics diagnostics
 ) {
     /** Retrieval provenance describes evidence supplied to the model, not claims it generated. */
-    public enum Method { SEMANTIC, KEYWORD, EXACT }
+    public enum Method { SEMANTIC, KEYWORD, EXACT, METADATA }
+
+    /** Stored once per catalog response. Standard citation projections discard this field. */
+    public record Diagnostics(String intent, String documentType, String identifiers, int accessibleFiles,
+                              int matchedGroups, int matchedFiles, int candidateChunks, int selectedChunks,
+                              boolean modelUsed) {}
+
+    /** Existing semantic callers do not require a query trace. */
+    public RagCitationDto(String source, String location, String snippet, Long documentId,
+                          Set<Method> methods, Double semanticScore) {
+        this(source, location, snippet, documentId, methods, semanticScore, null);
+    }
+
+    /** Attach a single administrator-facing trace to the first citation. */
+    public RagCitationDto withDiagnostics(Diagnostics trace) {
+        return new RagCitationDto(source, location, snippet, documentId, methods, semanticScore, trace);
+    }
 
     /** Legacy JSON has no provenance. Never infer a method for those replies. */
     public RagCitationDto {

@@ -213,7 +213,8 @@ public class ChatService {
         Boolean allowedThinkingOverride = canToggleThinking(user) ? thinkingOverride : null;
 
         long llmStart = System.currentTimeMillis();
-        LlmService.RagRetrievalResult rag = llmService.retrieveRag(chatBot, history, userMessage);
+        LlmService.RagRetrievalResult rag = LlmService.RagRetrievalResult.withFiles(
+                llmService.retrieveRag(chatBot, history, userMessage), attachmentContext);
         String answer;
         List<RagCitationDto> citations;
         if (rag != null) {

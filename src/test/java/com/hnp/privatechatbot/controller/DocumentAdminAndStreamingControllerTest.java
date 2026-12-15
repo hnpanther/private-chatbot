@@ -364,4 +364,58 @@ class DocumentAdminAndStreamingControllerTest {
                 .andExpect(redirectedUrl("/admin/documents"))
                 .andExpect(flash().attributeExists("success"));
     }
+
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
+    @Autowired com.hnp.privatechatbot.repository.DocumentCatalogRepository catalog;
+    @Autowired com.hnp.privatechatbot.service.DocumentCatalogService catalogService;
+
+    @Test
+    @WithMockUser(username = "alice", roles = "ADMIN")
+    @org.springframework.transaction.annotation.Transactional
+    void reviewedMetadataFollowsLiveAssignmentsAndSurvivesReindex() throws Exception {
+        db.update("INSERT INTO departments(id,active,name) VALUES (8001,true,'Catalog')");
+        db.update("INSERT INTO chatbots(id,active,llm_provider,name,department_id) VALUES (8001,true,'GLOBAL','Test',8001)");
+        db.update("""
+                INSERT INTO knowledge_documents(id,chunk_count,created_at,extracted_chars,file_size,global_scope,
+                    ocr_used,original_filename,page_count,status,stored_path,updated_at)
+                VALUES (8001,1,CURRENT_TIMESTAMP,20,20,false,false,'TE-03015.pdf',1,'INDEXED','test',CURRENT_TIMESTAMP)
+                """);
+        db.update("INSERT INTO knowledge_document_chatbots(document_id,chatbot_id) VALUES (8001,8001)");
+        KnowledgeDocument doc = new KnowledgeDocument();
+        doc.setId(8001L);
+        doc.setStatus(KnowledgeDocument.Status.INDEXED);
+        doc.setOriginalFilename("TE-03015.pdf");
+        doc.setCreatedAt(java.time.LocalDateTime.now());
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        when(documentService.listDocumentsForUser(alice, true)).thenReturn(List.of(doc));
+        var chunks = List.of(new org.springframework.ai.document.Document("موضوع: خرید تجهیزات"));
+        catalogService.indexed(doc, chunks);
+        assertThat(catalog.visible(8001,"TENDER")).hasSize(1);
+        assertThat(catalog.visible(8002,"TENDER")).isEmpty();
+        assertThat(catalog.visible(8001,"CONTRACT")).isEmpty();
+        mockMvc.perform(get("/admin/documents")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-subject=\"خرید تجهیزات\"")));
+        mockMvc.perform(post("/admin/documents/8001/catalog").with(csrf())
+                        .param("type","TENDER").param("number","TE-03015").param("title","Tender")
+                        .param("subject","Reviewed").param("location","1").param("revision","00")
+                        .param("summary","").param("keywords","").param("attributes","{}"))
+                .andExpect(flash().attributeExists("success"));
+        catalogService.indexed(doc, chunks);
+        assertThat(catalog.visible(8001,"TENDER").getFirst().subject()).isEqualTo("Reviewed");
+        assertThat(catalog.pending(8000,true)).isEmpty();
+        db.update("DELETE FROM knowledge_document_chatbots WHERE document_id=8001");
+        assertThat(catalog.visible(8001,"TENDER")).isEmpty();
+        db.update("UPDATE knowledge_documents SET global_scope=true WHERE id=8001");
+        assertThat(catalog.visible(8002,"TENDER")).hasSize(1);
+        db.update("UPDATE knowledge_documents SET status='FAILED' WHERE id=8001");
+        assertThat(catalog.visible(8002,"TENDER")).isEmpty();
+        db.update("DELETE FROM knowledge_documents WHERE id=8001");
+        assertThat(db.queryForObject("SELECT count(*) FROM document_metadata WHERE document_id=8001",Long.class)).isZero();
+    }
+
+    @Test
+    @WithMockUser(username = "alice", roles = "DEPT_ADMIN")
+    void departmentAdministratorCannotRefreshOrganizationCatalog() throws Exception {
+        mockMvc.perform(post("/admin/documents/catalog/rebuild").with(csrf())).andExpect(status().isForbidden());
+    }
 }

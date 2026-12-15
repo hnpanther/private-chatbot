@@ -66,6 +66,9 @@ public class KnowledgeDocumentService {
             "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "gif"
     );
 
+    @Autowired
+    private DocumentCatalogService catalog;
+
     private final KnowledgeDocumentRepository documentRepository;
     private final ChatBotRepository chatBotRepository;
     private final DocumentStorageService storageService;
@@ -422,7 +425,9 @@ public class KnowledgeDocumentService {
                         metadata.put("unit_label", chunk.unitLabel());
                     }
 
-                    vectorDocs.add(new Document(uuid, chunk.text(), metadata));
+                    // Correct corroborated visual-order headers before generating new vectors.
+                    String text = CatalogExtractor.repairHeader(current.getOriginalFilename(), chunk.text());
+                    vectorDocs.add(new Document(uuid, text, metadata));
                     chunkIds.add(uuid);
                 }
 
@@ -441,6 +446,13 @@ public class KnowledgeDocumentService {
                 current.setErrorMessage(null);
                 current.setIndexedAt(LocalDateTime.now());
                 documentRepository.save(current);
+                if (catalog != null) {
+                    try {
+                        catalog.indexed(current, vectorDocs);
+                    } catch (RuntimeException e) {
+                        log.warn("Catalog refresh deferred for document id={}", current.getId(), e);
+                    }
+                }
 
                 log.info("Indexed knowledge document id={}, file='{}', chunks={}, pages={}, ocr={}",
                         current.getId(), current.getOriginalFilename(),

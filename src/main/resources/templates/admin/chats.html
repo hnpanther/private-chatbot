@@ -55,10 +55,12 @@
                     <details th:if="${auditSources != null and auditSources[m.id] != null}" class="mt-2">
                         <summary class="small">منابع بازیابی‌شده برای پاسخ</summary>
                         <div class="small mt-2" th:each="source : ${auditSources[m.id]}">
+                            <div th:if="${source.diagnostics != null}" th:with="trace=${source.diagnostics}"
+                                 th:text="${trace.intent + ' · ' + trace.documentType + ' · ' + trace.identifiers + ' · گروه ' + trace.matchedGroups + ' · فایل ' + trace.matchedFiles + ' · قطعه ' + trace.selectedChunks + (trace.modelUsed ? ' · مدل' : ' · مستقیم')}"></div>
                             <bdi th:text="${source.source}"></bdi>
                             <span th:text="${source.location}"></span>
                             <span class="rag-method" th:each="method : ${source.methods}"
-                                  th:text="${method.name() == 'SEMANTIC' ? 'معنایی (RAG)' : (method.name() == 'EXACT' ? 'تطبیق دقیق' : 'کلیدواژه')}"></span>
+                                  th:text="${method.name() == 'SEMANTIC' ? 'معنایی (RAG)' : (method.name() == 'EXACT' ? 'تطبیق دقیق' : (method.name() == 'METADATA' ? 'شناسنامهٔ سند' : 'کلیدواژه'))}"></span>
                             <span class="rag-method" th:if="${source.semanticScore != null}"
                                   th:text="${'شباهت معنایی ' + #numbers.formatDecimal(source.semanticScore * 100, 1, 1) + '٪'}"></span>
                         </div>

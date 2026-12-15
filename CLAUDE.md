@@ -115,6 +115,10 @@ pgVector filter (pgVector cannot do overlap/substring matching on JSON values), 
 - String: `{"chatbot_id": "hr,safety,finance"}`
 - JSON array: `{"chatbot_id": ["hr", "safety", "finance"]}` — Spring AI deserializes this as a `List`, handled correctly
 
+### Document catalog
+
+CatalogQuery routes Persian inventory, count, number, comparison and document-specific requests before ordinary retrieval. DocumentCatalogRepository resolves current global and explicit assignments on INDEXED files before grouping. Preserve this boundary in both SQL and vector filters, including the final membership check. CatalogExtractor shares cover rules across ingestion and recovery. V8 owns the relational metadata and V9 indexes the existing PostgreSQL document ID expression. Preserve verified edits during automatic refresh. CatalogEnricher runs only for opt-in manual refreshes against loopback. Keep citation diagnostics behind ROLE_ADMIN, including history, streaming and audit views.
+
 ### RAG Query Enrichment
 Independent requests search only the current question. For follow-up cues, include up to three earlier user messages, stopping at the latest independent question. Visualizations of supplied sample data skip retrieval unless a source is requested. Apply `RAG_SIMILARITY_THRESHOLD` (default 0.60) only to semantic candidates. Interleave authorized PostgreSQL full-text and semantic matches by rank and deduplicate by chunk ID. Identifier lookups in the current turn use exact matching only. Keep the text expression in `RagTextRepository` aligned with the GIN index created by Flyway V4.
 

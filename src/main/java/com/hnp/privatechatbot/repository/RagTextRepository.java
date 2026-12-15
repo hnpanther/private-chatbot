@@ -56,11 +56,28 @@ public class RagTextRepository {
     public List<Document> search(String identifier, List<String> words, int limit,
                                  UnaryOperator<Document> authorizedPassage) {
         if (identifier == null && words.isEmpty()) return List.of();
+        return execute(identifier == null ? TEXT : EXACT,
+                identifier == null ? String.join(" | ", words) : identifier, List.of(), limit, authorizedPassage);
+    }
+
+    /** Filter authorized file IDs in SQL before computing the keyword result budget. */
+    @Transactional(readOnly = true)
+    public List<Document> scoped(List<Long> ids, List<String> words, int limit) {
+        if (ids.isEmpty() || words.isEmpty()) return List.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        String sql = TEXT.replace("ORDER BY", "AND metadata->>'document_id' IN (" + placeholders + ") ORDER BY");
+        return execute(sql, String.join(" | ", words), ids, limit, UnaryOperator.identity());
+    }
+
+    /** Bind text and identifiers separately from SQL and close the cursor at the result budget. */
+    private List<Document> execute(String sql, String query, List<Long> ids, int limit,
+                                   UnaryOperator<Document> authorizedPassage) {
         return jdbc.query(connection -> {
-            var statement = connection.prepareStatement(identifier == null ? TEXT : EXACT);
+            var statement = connection.prepareStatement(sql);
             statement.setFetchSize(64);
             statement.setQueryTimeout(5);
-            statement.setString(1, identifier == null ? String.join(" | ", words) : identifier);
+            statement.setString(1, query);
+            for (int i = 0; i < ids.size(); i++) statement.setString(2 + i, ids.get(i).toString());
             return statement;
         }, rs -> {
             List<Document> passages = new ArrayList<>();

@@ -4,6 +4,7 @@ import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.KnowledgeDocument;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.AdminService;
+import com.hnp.privatechatbot.service.DocumentCatalogService;
 import com.hnp.privatechatbot.service.KnowledgeDocumentService;
 import com.hnp.privatechatbot.service.UserService;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,7 @@ public class DocumentAdminController {
 
     private final KnowledgeDocumentService documentService;
     private final AdminService adminService;
+    private final DocumentCatalogService catalog;
     private final UserService userService;
 
     /** Renders the RAG Knowledge Base management page with multi-file upload and per-chatbot scoping. */
@@ -68,6 +70,10 @@ public class DocumentAdminController {
                 .filter(d -> d.getStatus() == KnowledgeDocument.Status.FAILED)
                 .count();
 
+        if (canEditCatalog(authentication)) {
+            model.addAttribute("catalogEntries", catalog.entries());
+            model.addAttribute("catalogTypes", catalog.types());
+        }
         model.addAttribute("documents", docs);
         model.addAttribute("chatbots", bots);
         model.addAttribute("isFullAdmin", fullAdmin);
@@ -177,6 +183,36 @@ public class DocumentAdminController {
         } catch (Exception e) {
             log.warn("Error deleting document id={}: {}", id, e.getMessage());
             ra.addFlashAttribute("error", "خطا در حذف سند: " + e.getMessage());
+        }
+        return "redirect:/admin/documents";
+    }
+
+    /** Restrict organization-wide catalog corrections to the system administrator. */
+    private boolean canEditCatalog(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
+
+    /** Rebuild only unverified metadata. This never re-embeds the underlying files. */
+    @PostMapping("/catalog/rebuild")
+    public String rebuildCatalog(Authentication authentication, RedirectAttributes redirect) {
+        if (!canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
+        int count = catalog.rebuild(true);
+        redirect.addFlashAttribute("success", "تعداد شناسنامه‌های بازسازی‌شده " + count);
+        return "redirect:/admin/documents";
+    }
+
+    /** Save a reviewed entry without mutating source text or embeddings. */
+    @PostMapping("/{id}/catalog")
+    public String verifyCatalog(@PathVariable Long id, Authentication authentication, RedirectAttributes redirect,
+                                @RequestParam String type, @RequestParam String number, @RequestParam String title,
+                                @RequestParam String subject, @RequestParam String revision, @RequestParam String location,
+                                @RequestParam String summary, @RequestParam String keywords, @RequestParam String attributes) {
+        if (!canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
+        try {
+            catalog.verify(id, type, number, title, subject, revision, location, summary, keywords, attributes);
+            redirect.addFlashAttribute("success", "شناسنامهٔ سند تأیید شد.");
+        } catch (IllegalArgumentException ex) {
+            redirect.addFlashAttribute("error", "مقادیر شناسنامه یا قالب ویژگی‌های JSON معتبر نیست.");
         }
         return "redirect:/admin/documents";
     }

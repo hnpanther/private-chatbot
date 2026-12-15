@@ -1,0 +1,188 @@
+package com.hnp.privatechatbot.service;
+
+import com.hnp.privatechatbot.dto.CatalogEntry;
+import com.hnp.privatechatbot.dto.RagCitationDto;
+import com.hnp.privatechatbot.dto.RagCitationDto.Method;
+import com.hnp.privatechatbot.repository.RagTextRepository;
+import com.hnp.privatechatbot.service.LlmService.RagRetrievalResult;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+
+import org.springframework.stereotype.Service;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/** Resolve authorized logical documents before selecting passages from each requested group. */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class CatalogRetrieval {
+    // Scale both relevance signals equally. Rank breaks near ties and rewards corroboration.
+    private static final double RELEVANCE_WEIGHT = 0.5;
+    private static final int RANK_OFFSET = 5;
+    private final DocumentCatalogService catalog;
+    private final RagTextRepository text;
+
+    /** Return null for ordinary chat so hybrid and directory paths stay intact. */
+    RagRetrievalResult route(long bot, String question, VectorStore vectors, int budget, double threshold) {
+        CatalogQuery query = CatalogQuery.parse(question);
+        if (query == null) return null;
+        if (query.keys().size() > budget) return direct("برای مقایسه، تعداد کمتری سند را در هر درخواست انتخاب کنید.");
+        List<CatalogEntry> visible = catalog.visible(bot, query.type(), query.keys());
+        var groups = new LinkedHashMap<String,List<CatalogEntry>>();
+        for (var entry : visible) {
+            if (query.keys().isEmpty() || query.keys().contains(entry.key())) {
+                groups.computeIfAbsent(entry.group(), ignored -> new ArrayList<>()).add(entry);
+            }
+        }
+        if (groups.isEmpty() && query.type().isBlank() && !query.keys().isEmpty()) return null;
+        if (query.keys().stream().anyMatch(k -> groups.values().stream().noneMatch(g -> g.getFirst().key().equals(k)))) {
+            return direct("برای یک یا چند شمارهٔ درخواستی سندی در دسترس پیدا نشد.");
+        }
+        if (!query.keys().isEmpty() && groups.size() > query.keys().size()) {
+            return direct("این شماره در چند نوع سند وجود دارد. لطفاً نوع سند را هم مشخص کنید.");
+        }
+        if (groups.isEmpty()) return direct("در فهرست اسناد در دسترس موردی پیدا نشد.");
+
+        List<RagCitationDto> citations = new ArrayList<>();
+        List<String> rows = new ArrayList<>();
+        List<String> passages = new ArrayList<>();
+        int files = 0, chunks = 0;
+        // Comparing just the registered topics does not require passage retrieval.
+        boolean topicsOnly = query.intent() == CatalogQuery.Intent.COMPARE
+                && RagLookup.parse("", query.search()).words().stream()
+                .allMatch(w -> Set.of("موضوع", "عنوان", "موضوعات").contains(w));
+        boolean qa = query.intent() == CatalogQuery.Intent.DOCUMENT_QA
+                || (query.intent() == CatalogQuery.Intent.COMPARE && !topicsOnly);
+        boolean hasEvidence = false;
+        int remaining = budget;
+        int left = groups.size();
+        for (var group : groups.values()) {
+            files += group.size();
+            chunks += group.stream().mapToInt(CatalogEntry::chunks).sum();
+            group.sort(Comparator.comparing(CatalogEntry::verified).thenComparing(CatalogEntry::confidence)
+                    .thenComparing(CatalogEntry::revision).reversed());
+            CatalogEntry best = group.getFirst();
+            String number = best.number().isBlank() ? best.title() : best.number();
+            String subject = best.subject().isBlank() ? "موضوع ثبت نشده" : best.subject();
+            rows.add("- " + literal(number) + " — " + literal(subject));
+            for (var entry : group) {
+                citations.add(new RagCitationDto(entry.filename(), entry.location(),
+                        entry.number() + " " + entry.subject(), entry.id(), Set.of(Method.METADATA)));
+            }
+            if (!qa) continue;
+            if (best.verified() && (!best.summary().isBlank() || !best.attributes().strip().equals("{}"))) {
+                hasEvidence = true;
+                // Reviewed fields remain attributable even if the source passage is not among the top hits.
+                passages.add("[" + number + "] " + best.summary() + "\n" + best.attributes());
+            }
+            var hits = ranked(group, query, question, vectors, Math.max(1, remaining / left--), threshold);
+            remaining -= hits.size();
+            hasEvidence |= !hits.isEmpty();
+            if (hits.isEmpty() && !best.verified()) passages.add(number + " — شواهد کافی پیدا نشد.");
+            for (Hit hit : hits) {
+                var doc = hit.doc();
+                var entry = hit.entry();
+                String content = CatalogExtractor.repairHeader(entry.filename(), doc.getText());
+                String location = CatalogExtractor.location(doc);
+                passages.add("[" + number + " | " + location + "]\n" + content);
+                citations.add(new RagCitationDto(entry.filename(), location,
+                        content.substring(0, Math.min(220, content.length())), entry.id(), hit.methods(), hit.score()));
+            }
+        }
+        String count = groups.size() + " " + CatalogExtractor.TYPES.getOrDefault(query.type(), "سند") + " در " + files + " فایل";
+        String inventory = String.join("\n", rows);
+        String answer = switch (query.intent()) {
+            case COUNT -> count;
+            case LIST -> count + "\n\n" + inventory;
+            case IDENTIFIER -> inventory;
+            case DOCUMENT_QA, COMPARE -> topicsOnly ? inventory : !hasEvidence ? "در اسناد انتخاب‌شده شواهد کافی پیدا نشد." : null;
+        };
+        var trace = new RagCitationDto.Diagnostics(query.intent().name(), query.type(),
+                String.join(", ", query.keys()), query.keys().isEmpty() ? visible.size() : catalog.countVisible(bot, query.type()),
+                groups.size(), files, chunks,
+                citations.size() - files, answer == null);
+        citations.set(0, citations.getFirst().withDiagnostics(trace));
+        String context = answer == null ? inventory + "\n\n" + String.join("\n\n", passages) : "";
+        return new RagRetrievalResult(context, List.copyOf(citations), answer);
+    }
+
+    /** Keep catalog fields from producing Markdown links or code blocks. */
+    private static String literal(String value) {
+        return value.replaceAll("[\\r\\n\\x60<>\\[\\]*|]", " ").strip();
+    }
+
+    /** Never guess missing or ambiguous identifiers. */
+    private static RagRetrievalResult direct(String value) {
+        return new RagRetrievalResult("", List.of(), value);
+    }
+
+    /** A ranked source passage with retrieval provenance. */
+    private record Hit(Document doc, CatalogEntry entry, Set<Method> methods, Double score, double rank) {}
+
+    /** Rerank offline by query coverage, reciprocal rank and corroboration across search paths. */
+    private List<Hit> ranked(List<CatalogEntry> group, CatalogQuery query, String question,
+                             VectorStore vectors, int limit, double threshold) {
+        var entries = group.stream().collect(Collectors.toMap(CatalogEntry::id, e -> e));
+        List<Long> ids = group.stream().map(CatalogEntry::id).sorted().toList();
+        List<String> words = RagLookup.parse("", query.search()).words();
+        int candidates = Math.max(20, limit * 5);
+        var hits = new LinkedHashMap<String,Hit>();
+        try {
+            if (!words.isEmpty()) collect(hits, entries, words, text.scoped(ids, words, candidates), Method.KEYWORD, threshold);
+        } catch (RuntimeException e) {
+            log.warn("Scoped keyword retrieval failed ({})", e.getClass().getSimpleName());
+        }
+        if (vectors != null) {
+            try {
+                String filter = "document_id in [" + ids.stream().map(String::valueOf).collect(Collectors.joining(",")) + "]";
+                var request = SearchRequest.builder().query(question).filterExpression(filter)
+                        .similarityThreshold(threshold).topK(candidates).build();
+                collect(hits, entries, words, vectors.similaritySearch(request), Method.SEMANTIC, threshold);
+            } catch (RuntimeException e) {
+                log.warn("Scoped semantic retrieval failed ({})", e.getClass().getSimpleName());
+            }
+        }
+        return hits.values().stream().sorted(Comparator.comparingDouble(Hit::rank).reversed()).limit(limit).toList();
+    }
+
+    /** Verify membership even if a vector backend ignores the metadata predicate. */
+    private static void collect(Map<String,Hit> hits, Map<Long,CatalogEntry> entries, List<String> words,
+                                List<Document> candidates, Method method, double threshold) {
+        if (candidates == null) return;
+        int index = 0;
+        for (var doc : candidates) {
+            if (doc.getText() == null || doc.getText().isBlank()) continue;
+            CatalogEntry entry;
+            try {
+                entry = entries.get(Long.valueOf(String.valueOf(doc.getMetadata().get("document_id"))));
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            if (entry == null) continue;
+            Double score = method == Method.SEMANTIC ? doc.getScore() : null;
+            if (method == Method.SEMANTIC && (score == null || !Double.isFinite(score) || score < threshold || score > 1)) continue;
+            String content = RagLookup.fold(doc.getText());
+            double coverage = words.stream().filter(content::contains).count() / (double)Math.max(1, words.size());
+            double rank = 1.0 / (RANK_OFFSET + index++);
+            if (score != null) {
+                // A score at the configured floor contributes rank only. An exact semantic match
+                // can compete with full keyword coverage even when the wording differs completely.
+                double relevance = threshold >= 1 ? 1 : (score - threshold) / (1 - threshold);
+                rank += RELEVANCE_WEIGHT * relevance;
+            }
+            Hit previous = hits.get(doc.getId());
+            var methods = EnumSet.of(method);
+            if (previous != null) {
+                methods.addAll(previous.methods());
+                rank += previous.rank();
+            } else {
+                rank += RELEVANCE_WEIGHT * coverage;
+            }
+            hits.put(doc.getId(), new Hit(doc, entry, methods, score, rank));
+        }
+    }
+}

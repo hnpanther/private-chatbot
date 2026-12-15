@@ -250,7 +250,8 @@ public class ChatApiController {
         }
 
         String modelMessage = ChatService.modelMessage(turn.userMessage(), attachmentContext);
-        var rag = llmService.retrieveRag(turn.chatBot(), turn.history(), turn.userMessage());
+        var rag = LlmService.RagRetrievalResult.withFiles(
+                llmService.retrieveRag(turn.chatBot(), turn.history(), turn.userMessage()), attachmentContext);
         List<RagCitationDto> citations = rag == null ? List.of() : rag.citations();
         var visible = ChatService.visibleCitations(user, citations);
         if (!visible.isEmpty() && !sendSseEvent(emitter, "citations", Map.of("citations", visible))) {

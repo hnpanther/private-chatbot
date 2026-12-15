@@ -30,6 +30,11 @@
                     ذخیره فایل‌ها در پوشه محلی <code class="mono">data/</code>، استخراج متن با Apache Tika 4.1 (شامل OCR فارسی) و اختصاص دقیق هر سند به چت‌بات‌های مرتبط
                 </p>
             </div>
+            <form th:if="${catalogEntries != null}" th:action="@{/admin/documents/catalog/rebuild}" method="post">
+                <button class="pcb-btn" title="اسناد تأییدشده تغییر نمی‌کنند و امبدینگ تکرار نمی‌شود">
+                    <i class="bi bi-arrow-clockwise"></i> بازسازی شناسنامه‌ها
+                </button>
+            </form>
             <button class="pcb-btn pcb-btn-primary" type="button" onclick="openUploadDialog()">
                 <i class="bi bi-cloud-arrow-up"></i>
                 <span>بارگذاری سند جدید</span>
@@ -173,6 +178,20 @@
                             <td style="font-size:0.78rem;color:var(--text-muted);" th:text="${@shamsi.format(doc.createdAt)}"></td>
                             <td>
                                 <div style="display:flex;align-items:center;gap:0.35rem;">
+                                    <!-- A single editor is shared by all indexed documents. -->
+                                    <th:block th:if="${catalogEntries != null and catalogEntries[doc.id] != null}">
+                                        <button type="button" class="pcb-btn sm" th:with="entry=${catalogEntries[doc.id]}"
+                                                th:data-url="@{/admin/documents/{id}/catalog(id=${doc.id})}"
+                                                th:data-type="${entry.type}" th:data-number="${entry.number}"
+                                                th:data-title="${entry.title}" th:data-subject="${entry.subject}"
+                                                th:data-revision="${entry.revision}" th:data-location="${entry.location}"
+                                                th:data-summary="${entry.summary}" th:data-keywords="${entry.keywords}"
+                                                th:data-attributes="${entry.attributes}" th:data-confidence="${entry.confidence}"
+                                                onclick="editCatalog(this)">
+                                            <i class="bi bi-journal-check"></i>
+                                            <span th:text="${entry.verified ? 'تأییدشده' : 'شناسنامه'}"></span>
+                                        </button>
+                                    </th:block>
                                     <!-- Edit Chatbot Scope Button -->
                                     <button type="button" class="pcb-btn pcb-btn-icon sm"
                                             title="تعیین چت‌بات‌های مرتبط با این سند"
@@ -324,9 +343,50 @@
     </div>
 </div>
 
+<!-- Reviewed catalog fields are protected from automatic refreshes. -->
+<div th:if="${catalogEntries != null}" class="pcb-dialog-backdrop" id="catalogModal">
+    <div class="pcb-dialog lg">
+        <form id="catalogForm" method="post" th:action="@{/admin/documents}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">بازبینی شناسنامهٔ سند</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon" data-close-dialog aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <p id="catalogConfidence"></p>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem">
+                    <label>نوع سند<select class="pcb-input" name="type">
+                        <option th:each="option : ${catalogTypes}" th:value="${option.key}" th:text="${option.value}"></option>
+                    </select></label>
+                    <label>شمارهٔ مشترک اسناد مرتبط<input class="pcb-input" dir="ltr" name="number" maxlength="100"></label>
+                    <label>نسخه<input class="pcb-input" name="revision" maxlength="50"></label>
+                    <label>صفحه یا بخش مرجع<input class="pcb-input" name="location" maxlength="100"></label>
+                </div>
+                <label style="display:block">عنوان<input class="pcb-input" name="title" maxlength="500" required></label>
+                <label style="display:block">موضوع<textarea class="pcb-input" name="subject" maxlength="1000"></textarea></label>
+                <label style="display:block">خلاصه<textarea class="pcb-input" name="summary" maxlength="2000"></textarea></label>
+                <label style="display:block">کلیدواژه‌ها<input class="pcb-input" name="keywords" maxlength="500"></label>
+                <label style="display:block">ویژگی‌های اختصاصی (JSON)<textarea class="pcb-input" name="attributes" dir="ltr" maxlength="4000"></textarea></label>
+            </div>
+            <div class="pcb-dialog-footer"><button class="pcb-btn pcb-btn-primary">ذخیره و تأیید</button></div>
+        </form>
+    </div>
+</div>
+
 <script th:src="@{/js/app.js}"></script>
 <script th:inline="javascript">
     const contextPath = /*[[@{/}]]*/ '/';
+
+    /** Fill plain form controls without injecting document text into markup. */
+    function editCatalog(button) {
+        const form = document.getElementById('catalogForm');
+        form.action = button.dataset.url;
+        for (const field of form.elements) {
+            if (field.name && Object.hasOwn(button.dataset, field.name)) field.value = button.dataset[field.name];
+        }
+        document.getElementById('catalogConfidence').textContent =
+            'امتیاز شناسنامه ' + button.dataset.confidence + ' از ۱۰۰ · بازسازی خودکار اطلاعات تأییدشده را تغییر نمی‌دهد.';
+        window.PcbUI.openDialog('catalogModal');
+    }
 
     function openUploadDialog() {
         const input = document.getElementById('uploadFilesInput');

@@ -301,6 +301,26 @@ In the admin panel, the **RAG Filter Key** field on each chatbot is a comma-sepa
 | `hr`               | Search documents where `chatbot_id` contains `hr`, plus all untagged documents |
 | `hr,safety`        | Search documents where `chatbot_id` contains `hr` OR `safety`, plus all untagged documents |
 
+### Document catalog and scoped retrieval
+
+Flyway V8 adds a catalog row per indexed knowledge document. V9 indexes the PostgreSQL vector metadata document ID. On startup, missing and stale rows are rebuilt from up to eight existing chunks per file. This does not reprocess files or regenerate embeddings. Documents without readable chunks require a successful indexing run. Native and external ingestion also populate the catalog.
+
+The catalog uses global scope and current explicit chatbot assignments. Legacy tag-only vectors remain searchable through ordinary hybrid search but cannot contribute to inventory counts. Unnumbered files remain separate. Matching numbers are grouped within a document type after access filtering. A verified subject takes priority over automatically extracted subjects. Extraction scores indicate the rule used and are not probabilities.
+
+| Request | Behavior |
+|---|---|
+| Inventory or count | Read all matching logical groups independently of the chunk budget. Include the physical file count. |
+| Subject by number | Normalize Persian, Arabic and Latin digits, leading zeros and tender prefixes. Preserve source numbering for display. |
+| Comparison | Compare registered topics directly. Divide the passage budget across requested groups for detailed comparisons. |
+| Detail by number | Restrict keyword and semantic candidates to authorized file IDs. Rerank locally using term coverage and reciprocal rank. |
+| Other requests | Keep existing directory and hybrid retrieval paths. |
+
+Direct answers bypass chat inference unless the current turn includes attachment context. The catalog does not implement arbitrary aggregations or field filters. Review automatic subjects before relying on them for reporting, especially for scanned covers or mixed-direction text.
+
+System administrators can review the metadata in the document manager, correct grouping numbers, and save verified fields. A manual rebuild skips verified rows. The admin citation panel shows the route, source methods, file and passage counts and generation mode. Ordinary citation permissions never expose this trace.
+
+Optional local extraction is disabled by default. Set `RAG_CATALOG_LOCAL_MODEL` to an already installed offline Ollama model on loopback port 11434 to fill missing subjects for recognized types during manual rebuilds only. Use a local model with cloud features disabled. Only verbatim single-line quotes from the supplied cover are accepted. Each request has a 20-second timeout. The rebuild runs synchronously, so enable this option only when its latency is acceptable.
+
 ### External pgVector & File Ingestion REST API (`/api/v1/external`)
 
 External applications (for example, an external OCR + chunking + embedding microservice, ETL worker, or document management platform) can push **both physical files AND pre-computed vector embeddings** directly into this application's `pgVector` store (`vector_store`) and local `data/` storage over HTTP, receive a persistent **`documentId`**, and later delete both the stored file and all of its `pgVector` rows using that **`documentId`**.

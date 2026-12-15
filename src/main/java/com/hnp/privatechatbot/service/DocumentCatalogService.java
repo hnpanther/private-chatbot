@@ -1,0 +1,100 @@
+package com.hnp.privatechatbot.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hnp.privatechatbot.dto.CatalogEntry;
+import com.hnp.privatechatbot.entity.KnowledgeDocument;
+import com.hnp.privatechatbot.repository.DocumentCatalogRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.document.Document;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/** Maintains reviewable metadata independently of vector generation and document storage. */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class DocumentCatalogService {
+    private final DocumentCatalogRepository repository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private CatalogEnricher enricher;
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** Recover previously indexed files and interrupted catalog writes without OCR or embeddings. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void recover() {
+        rebuild(false);
+    }
+
+    /** Page through indexed files. A bad cover cannot block the remaining documents. */
+    public synchronized int rebuild(boolean refresh) {
+        long cursor = 0;
+        int saved = 0;
+        while (true) {
+            var page = repository.pending(cursor, refresh);
+            if (page.isEmpty()) return saved;
+            for (var doc : page) {
+                cursor = doc.id();
+                try {
+                    var cover = repository.cover(cursor);
+                    if (cover.isEmpty()) continue;
+                    var row = CatalogExtractor.extract(cursor, doc.filename(), doc.count(), cover);
+                    // Startup recovery stays independent of model latency and availability.
+                    repository.save(refresh ? enricher.enrich(row, cover) : row);
+                    saved++;
+                } catch (RuntimeException e) {
+                    log.warn("Catalog extraction skipped for document id={} ({})", cursor, e.getClass().getSimpleName());
+                }
+            }
+        }
+    }
+
+    /** Index the same bounded cover for native uploads and externally supplied chunks. */
+    public void indexed(KnowledgeDocument doc, List<Document> chunks) {
+        repository.save(CatalogExtractor.extract(doc.getId(), doc.getOriginalFilename(), doc.getChunkCount(),
+                chunks.stream().limit(8).toList()));
+    }
+
+    /** Load only live assignments for a request. */
+    List<CatalogEntry> visible(long botId, String type, List<String> keys) {
+        return repository.select(botId, type, keys);
+    }
+
+    /** Limit diagnostic counts to the same scope as the actual retrieval. */
+    int countVisible(long botId, String type) {
+        return repository.countVisible(botId, type);
+    }
+
+    /** Display names for the administrator's document type selector. */
+    public Map<String,String> types() {
+        return CatalogExtractor.TYPES;
+    }
+
+    /** Admin page projection keyed by physical file ID. */
+    public Map<Long,CatalogEntry> entries() {
+        return repository.all().stream().collect(Collectors.toMap(CatalogEntry::id, Function.identity()));
+    }
+
+    /** A human correction takes precedence over subsequent extraction and reindexing. */
+    public void verify(long id, String type, String number, String title, String subject, String revision,
+                       String location, String summary, String keywords, String attributes) {
+        if (!CatalogExtractor.TYPES.containsKey(type) || number.length() > 100 || title.isBlank()
+                || title.length() > 500 || subject.length() > 1000 || revision.length() > 50
+                || location.length() > 100 || summary.length() > 2000 || keywords.length() > 500
+                || attributes.length() > 4000) throw new IllegalArgumentException("Invalid document metadata");
+        try {
+            if (!JSON.readTree(attributes).isObject()) throw new IllegalArgumentException("Expected a JSON object");
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("Invalid attribute JSON", e);
+        }
+        repository.save(new CatalogEntry(id, "", 0, type, number.strip(), CatalogExtractor.key(number),
+                title.strip(), subject.strip(), revision.strip(), summary.strip(), keywords.strip(),
+                attributes, 100, true, location.strip()));
+    }
+}
