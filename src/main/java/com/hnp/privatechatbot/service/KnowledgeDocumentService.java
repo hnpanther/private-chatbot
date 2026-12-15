@@ -13,8 +13,8 @@ import com.hnp.privatechatbot.service.tika.SmartTextChunker;
 import com.hnp.privatechatbot.service.tika.TextQuality;
 import com.hnp.privatechatbot.service.tika.TikaClient;
 import com.hnp.privatechatbot.service.tika.TikaReading;
+import com.hnp.privatechatbot.storage.StorageUnavailableException;
 import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -27,12 +27,10 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -88,18 +86,9 @@ public class KnowledgeDocumentService {
     }
 
     /**
-     * Strictly single-threaded FIFO scheduled worker ensuring at most ONE file is sent to Apache Tika
-     * at any point in time across all concurrent uploaders, and automatically retrying queued items
-     * whenever Tika comes back online.
+     * The one Tika worker, shared with private chat files. This service does not start a second thread.
      */
-    private final ScheduledExecutorService ingestionExecutor = Executors.newSingleThreadScheduledExecutor(runnable -> {
-        Thread t = new Thread(runnable, "rag-tika-fifo-worker");
-        t.setDaemon(true);
-        return t;
-    });
-
-    /** Mutual-exclusion lock serializing extraction/embedding even if triggered synchronously. */
-    private final Object sequentialIngestionLock = new Object();
+    private final TikaWorkQueue tikaQueue;
 
     /** Deduplicates pending delayed retry timers while waiting for Tika to become reachable. */
     private final AtomicBoolean retryTimerScheduled = new AtomicBoolean(false);
@@ -122,6 +111,14 @@ public class KnowledgeDocumentService {
     @Value("${app.rag.chunk-overlap:100}")
     private int chunkOverlap = 100;
 
+    /** Exact row counts stop here. Larger sheets still report the cap instead of stalling every other user. */
+    @Value("${app.table.max-scan-rows:200000}")
+    private int tableMaxScanRows = 200_000;
+
+    /** How many data rows are embedded. The profile chunk still carries the full scanned count. */
+    @Value("${app.table.index-rows:8000}")
+    private int tableIndexRows = 8_000;
+
     /** Controls whether uploaded documents are automatically submitted to the async worker (disableable in unit tests). */
     private boolean asyncSubmissionEnabled = true;
 
@@ -130,21 +127,34 @@ public class KnowledgeDocumentService {
                                     ChatBotRepository chatBotRepository,
                                     DocumentStorageService storageService,
                                     TikaClient tikaClient,
-                                    ObjectProvider<VectorStore> vectorStoreProvider) {
+                                    ObjectProvider<VectorStore> vectorStoreProvider,
+                                    TikaWorkQueue tikaQueue) {
         this(documentRepository, chatBotRepository, storageService, tikaClient,
-                vectorStoreProvider != null ? vectorStoreProvider.getIfAvailable() : null);
+                vectorStoreProvider != null ? vectorStoreProvider.getIfAvailable() : null, tikaQueue);
+    }
+
+    /** Test constructor. Its queue is private to this instance and accepts no background jobs. */
+    public KnowledgeDocumentService(KnowledgeDocumentRepository documentRepository,
+                                    ChatBotRepository chatBotRepository,
+                                    DocumentStorageService storageService,
+                                    TikaClient tikaClient,
+                                    VectorStore vectorStore) {
+        this(documentRepository, chatBotRepository, storageService, tikaClient, vectorStore, new TikaWorkQueue());
+        this.tikaQueue.setAcceptJobs(false);
     }
 
     public KnowledgeDocumentService(KnowledgeDocumentRepository documentRepository,
                                     ChatBotRepository chatBotRepository,
                                     DocumentStorageService storageService,
                                     TikaClient tikaClient,
-                                    VectorStore vectorStore) {
+                                    VectorStore vectorStore,
+                                    TikaWorkQueue tikaQueue) {
         this.documentRepository = documentRepository;
         this.chatBotRepository = chatBotRepository;
         this.storageService = storageService;
         this.tikaClient = tikaClient;
         this.vectorStore = vectorStore;
+        this.tikaQueue = tikaQueue;
     }
 
     /** Re-queues any documents left in transient states (QUEUED / EXTRACTING / EMBEDDING) across a server restart. */
@@ -171,13 +181,9 @@ public class KnowledgeDocumentService {
         }
     }
 
-    @PreDestroy
-    public void shutdownWorker() {
-        ingestionExecutor.shutdownNow();
-    }
-
     public void setAsyncSubmissionEnabled(boolean enabled) {
         this.asyncSubmissionEnabled = enabled;
+        this.tikaQueue.setAcceptJobs(enabled);
     }
 
     /**
@@ -325,7 +331,7 @@ public class KnowledgeDocumentService {
 
     /**
      * Executes extraction, chunking, and vector embedding for a single document while holding
-     * {@link #sequentialIngestionLock} so at most ONE document is ever sent to Tika concurrently.
+     * the shared {@link TikaWorkQueue} so at most ONE file is ever sent to Tika concurrently.
      *
      * <p>If Apache Tika is unreachable or temporarily busy (HTTP 429), the document is kept in
      * {@link KnowledgeDocument.Status#QUEUED} rather than failing, and an automatic retry is scheduled.
@@ -338,7 +344,10 @@ public class KnowledgeDocumentService {
     }
 
     private ProcessingResult processDocumentSynchronized(Long documentId) {
-        synchronized (sequentialIngestionLock) {
+        return tikaQueue.exclusive(() -> processDocumentBody(documentId));
+    }
+
+    private ProcessingResult processDocumentBody(Long documentId) {
             Optional<KnowledgeDocument> opt = documentRepository.findById(documentId);
             if (opt.isEmpty()) {
                 return ProcessingResult.DONE;
@@ -353,12 +362,24 @@ public class KnowledgeDocumentService {
 
                 updateStatus(documentId, KnowledgeDocument.Status.EXTRACTING, null);
 
-                // 1. Extract text units via UTF-8 fast path or Apache Tika 4.1 two-lane client
-                ExtractionOutcome extracted = extractDocumentUnits(doc);
+                // Spreadsheets are counted locally. Their profile chunk answers aggregate questions,
+                // and only a bounded set of rows is embedded for lookup.
                 String extension = fileExtension(doc);
-                List<SmartTextChunker.TextChunk> chunks = Set.of("xls", "xlsx").contains(extension)
-                        ? SmartTextChunker.chunkSpreadsheetRows(extracted.units(), chunkSize)
-                        : SmartTextChunker.chunkUnits(extracted.units(), chunkSize, chunkOverlap);
+                List<SmartTextChunker.TextChunk> chunks;
+                ExtractionOutcome extracted;
+                if (TabularTable.supports(extension)) {
+                    try (InputStream in = storageService.openStream(doc.getStoredPath())) {
+                        TabularTable.TableScan scan = TabularTable.scan(in, extension, tableMaxScanRows, tableIndexRows);
+                        chunks = TabularTable.knowledgeChunks(scan, doc.getOriginalFilename(), chunkSize);
+                    }
+                    int chars = chunks.stream().mapToInt(chunk -> chunk.text().length()).sum();
+                    extracted = new ExtractionOutcome(List.of(), 1, false, chars);
+                } else {
+                    extracted = extractDocumentUnits(doc);
+                    chunks = Set.of("xls").contains(extension)
+                            ? SmartTextChunker.chunkSpreadsheetRows(extracted.units(), chunkSize)
+                            : SmartTextChunker.chunkUnits(extracted.units(), chunkSize, chunkOverlap);
+                }
 
                 if (chunks.isEmpty()) {
                     markFailed(documentId, "متن قابل استخراجی در این سند یافت نشد (ممکن است تصویر بدون متن یا فایل رمزگذاری‌شده باشد)");
@@ -439,12 +460,26 @@ public class KnowledgeDocumentService {
                 Thread.currentThread().interrupt();
                 updateStatus(documentId, KnowledgeDocument.Status.QUEUED, "پردازش متوقف شد؛ در صف تلاش مجدد");
                 return ProcessingResult.DEFERRED_TIKA_UNAVAILABLE;
+            } catch (StorageUnavailableException e) {
+                log.warn("File store unavailable for document id={}: {}", documentId, e.getMessage());
+                updateStatus(documentId, KnowledgeDocument.Status.QUEUED,
+                        "در صف انتظار اتصال به فضای ذخیره‌سازی فایل");
+                return ProcessingResult.DEFERRED_TIKA_UNAVAILABLE;
+            } catch (UncheckedIOException e) {
+                if (StorageUnavailableException.findIn(e).isPresent()) {
+                    log.warn("File store unavailable for document id={}: {}", documentId, e.getMessage());
+                    updateStatus(documentId, KnowledgeDocument.Status.QUEUED,
+                            "در صف انتظار اتصال به فضای ذخیره‌سازی فایل");
+                    return ProcessingResult.DEFERRED_TIKA_UNAVAILABLE;
+                }
+                log.error("Failed to index knowledge document id={}: {}", documentId, e.getMessage(), e);
+                markFailed(documentId, "خطا در پردازش یا امبدینگ سند: " + safeTruncate(e.getMessage(), 320));
+                return ProcessingResult.DONE;
             } catch (Exception e) {
                 log.error("Failed to index knowledge document id={}: {}", documentId, e.getMessage(), e);
                 markFailed(documentId, "خطا در پردازش یا امبدینگ سند: " + safeTruncate(e.getMessage(), 320));
                 return ProcessingResult.DONE;
             }
-        }
     }
 
     // ── Internal FIFO Queue & Extraction Helpers ─────────────────────────────
@@ -465,7 +500,7 @@ public class KnowledgeDocumentService {
         if (!asyncSubmissionEnabled) {
             return;
         }
-        ingestionExecutor.execute(this::drainQueuedDocumentsSequentially);
+        tikaQueue.submit(this::drainQueuedDocumentsSequentially);
     }
 
     /**
@@ -512,7 +547,7 @@ public class KnowledgeDocumentService {
 
     private boolean requiresTikaContainer(KnowledgeDocument doc) {
         String ext = fileExtension(doc);
-        if (DIRECT_UTF8_EXTENSIONS.contains(ext)) {
+        if (DIRECT_UTF8_EXTENSIONS.contains(ext) || TabularTable.supports(ext)) {
             return false;
         }
         return doc.getContentType() == null || !doc.getContentType().startsWith("text/");
@@ -525,10 +560,10 @@ public class KnowledgeDocumentService {
         if (retryTimerScheduled.compareAndSet(false, true)) {
             int delay = Math.max(2, tikaRetryDelaySeconds);
             log.info("Scheduling automatic Tika queue retry in {} second(s)", delay);
-            ingestionExecutor.schedule(() -> {
+            tikaQueue.schedule(() -> {
                 retryTimerScheduled.set(false);
                 drainQueuedDocumentsSequentially();
-            }, delay, TimeUnit.SECONDS);
+            }, delay);
         }
     }
 

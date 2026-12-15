@@ -287,13 +287,15 @@
             const trimmedCode = code.replace(/\n$/, '');
             const encodedRaw = encodeURIComponent(trimmedCode);
             const highlighted = highlightCode(escapeHtml(trimmedCode), rawLang);
+            const allowCopy = window.PcbChatCaps && window.PcbChatCaps.copyCode;
             codeBlocks.push(
                 `<div class="code-block-wrap">` +
                     `<div class="code-block-header">` +
                         `<span class="mono">${label}</span>` +
-                        `<button type="button" class="code-copy-btn" data-raw-code="${encodedRaw}" onclick="window.PcbUI.copyCodeButton(this)">` +
-                            `<i class="bi bi-clipboard"></i> کپی` +
-                        `</button>` +
+                        (allowCopy
+                            ? `<button type="button" class="code-copy-btn" data-raw-code="${encodedRaw}" onclick="window.PcbUI.copyCodeButton(this)">` +
+                                `<i class="bi bi-clipboard"></i> کپی</button>`
+                            : '') +
                     `</div>` +
                     `<pre><code>${highlighted}</code></pre>` +
                 `</div>`

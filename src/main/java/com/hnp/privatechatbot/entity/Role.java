@@ -56,6 +56,24 @@ public class Role {
     @Column(name = "monthly_token_limit")
     private Long monthlyTokenLimit;
 
+    /**
+     * Per-member upload ceiling in bytes for private chat files.
+     * {@code null} follows the application default, {@code -1} means the server hard ceiling,
+     * and a positive value is this group's own cap.
+     */
+    @Column(name = "attachment_max_bytes")
+    private Long attachmentMaxBytes;
+
+    /**
+     * Formats this group may attach. Empty means every supported format when
+     * {@link Permission#CHAT_ATTACH_FILE} is granted. A user in several groups receives the union.
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "role_attachment_formats", joinColumns = @JoinColumn(name = "role_id"))
+    @Enumerated(EnumType.STRING)
+    @Column(name = "format_name", length = 20)
+    private Set<AttachmentFormat> attachmentFormats = new HashSet<>();
+
     /** Granular capabilities granted to members of this group. */
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "role_permissions", joinColumns = @JoinColumn(name = "role_id"))

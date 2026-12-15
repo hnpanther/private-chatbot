@@ -1,16 +1,20 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.storage.BlobStore;
+import com.hnp.privatechatbot.storage.FilesystemBlobStore;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -18,23 +22,22 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Manages physical disk storage of uploaded RAG documents inside the project's local
- * {@code data/} directory (configured via {@code app.storage.data-dir}, git-ignored).
+ * Stores knowledge documents and private chat files through one {@link BlobStore} each.
+ * {@code app.storage.type=filesystem} (the default) keeps them under {@code ./data/documents} and
+ * {@code ./data/chat-attachments}. {@code app.storage.type=s3} puts the same keys in
+ * {@code <prefix>documents/} and {@code <prefix>chat-attachments/} of one bucket. A private chat
+ * file is never written into the knowledge-document namespace.
  *
- * <p>Security guarantees:
- * <ul>
- *   <li>All relative paths are resolved against the normalized root directory and verified
- *       with {@link Path#startsWith(Path)} to prevent directory-traversal escapes.</li>
- *   <li>User-supplied filenames are sanitized to remove path separators, control characters,
- *       and reserved Windows device characters while preserving readable Persian and Latin names.</li>
- *   <li>Files are streamed directly to disk in 16 KB chunks while computing SHA-256 in a single pass.</li>
- * </ul>
+ * <p>The value saved on the row is still {@code documents/<uuid>/<file>} or
+ * {@code chat-attachments/<uuid>/<file>}. The first segment selects the store; the rest is the
+ * store's key. User-supplied names are a single safe segment. Bytes are hashed while they spool,
+ * then moved into the store so a failed write leaves nothing half-published.
  */
 @Service
 @Slf4j
 public class DocumentStorageService {
 
-    /** Result returned after streaming an uploaded file onto local disk. */
+    /** Result returned after a file has been published into its namespace. */
     public record StoredFile(
             String originalFilename,
             String storedRelativePath,
@@ -43,43 +46,72 @@ public class DocumentStorageService {
             String sha256Hex
     ) {}
 
+    private final BlobStore documents;
+    private final BlobStore chatAttachments;
     private final Path rootDir;
 
-    public DocumentStorageService(@Value("${app.storage.data-dir:./data}") String dataDir) {
+    /** Filesystem stores under {@code dataDir}, for tests and for a process started without Spring. */
+    public DocumentStorageService(String dataDir) {
+        Path root = Path.of(dataDir).toAbsolutePath().normalize();
+        this.rootDir = root;
+        this.documents = new FilesystemBlobStore(root.resolve("documents"));
+        this.chatAttachments = new FilesystemBlobStore(root.resolve("chat-attachments"));
+    }
+
+    @Autowired
+    public DocumentStorageService(@Qualifier("documentBlobStore") BlobStore documents,
+                                  @Qualifier("chatAttachmentBlobStore") BlobStore chatAttachments,
+                                  @Value("${app.storage.data-dir:./data}") String dataDir) {
+        this.documents = documents;
+        this.chatAttachments = chatAttachments;
         this.rootDir = Path.of(dataDir).toAbsolutePath().normalize();
     }
 
     @PostConstruct
     public void initStorageDirectory() throws IOException {
-        Files.createDirectories(rootDir.resolve("documents"));
-        log.info("Local RAG document storage initialized at: {}", rootDir);
+        Files.createDirectories(rootDir.resolve("tmp"));
+        if (documents instanceof FilesystemBlobStore docs) {
+            Files.createDirectories(docs.root());
+        }
+        if (chatAttachments instanceof FilesystemBlobStore chats) {
+            Files.createDirectories(chats.root());
+        }
+        log.info("File storage ready. Knowledge documents: {}. Private chat files: {}.",
+                documents.describe(), chatAttachments.describe());
     }
 
-    /** Returns the normalized absolute root storage directory ({@code ./data}). */
+    /** The filesystem root used for the upload spool and, in filesystem mode, the two namespaces. */
     public Path getRootDir() {
         return rootDir;
     }
 
     /**
-     * Streams the given upload to {@code data/documents/<uuid>/<safeFilename>} while computing
-     * its byte size and SHA-256 digest.
+     * Streams the upload to {@code documents/<uuid>/<safeFilename>} while computing its size and
+     * SHA-256.
      */
     public StoredFile store(String originalFilename, InputStream content) throws IOException {
+        return storeIn("documents", documents, originalFilename, content);
+    }
+
+    /** Streams a private chat upload to {@code chat-attachments/<uuid>/<safeFilename>}. */
+    public StoredFile storeChatAttachment(String originalFilename, InputStream content) throws IOException {
+        return storeIn("chat-attachments", chatAttachments, originalFilename, content);
+    }
+
+    private StoredFile storeIn(String area, BlobStore store, String originalFilename, InputStream content)
+            throws IOException {
         String safeName = sanitizeFilename(originalFilename);
         String extension = extractExtension(safeName);
         String bucketUuid = UUID.randomUUID().toString();
+        String innerKey = bucketUuid + "/" + safeName;
 
-        Path bucketDir = resolveInsideRoot(Path.of("documents", bucketUuid));
-        Files.createDirectories(bucketDir);
-
-        Path targetFile = resolveInsideRoot(Path.of("documents", bucketUuid, safeName));
+        Path spoolDir = rootDir.resolve("tmp");
+        Files.createDirectories(spoolDir);
+        Path spool = Files.createTempFile(spoolDir, "upload-", ".part");
         MessageDigest digest = newSha256();
         long totalBytes = 0L;
         byte[] buffer = new byte[16 * 1024];
-
-        try (InputStream in = content;
-             OutputStream out = Files.newOutputStream(
-                     targetFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+        try (InputStream in = content; OutputStream out = Files.newOutputStream(spool)) {
             int read;
             while ((read = in.read(buffer)) != -1) {
                 digest.update(buffer, 0, read);
@@ -87,69 +119,79 @@ public class DocumentStorageService {
                 totalBytes += read;
             }
         } catch (IOException e) {
-            Files.deleteIfExists(targetFile);
-            deleteDirectoryIfEmpty(bucketDir);
+            Files.deleteIfExists(spool);
             throw e;
         }
-
         if (totalBytes == 0L) {
-            Files.deleteIfExists(targetFile);
-            deleteDirectoryIfEmpty(bucketDir);
+            Files.deleteIfExists(spool);
             throw new IllegalArgumentException("Uploaded file is empty: " + safeName);
         }
+        try {
+            store.putFile(innerKey, spool, mediaType(extension));
+        } catch (IOException e) {
+            Files.deleteIfExists(spool);
+            throw e;
+        }
+        Files.deleteIfExists(spool);
 
-        String relativePath = rootDir.relativize(targetFile).toString().replace('\\', '/');
+        String relativePath = area + "/" + innerKey;
         String sha256 = HexFormat.of().formatHex(digest.digest());
-        log.info("Stored uploaded document on disk: path={}, bytes={}, sha256={}",
+        log.info("Stored uploaded file: path={}, bytes={}, sha256={}",
                 relativePath, totalBytes, sha256.substring(0, 12));
-
         return new StoredFile(safeName, relativePath, extension, totalBytes, sha256);
     }
 
-    /** Opens a readable {@link InputStream} for a previously stored relative path. */
+    /** Opens a readable stream for a previously stored relative path. The caller closes it. */
     public InputStream openStream(String storedRelativePath) throws IOException {
-        Path file = resolveInsideRoot(Path.of(storedRelativePath));
-        return Files.newInputStream(file, StandardOpenOption.READ);
+        Located located = locate(storedRelativePath);
+        return located.store().open(located.innerKey()).getInputStream();
     }
 
-    /** Checks whether the stored file exists on disk. */
+    /**
+     * Whether the stored file is present. A path this service did not generate is missing.
+     * A store that does not answer throws {@link UncheckedIOException}.
+     */
     public boolean exists(String storedRelativePath) {
         if (storedRelativePath == null || storedRelativePath.isBlank()) {
             return false;
         }
         try {
-            return Files.isRegularFile(resolveInsideRoot(Path.of(storedRelativePath)));
+            Located located = locate(storedRelativePath);
+            return located.store().exists(located.innerKey());
         } catch (IllegalArgumentException e) {
             return false;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
-    /** Returns the exact byte size of a stored file on disk. */
+    /** The byte size of a stored file. */
     public long size(String storedRelativePath) throws IOException {
-        return Files.size(resolveInsideRoot(Path.of(storedRelativePath)));
+        Located located = locate(storedRelativePath);
+        return located.store().open(located.innerKey()).contentLength();
     }
 
-    /** Deletes a stored file and its UUID parent folder (if empty) without throwing on missing files. */
+    /** Deletes a stored file. A missing file is ignored; a store that does not answer is logged. */
     public void deleteQuietly(String storedRelativePath) {
         if (storedRelativePath == null || storedRelativePath.isBlank()) {
             return;
         }
         try {
-            Path file = resolveInsideRoot(Path.of(storedRelativePath));
-            Path parent = file.getParent();
-            Files.deleteIfExists(file);
-            if (parent != null && !parent.equals(rootDir) && !parent.equals(rootDir.resolve("documents"))) {
+            Located located = locate(storedRelativePath);
+            located.store().delete(located.innerKey());
+            if (located.store() instanceof FilesystemBlobStore files) {
+                Path parent = files.root().resolve(located.innerKey()).getParent();
                 deleteDirectoryIfEmpty(parent);
             }
-            log.debug("Deleted stored file from disk: {}", storedRelativePath);
+            log.debug("Deleted stored file: {}", storedRelativePath);
         } catch (Exception e) {
             log.warn("Failed to delete stored file '{}': {}", storedRelativePath, e.getMessage());
         }
     }
 
     /**
-     * Resolves a relative path against {@link #rootDir} and throws {@link IllegalArgumentException}
-     * if the normalized target escapes the root storage directory.
+     * Resolves a relative path against the data directory and refuses one that escapes it.
+     * Used to reject a client path. Object bytes are read through {@link #openStream}.
      */
     public Path resolveInsideRoot(Path relative) {
         if (relative == null) {
@@ -162,20 +204,17 @@ public class DocumentStorageService {
         return resolved;
     }
 
-    /** Sanitizes an arbitrary client filename into a safe single-segment Persian/Latin filename. */
+    /** Sanitizes an arbitrary client filename into a safe single-segment Persian or Latin name. */
     public static String sanitizeFilename(String rawName) {
         if (rawName == null || rawName.isBlank()) {
             return "document.bin";
         }
-        // Strip any client-sent directory prefix (Unix '/' or Windows '\')
         String base = rawName.replace('\\', '/');
         int slash = base.lastIndexOf('/');
         if (slash >= 0) {
             base = base.substring(slash + 1);
         }
-        // Replace illegal filesystem & control characters
         String cleaned = base.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1F]", "_").strip();
-        // Prevent hidden dot-only names
         while (cleaned.startsWith(".")) {
             cleaned = cleaned.substring(1).strip();
         }
@@ -185,7 +224,7 @@ public class DocumentStorageService {
         return cleaned.length() > 180 ? cleaned.substring(cleaned.length() - 180) : cleaned;
     }
 
-    /** Extracts the lowercase extension without leading dot, or empty string if none exists. */
+    /** The lowercase extension without a leading dot, or an empty string. */
     public static String extractExtension(String filename) {
         if (filename == null) {
             return "";
@@ -198,9 +237,33 @@ public class DocumentStorageService {
         return ext.length() <= 16 ? ext : "";
     }
 
+    private Located locate(String storedRelativePath) {
+        String key = storedRelativePath.replace('\\', '/');
+        if (key.startsWith("documents/")) {
+            return new Located(documents, key.substring("documents/".length()));
+        }
+        if (key.startsWith("chat-attachments/")) {
+            return new Located(chatAttachments, key.substring("chat-attachments/".length()));
+        }
+        throw new IllegalArgumentException("Unknown storage area: " + storedRelativePath);
+    }
+
+    private static String mediaType(String extension) {
+        return switch (extension) {
+            case "txt" -> "text/plain";
+            case "md", "markdown" -> "text/markdown";
+            case "csv" -> "text/csv";
+            case "pdf" -> "application/pdf";
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+            case "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            default -> "application/octet-stream";
+        };
+    }
+
     private static void deleteDirectoryIfEmpty(Path dir) {
         try {
-            if (Files.isDirectory(dir)) {
+            if (dir != null && Files.isDirectory(dir)) {
                 try (var stream = Files.list(dir)) {
                     if (stream.findAny().isEmpty()) {
                         Files.deleteIfExists(dir);
@@ -208,6 +271,7 @@ public class DocumentStorageService {
                 }
             }
         } catch (IOException ignored) {
+            // A new upload may have reused the directory.
         }
     }
 
@@ -217,5 +281,8 @@ public class DocumentStorageService {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 algorithm unavailable", e);
         }
+    }
+
+    private record Located(BlobStore store, String innerKey) {
     }
 }

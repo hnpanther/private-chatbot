@@ -151,6 +151,27 @@ class ChatServiceTest {
     }
 
     @Test
+    void sendMessage_attachmentTextReachesTheModelButNotTheSavedQuestion() {
+        when(chatBotRepository.findById(10L)).thenReturn(Optional.of(bot));
+        when(sessionRepository.save(any(ChatSession.class))).thenAnswer(inv -> {
+            ChatSession saved = inv.getArgument(0);
+            saved.setId(202L);
+            return saved;
+        });
+        when(messageRepository.save(any(ChatMessage.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(llmService.retrieveRag(any(), any(), any())).thenReturn(LlmService.RagRetrievalResult.empty());
+        when(llmService.chatWithRag(any(), any(), anyString(), any(), any())).thenReturn("دو نفر");
+
+        chatService.sendMessage(regularUser, 10L, null, "چند نفر؟", null, "[file: people.xlsx]\nعلی\nمریم");
+
+        verify(llmService).retrieveRag(any(), any(), eq("چند نفر؟"));
+        verify(llmService).chatWithRag(any(), any(), argThat(text ->
+                text.contains("people.xlsx") && text.contains("علی") && text.contains("چند نفر؟")), any(), any());
+        verify(messageRepository, atLeastOnce()).save(argThat(message ->
+                message.getRole() == ChatMessage.Role.USER && "چند نفر؟".equals(message.getContent())));
+    }
+
+    @Test
     void sendMessage_regularUserWithoutAccess_throwsSecurityException() {
         Department otherDept = new Department();
         otherDept.setId(99L);

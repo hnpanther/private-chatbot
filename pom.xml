@@ -18,6 +18,8 @@
         <java.version>25</java.version>
         <spring-ai.version>2.1.0</spring-ai.version>
         <lombok.version>1.18.48</lombok.version>
+        <!-- Same AWS SDK as backend-offline-first, so both talk to one S3-compatible store. -->
+        <aws.sdk.version>2.55.8</aws.sdk.version>
     </properties>
 
     <dependencies>
@@ -90,6 +92,26 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!--
+            S3-compatible file store (app.storage.type=s3): SeaweedFS, MinIO, Ceph, or S3.
+            The synchronous Apache 5 client only. The Netty client is excluded so it cannot
+            be selected by accident or ship a second HTTP stack.
+        -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>apache5-client</artifactId>
+        </dependency>
+
         <!-- Lombok -->
         <dependency>
             <groupId>org.projectlombok</groupId>
@@ -137,6 +159,13 @@
                 <groupId>org.springframework.ai</groupId>
                 <artifactId>spring-ai-bom</artifactId>
                 <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws.sdk.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>

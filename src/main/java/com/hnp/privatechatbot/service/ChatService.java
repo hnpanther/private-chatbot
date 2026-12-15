@@ -44,6 +44,12 @@ public class ChatService {
 
     private DepartmentRepository departmentRepository;
     private TokenQuotaService tokenQuotaService;
+    private ChatAttachmentService chatAttachmentService;
+
+    @Autowired(required = false)
+    public void setChatAttachmentService(ChatAttachmentService chatAttachmentService) {
+        this.chatAttachmentService = chatAttachmentService;
+    }
 
     @Autowired(required = false)
     public void setDepartmentRepository(DepartmentRepository departmentRepository) {
@@ -172,8 +178,23 @@ public class ChatService {
                                   Long sessionId,
                                   String userMessage,
                                   Boolean thinkingOverride) {
-        log.info("sendMessage: user={}, chatbotId={}, sessionId={}, messageLength={}",
-                user.getUsername(), chatbotId, sessionId, userMessage.length());
+        return sendMessage(user, chatbotId, sessionId, userMessage, thinkingOverride, null);
+    }
+
+    /**
+     * Same as {@link #sendMessage(User, Long, Long, String, Boolean)}. {@code attachmentContext}
+     * is shown to the model only. The saved user message stays {@code userMessage}.
+     */
+    public ChatResult sendMessage(User user,
+                                  Long chatbotId,
+                                  Long sessionId,
+                                  String userMessage,
+                                  Boolean thinkingOverride,
+                                  String attachmentContext) {
+        String modelMessage = modelMessage(userMessage, attachmentContext);
+        log.info("sendMessage: user={}, chatbotId={}, sessionId={}, messageLength={}, attachmentChars={}",
+                user.getUsername(), chatbotId, sessionId, userMessage.length(),
+                attachmentContext == null ? 0 : attachmentContext.length());
 
         // Read a consistent snapshot, then return the JDBC connection before retrieval and inference.
         PreparedTurn turn = transactions.execute(status -> {
@@ -196,11 +217,11 @@ public class ChatService {
         String answer;
         List<RagCitationDto> citations;
         if (rag != null) {
-            answer = llmService.chatWithRag(chatBot, history, userMessage, rag, allowedThinkingOverride);
+            answer = llmService.chatWithRag(chatBot, history, modelMessage, rag, allowedThinkingOverride);
             citations = rag.citations();
         } else {
             // Fallback branch when LlmService is a plain unit-test mock with only chat(...) stubbed
-            answer = llmService.chat(chatBot, history, userMessage);
+            answer = llmService.chat(chatBot, history, modelMessage);
             citations = Collections.emptyList();
         }
         String safeAnswer = answer != null ? answer : "";
@@ -222,7 +243,7 @@ public class ChatService {
             if ("New conversation".equals(session.getTitle())) {
                 session.setTitle(truncate(userMessage, 60));
             }
-            persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, userMessage, rag));
+            persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, modelMessage, rag));
             List<RagCitationDto> visible = visibleCitations(user, citations);
             return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
         });
@@ -428,6 +449,9 @@ public class ChatService {
         log.info("Deleting session id={} for user={}", sessionId, user.getUsername());
         ChatSession session = sessionRepository.findByIdAndUser(sessionId, user)
                 .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
+        if (chatAttachmentService != null) {
+            chatAttachmentService.deleteForSession(session);
+        }
         sessionRepository.delete(session);
         log.info("Session deleted: id={}", sessionId);
     }
@@ -499,6 +523,14 @@ public class ChatService {
 
     private boolean canToggleThinking(User user) {
         return user != null && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_THINKING_TOGGLE));
+    }
+
+    /** File text goes to the model. The saved bubble stays the user's question. */
+    public static String modelMessage(String userMessage, String attachmentContext) {
+        if (attachmentContext == null || attachmentContext.isBlank()) {
+            return userMessage;
+        }
+        return attachmentContext.strip() + "\n\nUser question:\n" + userMessage;
     }
 
     /** Approximate token estimator (~3.2 characters/token across mixed Persian and English text). */

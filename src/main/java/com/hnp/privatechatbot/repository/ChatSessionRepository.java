@@ -3,6 +3,7 @@ package com.hnp.privatechatbot.repository;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.User;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,6 +27,29 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, Long> 
     Optional<ChatSession> findByIdAndUser(Long id, User user);
 
     List<ChatSession> findByChatBot(ChatBot chatBot);
+
+    /**
+     * Recent conversations for the audit page. User, chatbot and department are loaded here
+     * because the view renders after the transaction closes ({@code open-in-view=false}).
+     */
+    @Query("""
+            select s from ChatSession s
+            join fetch s.user
+            join fetch s.chatBot b
+            join fetch b.department
+            order by s.updatedAt desc
+            """)
+    List<ChatSession> findRecentForAudit(Pageable pageable);
+
+    /** One conversation for the audit transcript, with the same associations loaded. */
+    @Query("""
+            select s from ChatSession s
+            join fetch s.user
+            join fetch s.chatBot b
+            join fetch b.department
+            where s.id = :id
+            """)
+    Optional<ChatSession> findForAuditById(@Param("id") Long id);
 
     /**
      * Searches a user's sessions within a chatbot (or across all chatbots when {@code chatBot} is null)

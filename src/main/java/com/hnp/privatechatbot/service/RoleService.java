@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.entity.AttachmentFormat;
 import com.hnp.privatechatbot.entity.FixedRole;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.Role;
@@ -64,6 +65,9 @@ public class RoleService {
         copy.setPermissions(new HashSet<>(source.getEffectivePermissions()));
         copy.setDailyTokenLimit(source.getDailyTokenLimit());
         copy.setMonthlyTokenLimit(source.getMonthlyTokenLimit());
+        copy.setAttachmentMaxBytes(source.getAttachmentMaxBytes());
+        copy.setAttachmentFormats(source.getAttachmentFormats() == null
+                ? new HashSet<>() : new HashSet<>(source.getAttachmentFormats()));
 
         Role saved = roleRepository.save(copy);
         log.info("Cloned group id={} ('{}') -> new custom group id={} ('{}', code={})",
@@ -83,17 +87,21 @@ public class RoleService {
                          String description,
                          Collection<Permission> requestedPermissions,
                          Long dailyTokenLimit,
-                         Long monthlyTokenLimit) {
+                         Long monthlyTokenLimit,
+                         Long attachmentMaxMegabytes,
+                         Collection<AttachmentFormat> attachmentFormats) {
         Long normDaily = normalizeLimit(dailyTokenLimit);
         Long normMonthly = normalizeLimit(monthlyTokenLimit);
+        Long normAttachment = normalizeAttachmentMegabytes(attachmentMaxMegabytes);
 
         if (id != null) {
             Role existing = roleRepository.findById(id)
                     .orElseThrow(() -> new IllegalArgumentException("گروه مورد نظر یافت نشد: " + id));
             if (existing.isSystemRole() || FixedRole.isFixed(existing.getName())) {
-                // Built-in fixed group: allow updating token limits (except ROLE_ADMIN remains full admin)
+                // Built-in permissions stay in code. Token caps and the file policy remain editable.
                 existing.setDailyTokenLimit(normDaily);
                 existing.setMonthlyTokenLimit(normMonthly);
+                applyAttachmentPolicy(existing, existing.getEffectivePermissions(), normAttachment, attachmentFormats);
                 if (description != null && !description.isBlank()) {
                     existing.setDescription(description.trim());
                 }
@@ -105,9 +113,11 @@ public class RoleService {
             }
             existing.setDisplayName(displayName.trim());
             existing.setDescription(description != null ? description.trim() : "");
-            existing.setPermissions(sanitizePermissions(requestedPermissions));
+            Set<Permission> permissions = sanitizePermissions(requestedPermissions);
+            existing.setPermissions(permissions);
             existing.setDailyTokenLimit(normDaily);
             existing.setMonthlyTokenLimit(normMonthly);
+            applyAttachmentPolicy(existing, permissions, normAttachment, attachmentFormats);
             return roleRepository.save(existing);
         }
 
@@ -120,9 +130,11 @@ public class RoleService {
         created.setDisplayName(displayName.trim());
         created.setDescription(description != null ? description.trim() : "");
         created.setSystemRole(false);
-        created.setPermissions(sanitizePermissions(requestedPermissions));
+        Set<Permission> permissions = sanitizePermissions(requestedPermissions);
+        created.setPermissions(permissions);
         created.setDailyTokenLimit(normDaily);
         created.setMonthlyTokenLimit(normMonthly);
+        applyAttachmentPolicy(created, permissions, normAttachment, attachmentFormats);
 
         Role saved = roleRepository.save(created);
         log.info("Created custom group id={}, code={}, displayName='{}', perms={}",
@@ -156,10 +168,46 @@ public class RoleService {
         // Any group with chat capabilities implicitly includes base CHAT_USE
         if (set.contains(Permission.CHAT_VIEW_CITATIONS)
                 || set.contains(Permission.CHAT_THINKING_TOGGLE)
-                || set.contains(Permission.CHAT_ADVANCED_TOOLS)) {
+                || set.contains(Permission.CHAT_ADVANCED_TOOLS)
+                || set.contains(Permission.CHAT_COPY_REPLY)
+                || set.contains(Permission.CHAT_COPY_CODE)
+                || set.contains(Permission.CHAT_DOWNLOAD_VISUAL)
+                || set.contains(Permission.CHAT_ATTACH_FILE)
+                || set.contains(Permission.CHAT_DOWNLOAD_ATTACHMENT)) {
             set.add(Permission.CHAT_USE);
         }
         return set;
+    }
+
+    /** Stores an explicit format list only when the group is allowed to attach files. */
+    private static void applyAttachmentPolicy(Role role,
+                                              Set<Permission> permissions,
+                                              Long maxBytes,
+                                              Collection<AttachmentFormat> formats) {
+        role.setAttachmentMaxBytes(maxBytes);
+        if (permissions == null || !permissions.contains(Permission.CHAT_ATTACH_FILE)) {
+            role.setAttachmentFormats(new HashSet<>());
+            return;
+        }
+        if (formats == null || formats.isEmpty()) {
+            role.setAttachmentFormats(new HashSet<>(java.util.EnumSet.allOf(AttachmentFormat.class)));
+            return;
+        }
+        role.setAttachmentFormats(new HashSet<>(formats));
+    }
+
+    /** Megabytes from the admin form. Null follows the application default and -1 uses the hard ceiling. */
+    private static Long normalizeAttachmentMegabytes(Long megabytes) {
+        if (megabytes == null || megabytes == 0L) {
+            return null;
+        }
+        if (megabytes < 0L) {
+            return -1L;
+        }
+        if (megabytes > 2048L) {
+            throw new IllegalArgumentException("سقف حجم فایل حداکثر ۲۰۴۸ مگابایت است");
+        }
+        return megabytes * 1024L * 1024L;
     }
 
     private String buildUniqueCustomRoleName(String rawCode, String fallbackName) {

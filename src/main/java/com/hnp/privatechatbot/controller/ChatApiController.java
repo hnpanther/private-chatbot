@@ -7,6 +7,7 @@ import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.ChatCapacity;
 import com.hnp.privatechatbot.service.ChatStream;
 import com.hnp.privatechatbot.service.RichReply;
@@ -65,6 +66,7 @@ public class ChatApiController {
     private final ChatService chatService;
     private final UserService userService;
     private final LlmService llmService;
+    private final ChatAttachmentService chatAttachmentService;
     private final ShamsiDateUtil shamsiDateUtil;
 
     /** Virtual-thread executor driving non-blocking SSE stream orchestration. */
@@ -78,11 +80,13 @@ public class ChatApiController {
                              ChatService chatService,
                              UserService userService,
                              LlmService llmService,
+                             ChatAttachmentService chatAttachmentService,
                              @Autowired(required = false) ShamsiDateUtil shamsiDateUtil) {
         this.capacity = capacity;
         this.chatService = chatService;
         this.userService = userService;
         this.llmService = llmService;
+        this.chatAttachmentService = chatAttachmentService;
         this.shamsiDateUtil = shamsiDateUtil;
     }
 
@@ -105,10 +109,18 @@ public class ChatApiController {
             if (reservation == null) {
                 return busyResponse();
             }
-            ChatService.ChatResult result = request.getThinkingEnabled() == null
-                    ? chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(), request.getMessage())
+            chatAttachmentService.assertSendable(user, request.getChatbotId(), request.getSessionId(),
+                    request.getAttachmentIds());
+            String files = attachmentContext(user, request.getSessionId(), request.getAttachmentIds(),
+                    request.getMessage());
+            ChatService.ChatResult result = files.isBlank()
+                    ? (request.getThinkingEnabled() == null
+                        ? chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(), request.getMessage())
+                        : chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
+                                request.getMessage(), request.getThinkingEnabled()))
                     : chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
-                            request.getMessage(), request.getThinkingEnabled());
+                            request.getMessage(), request.getThinkingEnabled(), files);
+            chatAttachmentService.bindToSession(user, result.sessionId(), request.getAttachmentIds());
 
             log.info("Chat response: user={}, sessionId={}, answerLength={}",
                     principal.getUsername(), result.sessionId(), result.answer().length());
@@ -160,8 +172,18 @@ public class ChatApiController {
         // Ownership transfers to the virtual thread only after successful submission.
         boolean submitted = false;
         try {
+            if (!regenerate) {
+                chatAttachmentService.assertSendable(user, request.getChatbotId(), request.getSessionId(),
+                        request.getAttachmentIds());
+            }
             ChatService.PreparedTurn turn = chatService.prepareStreamingTurn(
                     user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate);
+            if (!regenerate) {
+                chatAttachmentService.bindToSession(user, turn.sessionId(), request.getAttachmentIds());
+            }
+            // Include this turn's files and files already bound to the session, including a regenerate.
+            String files = attachmentContext(user, turn.sessionId(),
+                    regenerate ? List.of() : request.getAttachmentIds(), request.getMessage());
             if (request.getSessionId() == null && !reservation.bind(turn.sessionId())) {
                 return busyResponse();
             }
@@ -175,7 +197,7 @@ public class ChatApiController {
                     ? request.getThinkingEnabled() : null;
             streamExecutor.execute(() -> {
                 try (reservation) {
-                    writeStream(emitter, stop, user, turn, thinking);
+                    writeStream(emitter, stop, user, turn, thinking, files);
                 } catch (Exception ex) {
                     log.error("Streaming turn failed for session {}", turn.sessionId(), ex);
                     sendSseEvent(emitter, "error", Map.of("errorMessage", "ذخیره یا دریافت پاسخ با خطا روبه‌رو شد."));
@@ -202,6 +224,12 @@ public class ChatApiController {
         }
     }
 
+    /** Empty when this turn has no readable file. A mock attachment service returns null. */
+    private String attachmentContext(User user, Long sessionId, java.util.List<String> attachmentIds, String question) {
+        String text = chatAttachmentService.promptContext(user, sessionId, attachmentIds, question);
+        return text == null ? "" : text;
+    }
+
     /** Return a retryable response for both transports without exposing another user's activity. */
     private ResponseEntity<ChatResponse> busyResponse() {
         return ResponseEntity.status(429).contentType(MediaType.APPLICATION_JSON)
@@ -215,12 +243,13 @@ public class ChatApiController {
      * the stream cancels upstream even when a write fails before the next token.
      */
     private void writeStream(SseEmitter emitter, Sinks.Empty<Void> stop, User user,
-                             ChatService.PreparedTurn turn, Boolean thinking) {
+                             ChatService.PreparedTurn turn, Boolean thinking, String attachmentContext) {
         if (!sendSseEvent(emitter, "meta", Map.of("sessionId", turn.sessionId(),
                 "sessionTitle", turn.sessionTitle() == null ? "" : turn.sessionTitle()))) {
             return;
         }
 
+        String modelMessage = ChatService.modelMessage(turn.userMessage(), attachmentContext);
         var rag = llmService.retrieveRag(turn.chatBot(), turn.history(), turn.userMessage());
         List<RagCitationDto> citations = rag == null ? List.of() : rag.citations();
         var visible = ChatService.visibleCitations(user, citations);
@@ -234,7 +263,7 @@ public class ChatApiController {
         boolean connected = true;
         // Cancellation wraps all attempts and their delays. It cannot trigger an empty-response retry.
         try (var tokens = ChatStream.recover(turn.sessionId(),
-                        () -> llmService.streamChat(turn.chatBot(), turn.history(), turn.userMessage(), rag, thinking),
+                        () -> llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, rag, thinking),
                         Duration.ofSeconds(readTimeoutSeconds))
                 .takeUntilOther(stop.asMono())
                 // Keep terminal errors behind buffered tokens to preserve partial answers.
@@ -278,7 +307,7 @@ public class ChatApiController {
         ChatMessage saved = null;
         if (!answer.isEmpty()) {
             saved = chatService.finalizeStreamingTurn(turn.sessionId(), user, answer.toString(), citations,
-                    ChatService.estimatePromptTokens(turn.history(), turn.userMessage(), rag), blocks);
+                    ChatService.estimatePromptTokens(turn.history(), modelMessage, rag), blocks);
         }
         if (!connected) {
             return;

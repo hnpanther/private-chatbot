@@ -40,6 +40,11 @@ public enum FixedRole {
                     Permission.CHAT_VIEW_CITATIONS,
                     Permission.CHAT_THINKING_TOGGLE,
                     Permission.CHAT_ADVANCED_TOOLS,
+                    Permission.CHAT_COPY_REPLY,
+                    Permission.CHAT_COPY_CODE,
+                    Permission.CHAT_DOWNLOAD_VISUAL,
+                    Permission.CHAT_ATTACH_FILE,
+                    Permission.CHAT_DOWNLOAD_ATTACHMENT,
                     Permission.DEPT_MANAGE_CHATBOTS,
                     Permission.DEPT_MANAGE_DOCUMENTS
             ))

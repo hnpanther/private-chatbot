@@ -10,8 +10,6 @@ import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.repository.ChatSessionRepository;
 import com.hnp.privatechatbot.repository.ChatMessageRepository;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
 import com.hnp.privatechatbot.service.UserService;
@@ -208,8 +206,8 @@ class ChatAndAuthControllerTest {
                 .andExpect(content().string(not(containsString("&quot;semanticScore&quot;"))))
                 .andExpect(content().string(not(containsString("&quot;methods&quot;"))));
 
-        when(sessions.findAll(any(Pageable.class))).thenReturn(Page.empty());
-        when(sessions.findById(42L)).thenReturn(Optional.of(session));
+        when(sessions.findRecentForAudit(any())).thenReturn(List.of());
+        when(sessions.findForAuditById(42L)).thenReturn(Optional.of(session));
         when(messages.findBySessionOrderByCreatedAtAsc(session)).thenReturn(List.of(aiMsg));
         mockMvc.perform(get("/admin/chats").param("sessionId", "42").with(user("admin").roles("ADMIN")))
                 .andExpect(status().isOk())

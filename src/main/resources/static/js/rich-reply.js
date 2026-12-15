@@ -2,6 +2,7 @@
 (() => {
     'use strict';
     const ui = window.PcbUI;
+    const caps = () => window.PcbChatCaps || {};
     const libraries = new Map();
     const cleanups = new Map();
     const number = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 6});
@@ -101,8 +102,10 @@
         observer.observe(host);
         const theme = new MutationObserver(draw);
         theme.observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
-        action(bar, 'download', 'ذخیره تصویر نمودار', () =>
-            download(instance.getDataURL({type:'png', pixelRatio:2}), 'chart.png'));
+        if (caps().downloadVisual) {
+            action(bar, 'download', 'ذخیره تصویر نمودار', () =>
+                download(instance.getDataURL({type:'png', pixelRatio:2}), 'chart.png'));
+        }
         cleanups.set(host, () => { observer.disconnect(); theme.disconnect(); instance.dispose(); });
         draw();
     }
@@ -159,17 +162,21 @@
         };
         const active = () => [data.columns, ...instance.getData('active').map(row =>
             data.columns.map((_,i) => row['c'+i]))];
-        action(bar, 'clipboard', 'کپی جدول', async () => {
-            const text = active().map(row => row.map(v => exportCell(v).replace(/[\t\r\n]/g,' ')).join('\t')).join('\n');
-            try { await ui.copyToClipboard(text); ui.toast('جدول کپی شد', 'success'); }
-            catch { ui.toast('کپی جدول انجام نشد', 'error'); }
-        });
-        action(bar, 'download', 'دریافت فایل CSV', () => {
-            const csv = active().map(row => row.map(v => '"' + exportCell(v).replace(/"/g,'""') + '"').join(',')).join('\r\n');
-            const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type:'text/csv;charset=utf-8'}));
-            download(url, 'table.csv');
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        });
+        if (caps().copyCode) {
+            action(bar, 'clipboard', 'کپی جدول', async () => {
+                const text = active().map(row => row.map(v => exportCell(v).replace(/[\t\r\n]/g,' ')).join('\t')).join('\n');
+                try { await ui.copyToClipboard(text); ui.toast('جدول کپی شد', 'success'); }
+                catch { ui.toast('کپی جدول انجام نشد', 'error'); }
+            });
+        }
+        if (caps().downloadVisual) {
+            action(bar, 'download', 'دریافت فایل CSV', () => {
+                const csv = active().map(row => row.map(v => '"' + exportCell(v).replace(/"/g,'""') + '"').join(',')).join('\r\n');
+                const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type:'text/csv;charset=utf-8'}));
+                download(url, 'table.csv');
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            });
+        }
     }
 
     /** Runs in the sandbox. Coordinates are CSS pixels relative to the frame, independent of RTL. */
@@ -377,31 +384,36 @@
         percent.textContent = '…';
         action(controls, 'plus-lg', 'بزرگ‌نمایی', () => command('in'));
         action(controls, 'aspect-ratio', 'نمایش کل نمودار', () => command('fit'));
-        const copy = action(tools, 'clipboard', 'کپی کد Mermaid', async () => {
-            try {
-                if (!await ui.copyToClipboard(source)) throw new Error('Clipboard unavailable');
-                ui.toast('کد Mermaid کپی شد', 'success');
-            } catch {
-                ui.toast('کپی کد ممکن نشد', 'error');
-            }
-        });
-        copy.append(element('span', '', 'کپی کد'));
+        if (caps().copyCode) {
+            const copy = action(tools, 'clipboard', 'کپی کد Mermaid', async () => {
+                try {
+                    if (!await ui.copyToClipboard(source)) throw new Error('Clipboard unavailable');
+                    ui.toast('کد Mermaid کپی شد', 'success');
+                } catch {
+                    ui.toast('کپی کد ممکن نشد', 'error');
+                }
+            });
+            copy.append(element('span', '', 'کپی کد'));
+        }
         let exportTimer;
+        let save = null;
         const exportFailed = () => {
             clearTimeout(exportTimer);
             exportTimer = null;
-            save.disabled = false;
+            if (save) save.disabled = false;
             ui.toast('ذخیرهٔ تصویر نمودار ممکن نشد', 'error');
         };
-        const save = action(tools, 'download', 'دانلود کل نمودار به‌صورت PNG', () => {
-            save.disabled = true;
-            exportTimer = setTimeout(exportFailed, 20000);
-            command('png');
-        });
-        save.append(element('span', '', 'PNG'));
+        if (caps().downloadVisual) {
+            save = action(tools, 'download', 'دانلود کل نمودار به‌صورت PNG', () => {
+                save.disabled = true;
+                exportTimer = setTimeout(exportFailed, 20000);
+                command('png');
+            });
+            save.append(element('span', '', 'PNG'));
+        }
         const setReady = ready => {
             for (const button of controls.children) button.disabled = !ready;
-            save.disabled = !ready;
+            if (save) save.disabled = !ready;
         };
         setReady(false);
 
@@ -430,7 +442,7 @@
                 if (!(png instanceof Blob) || png.type !== 'image/png') return exportFailed();
                 clearTimeout(exportTimer);
                 exportTimer = null;
-                save.disabled = false;
+                if (save) save.disabled = false;
                 const url = URL.createObjectURL(png);
                 download(url, 'diagram.png');
                 setTimeout(() => URL.revokeObjectURL(url), 30000);

@@ -2,8 +2,18 @@ package com.hnp.privatechatbot.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.ChatMessage;
+import com.hnp.privatechatbot.entity.ChatSession;
+import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.Role;
+import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.ChatBotRepository;
+import com.hnp.privatechatbot.repository.ChatMessageRepository;
+import com.hnp.privatechatbot.repository.ChatSessionRepository;
+import com.hnp.privatechatbot.repository.DepartmentRepository;
+import com.hnp.privatechatbot.repository.UserRepository;
 import com.hnp.privatechatbot.service.ApiKeyService;
 import com.hnp.privatechatbot.service.PgVectorJdbcChunkStore;
 import com.hnp.privatechatbot.service.RoleService;
@@ -30,6 +40,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
@@ -41,12 +52,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *       and Chat Auditing ({@code /admin/chats}) with custom cloned group {@code PERM_*} authorities</li>
  * </ul>
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+        properties = "spring.jpa.open-in-view=false")
 class ExternalRagAndRolesControllerTest {
 
     @Autowired WebApplicationContext wac;
     @Autowired ApiKeyService apiKeyService;
     @Autowired RoleService roleService;
+    @Autowired UserRepository userRepository;
+    @Autowired DepartmentRepository departmentRepository;
+    @Autowired ChatBotRepository chatBotRepository;
+    @Autowired ChatSessionRepository sessionRepository;
+    @Autowired ChatMessageRepository messageRepository;
 
     /**
      * Mock the PostgreSQL-specific pgVector JDBC writer because the test suite runs on in-memory H2
@@ -204,6 +221,52 @@ class ExternalRagAndRolesControllerTest {
         assertThat(roleService.findAll())
                 .anyMatch(r -> "ROLE_CHAT_AUDITOR".equals(r.getName())
                         && r.getPermissions().contains(Permission.CHAT_USE));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void auditPageListsARealConversationOutsideTheTransaction() throws Exception {
+        Department parent = new Department();
+        parent.setName("فناوری");
+        parent = departmentRepository.save(parent);
+        Department child = new Department();
+        child.setName("پشتیبانی");
+        child.setParent(parent);
+        child = departmentRepository.save(child);
+
+        User speaker = new User();
+        speaker.setUsername("audit-speaker");
+        speaker.setPassword("hash");
+        speaker.setFullName("سخن‌گو");
+        speaker = userRepository.save(speaker);
+
+        ChatBot bot = new ChatBot();
+        bot.setName("دستیار آزمون");
+        bot.setDepartment(child);
+        bot = chatBotRepository.save(bot);
+
+        ChatSession session = new ChatSession();
+        session.setUser(speaker);
+        session.setChatBot(bot);
+        session.setTitle("مکالمهٔ قابل نظارت");
+        session = sessionRepository.save(session);
+
+        ChatMessage message = new ChatMessage();
+        message.setSession(session);
+        message.setRole(ChatMessage.Role.USER);
+        message.setContent("سلام ناظر");
+        messageRepository.save(message);
+
+        mockMvc.perform(get("/admin/chats"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("audit-speaker")))
+                .andExpect(content().string(containsString("مکالمهٔ قابل نظارت")))
+                .andExpect(content().string(containsString("فناوری")))
+                .andExpect(content().string(containsString("پشتیبانی")));
+
+        mockMvc.perform(get("/admin/chats").param("sessionId", session.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("سلام ناظر")));
     }
 
     @Test

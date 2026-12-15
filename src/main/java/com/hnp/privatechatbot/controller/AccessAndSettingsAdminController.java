@@ -1,6 +1,7 @@
 package com.hnp.privatechatbot.controller;
 
 import com.hnp.privatechatbot.dto.RagCitationDto;
+import com.hnp.privatechatbot.entity.AttachmentFormat;
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
@@ -12,7 +13,6 @@ import com.hnp.privatechatbot.service.RoleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -60,6 +60,7 @@ public class AccessAndSettingsAdminController {
         model.addAttribute("roles", roles);
         model.addAttribute("groupedPermissions", groupedPermissions);
         model.addAttribute("allPermissions", Permission.values());
+        model.addAttribute("attachmentFormats", AttachmentFormat.values());
         return "admin/roles";
     }
 
@@ -87,6 +88,8 @@ public class AccessAndSettingsAdminController {
                            @RequestParam(required = false) List<Permission> permissions,
                            @RequestParam(required = false) Long dailyTokenLimit,
                            @RequestParam(required = false) Long monthlyTokenLimit,
+                           @RequestParam(required = false) Long attachmentMaxMegabytes,
+                           @RequestParam(required = false) List<AttachmentFormat> attachmentFormats,
                            RedirectAttributes ra) {
         try {
             roleService.saveRole(
@@ -96,7 +99,9 @@ public class AccessAndSettingsAdminController {
                     description,
                     permissions != null ? permissions : Collections.emptyList(),
                     dailyTokenLimit,
-                    monthlyTokenLimit
+                    monthlyTokenLimit,
+                    attachmentMaxMegabytes,
+                    attachmentFormats != null ? attachmentFormats : Collections.emptyList()
             );
             ra.addFlashAttribute("success", "تنظیمات و مجوزهای گروه با موفقیت ذخیره شد.");
         } catch (Exception e) {
@@ -141,14 +146,12 @@ public class AccessAndSettingsAdminController {
 
     @GetMapping("/chats")
     public String auditChatsPage(@RequestParam(required = false) Long sessionId, Model model, Authentication authentication) {
-        List<ChatSession> recentSessions = sessionRepository.findAll(
-                PageRequest.of(0, 100, Sort.by(Sort.Direction.DESC, "updatedAt"))
-        ).getContent();
+        List<ChatSession> recentSessions = sessionRepository.findRecentForAudit(PageRequest.of(0, 100));
 
         ChatSession inspectedSession = null;
         List<ChatMessage> inspectedMessages = Collections.emptyList();
         if (sessionId != null) {
-            inspectedSession = sessionRepository.findById(sessionId).orElse(null);
+            inspectedSession = sessionRepository.findForAuditById(sessionId).orElse(null);
             if (inspectedSession != null) {
                 inspectedMessages = messageRepository.findBySessionOrderByCreatedAtAsc(inspectedSession);
             }

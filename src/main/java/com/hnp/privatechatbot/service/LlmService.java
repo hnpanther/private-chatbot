@@ -203,9 +203,22 @@ public class LlmService {
         ChatClient client = resolveChatClient(chatBot);
 
         try {
-            String response = request(client, chatBot, messages, allowThinking)
-                    .call()
-                    .content();
+            String response;
+            try {
+                response = request(client, chatBot, messages, allowThinking, null)
+                        .call()
+                        .content();
+            } catch (RuntimeException first) {
+                ContextWindow.Fit fit = ContextWindow.fit(first);
+                if (fit == null) {
+                    throw first;
+                }
+                log.warn("LLM context is {} tokens and this prompt uses about {}. Retrying with at most {} output tokens. chatbotId={}",
+                        fit.contextTokens(), fit.inputTokens(), fit.maxOutputTokens(), chatBot.getId());
+                response = request(client, chatBot, messages, allowThinking, fit.maxOutputTokens())
+                        .call()
+                        .content();
+            }
             String safeResponse = AnswerText.clean(response).strip();
             log.debug("LLM response received: chatbotId={}, responseLength={}", chatBot.getId(), safeResponse.length());
             return safeResponse;
@@ -241,7 +254,17 @@ public class LlmService {
                 chatBot.getId(), chatBot.getLlmProvider(), allowThinking,
                 rag != null ? rag.citations().size() : 0);
 
-        return AnswerText.visible(ChatStream.text(request(client, chatBot, messages, allowThinking).stream().chatResponse(), chatBot.getId()));
+        var first = request(client, chatBot, messages, allowThinking, null).stream().chatResponse();
+        var fitted = first.onErrorResume(error -> {
+            ContextWindow.Fit fit = ContextWindow.fit(error);
+            if (fit == null) {
+                return Flux.error(error);
+            }
+            log.warn("LLM context is {} tokens and this prompt uses about {}. Retrying with at most {} output tokens. chatbotId={}",
+                    fit.contextTokens(), fit.inputTokens(), fit.maxOutputTokens(), chatBot.getId());
+            return request(client, chatBot, messages, allowThinking, fit.maxOutputTokens()).stream().chatResponse();
+        });
+        return AnswerText.visible(ChatStream.text(fitted, chatBot.getId()));
     }
 
     /**
@@ -763,24 +786,37 @@ public class LlmService {
      * extensions to unrelated models or Qwen checkpoints with a fixed reasoning mode.
      */
     private ChatClient.ChatClientRequestSpec request(ChatClient client, ChatBot bot,
-                                                     List<Message> messages, boolean thinking) {
+                                                     List<Message> messages, boolean thinking,
+                                                     Integer maxOutputTokens) {
         var spec = client.prompt().messages(messages);
         String model = resolveEffectiveModelName(bot);
-        if (model == null) return spec;
+        if (model == null) {
+            return maxOutputTokens == null ? spec : spec.options(OpenAiChatOptions.builder()
+                    .maxCompletionTokens(maxOutputTokens));
+        }
         String name = model.toLowerCase(java.util.Locale.ROOT);
         boolean qwen = name.contains("qwen3") && !name.contains("-thinking") && !name.contains("-instruct");
         if (bot.getLlmProvider() == ChatBot.LlmProvider.OLLAMA) {
-            if (!qwen && !name.contains("deepseek-r1")) return spec;
+            if (!qwen && !name.contains("deepseek-r1") && maxOutputTokens == null) return spec;
             var options = OllamaChatOptions.builder();
-            if (thinking) options.enableThinking();
-            else options.disableThinking();
+            if (qwen || name.contains("deepseek-r1")) {
+                if (thinking) options.enableThinking();
+                else options.disableThinking();
+            }
+            if (maxOutputTokens != null) options.numPredict(maxOutputTokens);
             return spec.options(options);
         }
-        if (!qwen || qwenThinkingMode == QwenThinkingMode.DISABLED) return spec;
-        Map<String, Object> flag = Map.of("enable_thinking", thinking);
-        Map<String, Object> body = qwenThinkingMode == QwenThinkingMode.TOP_LEVEL
-                ? flag : Map.of("chat_template_kwargs", flag);
-        return spec.options(OpenAiChatOptions.builder().extraBody(body));
+        boolean thinkingFlag = qwen && qwenThinkingMode != QwenThinkingMode.DISABLED;
+        if (!thinkingFlag && maxOutputTokens == null) return spec;
+        var options = OpenAiChatOptions.builder();
+        if (maxOutputTokens != null) options.maxCompletionTokens(maxOutputTokens);
+        if (thinkingFlag) {
+            Map<String, Object> flag = Map.of("enable_thinking", thinking);
+            Map<String, Object> body = qwenThinkingMode == QwenThinkingMode.TOP_LEVEL
+                    ? flag : Map.of("chat_template_kwargs", flag);
+            options.extraBody(body);
+        }
+        return spec.options(options);
     }
 
     /** Detects reasoning/chain-of-thought model families that emit {@code <think>} blocks. */

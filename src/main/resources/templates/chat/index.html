@@ -279,7 +279,7 @@
 
                             <div class="turn-meta">
                                 <span class="turn-time" th:text="${@shamsi.format(msg.createdAt)}"></span>
-                                <button th:if="${msg.role.name() == 'ASSISTANT'}"
+                                <button th:if="${canCopyReply and msg.role.name() == 'ASSISTANT'}"
                                         type="button" class="turn-action-btn"
                                         th:data-raw-msg="${msg.displayContent}"
                                         onclick="window.PcbUI.copyMessageBubble(this)"
@@ -306,7 +306,13 @@
         <footer class="ws-composer-wrap">
             <div class="ws-composer-inner">
                 <div class="composer-card">
+                    <div id="attachmentChips" class="attachment-chips" hidden></div>
                     <div class="composer-row">
+                        <button th:if="${canAttachFile}" type="button" id="attachFileBtn" class="pcb-btn pcb-btn-icon sm"
+                                title="پیوست فایل خصوصی">
+                            <i class="bi bi-paperclip"></i>
+                        </button>
+                        <input th:if="${canAttachFile}" type="file" id="attachFileInput" hidden>
                         <textarea class="composer-input" id="userInput" aria-label="متن پیام" rows="1" dir="rtl"
                                   placeholder="پیام خود را بنویسید…"></textarea>
                         <button class="send-stop-btn" id="sendStopBtn" type="button" title="ارسال پیام">
@@ -325,6 +331,9 @@
                                 <span id="thinkingToggleLabel"
                                       th:text="${selectedBot.thinkingEnabled ? 'استدلال عمیق: روشن' : 'پاسخ سریع (بدون استدلال)'}"></span>
                             </button>
+                            <span th:if="${canAttachFile}" style="font-size:0.72rem;color:var(--text-muted);">
+                                متن فایل همراه سؤال برای مدل فرستاده می‌شود.
+                            </span>
                             <span style="font-size:0.72rem;color:var(--text-muted);" class="desktop-only">
                                 <kbd class="kbd-badge">Enter</kbd> ارسال • <kbd class="kbd-badge">Shift+Enter</kbd> خط جدید
                             </span>
@@ -365,6 +374,7 @@
 
 <script th:src="@{/js/app.js}"></script>
 <script th:src="@{/js/rich-reply.js}"></script>
+<script th:src="@{/js/chat-attachments.js}"></script>
 <script th:inline="javascript">
     const selectedBotId      = /*[[${selectedBot?.id}]]*/ null;
     const selectedBotIcon    = /*[[${selectedBot?.icon ?: 'bi bi-robot'}]]*/ 'bi bi-robot';
@@ -373,6 +383,21 @@
     const canViewCitations   = /*[[${canViewCitations != null ? canViewCitations : false}]]*/ false;
     const canToggleThinking  = /*[[${canToggleThinking != null ? canToggleThinking : false}]]*/ false;
     const canUseAdvTools     = /*[[${canUseAdvancedTools != null ? canUseAdvancedTools : false}]]*/ false;
+    const canCopyReply       = /*[[${canCopyReply != null ? canCopyReply : false}]]*/ false;
+    const canCopyCode        = /*[[${canCopyCode != null ? canCopyCode : false}]]*/ false;
+    const canDownloadVisual  = /*[[${canDownloadVisual != null ? canDownloadVisual : false}]]*/ false;
+    const canAttachFile      = /*[[${canAttachFile != null ? canAttachFile : false}]]*/ false;
+    const canDownloadAttachment = /*[[${canDownloadAttachment != null ? canDownloadAttachment : false}]]*/ false;
+    const attachmentMaxBytes = /*[[${attachmentMaxBytes != null ? attachmentMaxBytes : 0}]]*/ 0;
+    const attachmentMaxFiles = /*[[${attachmentMaxFiles != null ? attachmentMaxFiles : 0}]]*/ 0;
+    const attachmentExtensions = /*[[${attachmentExtensions != null ? attachmentExtensions : new java.util.ArrayList()}]]*/ [];
+    window.PcbChatCaps = {
+        copyReply: canCopyReply,
+        copyCode: canCopyCode,
+        downloadVisual: canDownloadVisual,
+        attach: canAttachFile,
+        downloadAttachment: canDownloadAttachment
+    };
     const csrfToken          = /*[[${_csrf.token}]]*/ '';
     const csrfHeader         = /*[[${_csrf.headerName}]]*/ 'X-XSRF-TOKEN';
 
@@ -551,9 +576,7 @@
                 <div class="rag-citations-bar"></div>
                 <div class="turn-meta">
                     <span class="turn-time">${timeStr}</span>
-                    <button type="button" class="turn-action-btn copy-btn" style="display:none;" title="کپی متن پاسخ">
-                        <i class="bi bi-clipboard"></i><span>کپی</span>
-                    </button>
+                    ${canCopyReply ? '<button type="button" class="turn-action-btn copy-btn" style="display:none;" title="کپی متن پاسخ"><i class="bi bi-clipboard"></i><span>کپی</span></button>' : ''}
                     <button type="button" class="turn-action-btn regenerate-btn" style="display:none;" onclick="regenerateLastReply()" title="تولید مجدد پاسخ">
                         <i class="bi bi-arrow-clockwise"></i><span>بازتولید</span>
                     </button>
@@ -666,7 +689,8 @@
                     chatbotId: selectedBotId,
                     sessionId: currentSessionId,
                     message: messageText,
-                    thinkingEnabled: canToggleThinking ? thinkingEnabledState : null
+                    thinkingEnabled: canToggleThinking ? thinkingEnabledState : null,
+                    attachmentIds: window.PcbAttachments ? window.PcbAttachments.claimIds() : []
                 }),
                 signal: activeAbortCtrl.signal
             });
@@ -690,6 +714,7 @@
                 window.PcbUI.toast(errMsg, 'error');
                 return;
             }
+            if (!isRegenerate) window.PcbAttachments?.markBound();
 
             document.getElementById('emptyConversationPlaceholder')?.remove();
             lastUserPromptText = messageText;
@@ -735,7 +760,7 @@
             assistantUi.bubble.classList.remove('streaming');
             window.RichReply.render(assistantUi.bubble, fullText || 'پاسخی دریافت نشد.', assistantUi.blocks, false);
 
-            if (fullText) {
+            if (fullText && assistantUi.copyBtn) {
                 assistantUi.copyBtn.style.display = '';
                 assistantUi.copyBtn.setAttribute('data-raw-msg', fullText);
                 assistantUi.copyBtn.addEventListener('click', () => window.PcbUI.copyMessageBubble(assistantUi.copyBtn));
@@ -952,6 +977,17 @@
         });
 
         scrollToBottom(true);
+        window.PcbAttachments?.start({
+            botId: selectedBotId,
+            sessionId: activeSessionId,
+            csrfToken,
+            csrfHeader,
+            canAttach: canAttachFile,
+            canDownload: canDownloadAttachment,
+            maxBytes: attachmentMaxBytes,
+            maxFiles: attachmentMaxFiles,
+            extensions: attachmentExtensions
+        });
 
         // Keep the latest reply visible as lazy widgets settle, unless the reader scrolls up.
         const area = document.getElementById('messagesArea');

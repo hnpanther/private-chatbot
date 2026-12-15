@@ -4,6 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.util.List;
+
 /**
  * Payload sent by the frontend JS to POST /api/chat/send.
  * If {@code sessionId} is null the backend creates a new session automatically.
@@ -25,4 +27,7 @@ public class ChatRequest {
      * When null, the chatbot's default {@code thinkingEnabled} setting is used.
      */
     private Boolean thinkingEnabled;
+
+    /** Private file ids claimed by this turn. Empty for an ordinary text message. */
+    private List<String> attachmentIds;
 }
