@@ -14,7 +14,12 @@ import com.hnp.privatechatbot.service.tika.TextQuality;
 import com.hnp.privatechatbot.service.tika.TikaClient;
 import com.hnp.privatechatbot.service.tika.TikaReading;
 import com.hnp.privatechatbot.storage.StorageUnavailableException;
-import jakarta.annotation.PostConstruct;
+import com.hnp.privatechatbot.repository.DocumentJobRepository;
+import com.hnp.privatechatbot.repository.DocumentJobRepository.Ticket;
+import jakarta.annotation.PreDestroy;
+import java.util.concurrent.*;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -66,8 +71,6 @@ public class KnowledgeDocumentService {
             "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "gif"
     );
 
-    @Autowired
-    private DocumentCatalogService catalog;
 
     private final KnowledgeDocumentRepository documentRepository;
     private final ChatBotRepository chatBotRepository;
@@ -160,30 +163,42 @@ public class KnowledgeDocumentService {
         this.tikaQueue = tikaQueue;
     }
 
-    /** Re-queues any documents left in transient states (QUEUED / EXTRACTING / EMBEDDING) across a server restart. */
-    @PostConstruct
+    @Autowired private DocumentJobRepository jobs;
+    @Autowired private DocumentCatalogService catalog;
+    @Autowired private DocumentIndexService index;
+    @Autowired private DocumentScanService scanner;
+    @Value("${app.jobs.max-attempts:4}")
+    private int maxAttempts = 4;
+    private final ScheduledExecutorService leases = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("document-lease").factory());
+    private final AtomicBoolean pendingPoll = new AtomicBoolean();
+
+    /** Delayed retries and node recovery must also work without any new uploads. */
+    @EventListener(ApplicationReadyEvent.class)
     public void resumeInterruptedIngestions() {
-        try {
-            List<KnowledgeDocument> unfinished = documentRepository.findByStatusInOrderByCreatedAtAsc(List.of(
-                    KnowledgeDocument.Status.QUEUED,
-                    KnowledgeDocument.Status.EXTRACTING,
-                    KnowledgeDocument.Status.EMBEDDING
-            ));
-            if (!unfinished.isEmpty()) {
-                for (KnowledgeDocument doc : unfinished) {
-                    if (doc.getStatus() != KnowledgeDocument.Status.QUEUED) {
-                        doc.setStatus(KnowledgeDocument.Status.QUEUED);
-                        documentRepository.save(doc);
-                    }
-                }
-                log.info("Resuming {} queued RAG document ingestion job(s) in sequential FIFO order", unfinished.size());
-                triggerQueueDrain();
-            }
-        } catch (Exception e) {
-            log.debug("Skipping startup ingestion resume check: {}", e.getMessage());
-        }
+        leases.scheduleWithFixedDelay(this::triggerQueueDrain,0,5,TimeUnit.SECONDS);
     }
 
+    /** Stop heartbeats so unfinished jobs become reclaimable after shutdown. */
+    @PreDestroy
+    public void shutdownJobs() {
+        leases.shutdownNow();
+    }
+
+    /** Provide job state only for the documents already authorized by the caller. */
+    public Map<Long,DocumentJobRepository.View> jobViews(List<KnowledgeDocument> docs) {
+        return jobs.views(docs.stream().map(KnowledgeDocument::getId).toList());
+    }
+
+    /** Apply a control to a document within the same department boundary as reindex. */
+    @Transactional
+    public boolean controlJob(Long id, String action, User actor, boolean fullAdmin) {
+        jobs.lockDocument(id);
+        loadAuthorizedDocument(id,actor,fullAdmin);
+        return jobs.control(id,action);
+    }
+
+    /** Disable automatic submission for synchronous clients. */
     public void setAsyncSubmissionEnabled(boolean enabled) {
         this.asyncSubmissionEnabled = enabled;
         this.tikaQueue.setAcceptJobs(enabled);
@@ -226,6 +241,7 @@ public class KnowledgeDocumentService {
         }
 
         List<KnowledgeDocument> created = new ArrayList<>();
+        boolean duplicate = false;
         for (MultipartFile file : files) {
             if (file == null || file.isEmpty()) {
                 continue;
@@ -248,27 +264,37 @@ public class KnowledgeDocumentService {
             doc.setUploadedBy(uploader != null ? uploader.getUsername() : "admin");
             doc.setStatus(KnowledgeDocument.Status.QUEUED);
 
-            KnowledgeDocument saved = documentRepository.save(doc);
+            if (index != null) {
+                boolean registered = false;
+                try {
+                    registered = index.register(doc);
+                    if (!registered) {
+                        duplicate = true;
+                        continue;
+                    }
+                } finally {
+                    if (!registered) storageService.deleteQuietly(doc.getStoredPath());
+                }
+            }
+            KnowledgeDocument saved = index == null ? documentRepository.save(doc) : doc;
             created.add(saved);
             enqueueAsync(saved.getId());
         }
 
-        if (created.isEmpty()) {
+        if (created.isEmpty() && !duplicate) {
             throw new IllegalArgumentException("فایل‌های انتخاب‌شده خالی بودند");
         }
         return created;
     }
 
-    /**
-     * Updates which chatbots are allowed to search this document in RAG and triggers a background
-     * re-index so vector metadata reflects the updated scope.
-     */
+    /** Apply live vector scope changes within the document assignment transaction. */
     @Transactional
     public KnowledgeDocument updateAssignments(Long documentId,
                                                boolean globalScope,
                                                Collection<Long> chatbotIds,
                                                User actor,
                                                boolean isFullAdmin) {
+        if (jobs != null) jobs.lockDocument(documentId);
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
         boolean effectiveGlobal = isFullAdmin && globalScope;
         Set<ChatBot> resolvedBots = resolveAuthorizedChatBots(chatbotIds, actor, isFullAdmin);
@@ -282,6 +308,10 @@ public class KnowledgeDocumentService {
         if (doc.getDepartment() == null && !resolvedBots.isEmpty()) {
             doc.setDepartment(resolvedBots.iterator().next().getDepartment());
         }
+        if (index != null) {
+            index.changeScope(doc,buildScopeMetadata(doc));
+            return documentRepository.save(doc);
+        }
         doc.setStatus(KnowledgeDocument.Status.QUEUED);
         doc.setErrorMessage(null);
         KnowledgeDocument saved = documentRepository.save(doc);
@@ -293,7 +323,13 @@ public class KnowledgeDocumentService {
     /** Queues an existing document for fresh extraction and vector re-embedding. */
     @Transactional
     public void triggerReindex(Long documentId, User actor, boolean isFullAdmin) {
+        if (jobs != null) jobs.lockDocument(documentId);
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
+        if (jobs != null) {
+            if (doc.getStoredPath().startsWith("external://")) throw new IllegalArgumentException("این سند فایل اصلی ندارد.");
+            jobs.reset(documentId);
+            if (doc.getStatus()==KnowledgeDocument.Status.INDEXED) return;
+        }
         doc.setStatus(KnowledgeDocument.Status.QUEUED);
         doc.setErrorMessage(null);
         documentRepository.save(doc);
@@ -306,6 +342,7 @@ public class KnowledgeDocumentService {
      */
     @Transactional
     public void deleteDocument(Long documentId, User actor, boolean isFullAdmin) {
+        if (jobs != null) jobs.lockDocument(documentId);
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
         deleteExistingVectorChunks(doc);
         if (doc.getStoredPath() != null && !doc.getStoredPath().startsWith("external://")) {
@@ -323,6 +360,7 @@ public class KnowledgeDocumentService {
         List<KnowledgeDocument> docs = documentRepository.findByAssignedChatBot(chatBot);
         for (KnowledgeDocument doc : docs) {
             doc.getAssignedChatBots().removeIf(cb -> Objects.equals(cb.getId(), chatBot.getId()));
+            if (index != null) index.changeScope(doc,buildScopeMetadata(doc));
             documentRepository.save(doc);
         }
     }
@@ -347,10 +385,53 @@ public class KnowledgeDocumentService {
     }
 
     private ProcessingResult processDocumentSynchronized(Long documentId) {
-        return tikaQueue.exclusive(() -> processDocumentBody(documentId));
+        return tikaQueue.exclusive(() -> {
+            if (jobs == null) return processDocumentBody(documentId,null);
+            Ticket ticket = jobs.claim(documentId);
+            if (ticket == null) return ProcessingResult.DONE;
+            var renewal = leases.scheduleWithFixedDelay(() -> {
+                try {
+                    jobs.renew(ticket);
+                } catch (RuntimeException e) {
+                    log.warn("Lease renewal failed for document id={}",documentId);
+                }
+            },30,30,TimeUnit.SECONDS);
+            try {
+                return processDocumentBody(documentId,ticket);
+            } catch (DocumentJobRepository.Revoked revoked) {
+                log.info("Worker stopped at checkpoint for document id={}",documentId);
+                return ProcessingResult.DONE;
+            } finally {
+                renewal.cancel(false);
+                jobs.release(ticket);
+            }
+        });
     }
 
-    private ProcessingResult processDocumentBody(Long documentId) {
+    /** Classify refusals separately from transient infrastructure errors. Never display raw provider output. */
+    private void recordFailure(Ticket ticket, Exception error) {
+        boolean unavailable = error instanceof TikaClient.Unavailable || error instanceof StorageUnavailableException
+                || StorageUnavailableException.findIn(error).isPresent() || error instanceof InterruptedException;
+        boolean permanent = error instanceof DocumentScanService.Rejected || error instanceof TikaClient.Refused
+                || error instanceof IllegalArgumentException;
+        int delay = !permanent && (unavailable || ticket.attempt() < Math.max(1,maxAttempts))
+                ? Math.min(300,Math.max(2,tikaRetryDelaySeconds) * (1 << Math.min(4,ticket.attempt()-1))) : 0;
+        String message = switch (error) {
+            case TikaClient.Unavailable e -> "سرویس استخراج متن در دسترس نیست.";
+            case TikaClient.Refused e -> "قالب فایل قابل پردازش نیست.";
+            case DocumentScanService.Rejected e -> "بررسی سلامت فایل یا اسکن امنیتی ناموفق بود.";
+            case StorageUnavailableException e -> "فضای ذخیره‌سازی در دسترس نیست.";
+            case InterruptedException e -> "پردازش متوقف شد.";
+            default -> "خطا در مرحلهٔ مشخص‌شده. تنظیمات و گزارش سرور را بررسی کنید.";
+        };
+        log.warn("Document job id={} attempt={} failed ({}) retrySeconds={}",
+                ticket.id(),ticket.attempt(),error.getClass().getSimpleName(),delay);
+        jobs.failure(ticket,message,delay);
+        if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+    }
+
+    /** Extract one immutable file and publish only after validation. */
+    private ProcessingResult processDocumentBody(Long documentId, Ticket ticket) {
             Optional<KnowledgeDocument> opt = documentRepository.findById(documentId);
             if (opt.isEmpty()) {
                 return ProcessingResult.DONE;
@@ -358,12 +439,21 @@ public class KnowledgeDocumentService {
             KnowledgeDocument doc = opt.get();
 
             try {
+                if (ticket != null && !"INDEX".equals(ticket.kind())) {
+                    catalog.processCover(ticket,doc);
+                    return ProcessingResult.DONE;
+                }
                 if (!storageService.exists(doc.getStoredPath())) {
-                    markFailed(documentId, "فایل فیزیکی در پوشه data یافت نشد: " + doc.getStoredPath());
+                    if (ticket != null) jobs.failure(ticket,"فایل اصلی پیدا نشد.",0);
+                    else markFailed(documentId, "فایل فیزیکی در پوشه data یافت نشد: " + doc.getStoredPath());
                     return ProcessingResult.DONE;
                 }
 
-                updateStatus(documentId, KnowledgeDocument.Status.EXTRACTING, null);
+                if (ticket != null) {
+                    if (scanner.enabled()) jobs.progress(ticket,"SCANNING",4);
+                    scanner.verify(doc);
+                    jobs.progress(ticket,"EXTRACTING",10);
+                } else updateStatus(documentId, KnowledgeDocument.Status.EXTRACTING, null);
 
                 // Spreadsheets are counted locally. Their profile chunk answers aggregate questions,
                 // and only a bounded set of rows is embedded for lookup.
@@ -378,28 +468,28 @@ public class KnowledgeDocumentService {
                     int chars = chunks.stream().mapToInt(chunk -> chunk.text().length()).sum();
                     extracted = new ExtractionOutcome(List.of(), 1, false, chars);
                 } else {
-                    extracted = extractDocumentUnits(doc);
+                    extracted = extractDocumentUnits(doc,ticket);
                     chunks = Set.of("xls").contains(extension)
                             ? SmartTextChunker.chunkSpreadsheetRows(extracted.units(), chunkSize)
                             : SmartTextChunker.chunkUnits(extracted.units(), chunkSize, chunkOverlap);
                 }
 
                 if (chunks.isEmpty()) {
-                    markFailed(documentId, "متن قابل استخراجی در این سند یافت نشد (ممکن است تصویر بدون متن یا فایل رمزگذاری‌شده باشد)");
+                    if (ticket != null) jobs.failure(ticket,"متن قابل استخراجی پیدا نشد.",0);
+                    else markFailed(documentId, "متن قابل استخراجی در این سند یافت نشد (ممکن است تصویر بدون متن یا فایل رمزگذاری‌شده باشد)");
                     return ProcessingResult.DONE;
                 }
 
                 // 2. Embed chunks into VectorStore
-                updateStatus(documentId, KnowledgeDocument.Status.EMBEDDING, null);
+                if (ticket != null) jobs.progress(ticket,"METADATA",25);
+                else updateStatus(documentId, KnowledgeDocument.Status.EMBEDDING, null);
 
                 KnowledgeDocument current = documentRepository.findById(documentId).orElse(null);
                 if (current == null) {
                     return ProcessingResult.DONE;
                 }
 
-                deleteExistingVectorChunks(current);
-
-                if (vectorStore == null) {
+                if (ticket == null && vectorStore == null) {
                     markFailed(documentId, "سرویس پایگاه داده برداری (pgVector / VectorStore) در دسترس نیست");
                     return ProcessingResult.DONE;
                 }
@@ -431,10 +521,11 @@ public class KnowledgeDocumentService {
                     chunkIds.add(uuid);
                 }
 
-                int batchSize = 32;
-                for (int i = 0; i < vectorDocs.size(); i += batchSize) {
-                    List<Document> batch = vectorDocs.subList(i, Math.min(i + batchSize, vectorDocs.size()));
-                    vectorStore.add(batch);
+                if (ticket != null) {
+                    index.stage(ticket,vectorDocs);
+                } else {
+                    // Standalone vector store clients have no persistent job tables.
+                    vectorStore.add(vectorDocs);
                 }
 
                 current.setStatus(KnowledgeDocument.Status.INDEXED);
@@ -445,57 +536,30 @@ public class KnowledgeDocumentService {
                 current.setVectorChunkIds(String.join(",", chunkIds));
                 current.setErrorMessage(null);
                 current.setIndexedAt(LocalDateTime.now());
-                documentRepository.save(current);
-                if (catalog != null) {
-                    try {
-                        catalog.indexed(current, vectorDocs);
-                    } catch (RuntimeException e) {
-                        log.warn("Catalog refresh deferred for document id={}", current.getId(), e);
-                    }
-                }
+                if (ticket != null) index.publish(ticket,current,vectorDocs);
+                else documentRepository.save(current);
 
                 log.info("Indexed knowledge document id={}, file='{}', chunks={}, pages={}, ocr={}",
                         current.getId(), current.getOriginalFilename(),
                         vectorDocs.size(), extracted.pageCount(), extracted.ocrUsed());
                 return ProcessingResult.DONE;
-            } catch (TikaClient.Unavailable e) {
-                log.warn("Tika unavailable for document id={} — keeping in QUEUED state for automatic retry: {}",
-                        documentId, e.getMessage());
-                updateStatus(documentId, KnowledgeDocument.Status.QUEUED,
-                        "در صف انتظار اتصال به سرویس Apache Tika (به محض در دسترس قرار گرفتن Tika به نوبت پردازش می‌شود)");
-                return ProcessingResult.DEFERRED_TIKA_UNAVAILABLE;
-            } catch (TikaClient.Refused e) {
-                log.warn("Tika refused document id={}: {}", documentId, e.getMessage());
-                markFailed(documentId, "قالب فایل توسط Apache Tika قابل خواندن نیست: " + safeTruncate(e.getMessage(), 280));
-                return ProcessingResult.DONE;
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                updateStatus(documentId, KnowledgeDocument.Status.QUEUED, "پردازش متوقف شد؛ در صف تلاش مجدد");
-                return ProcessingResult.DEFERRED_TIKA_UNAVAILABLE;
-            } catch (StorageUnavailableException e) {
-                log.warn("File store unavailable for document id={}: {}", documentId, e.getMessage());
-                updateStatus(documentId, KnowledgeDocument.Status.QUEUED,
-                        "در صف انتظار اتصال به فضای ذخیره‌سازی فایل");
-                return ProcessingResult.DEFERRED_TIKA_UNAVAILABLE;
-            } catch (UncheckedIOException e) {
-                if (StorageUnavailableException.findIn(e).isPresent()) {
-                    log.warn("File store unavailable for document id={}: {}", documentId, e.getMessage());
-                    updateStatus(documentId, KnowledgeDocument.Status.QUEUED,
-                            "در صف انتظار اتصال به فضای ذخیره‌سازی فایل");
+            } catch (DocumentJobRepository.Revoked revoked) {
+                throw revoked;
+            } catch (Exception error) {
+                if (ticket != null) {
+                    recordFailure(ticket,error);
+                } else if (error instanceof TikaClient.Unavailable || error instanceof StorageUnavailableException
+                        || error instanceof InterruptedException || StorageUnavailableException.findIn(error).isPresent()) {
+                    updateStatus(documentId,KnowledgeDocument.Status.QUEUED,error instanceof TikaClient.Unavailable ? "در انتظار Apache Tika" : "در انتظار تلاش مجدد");
                     return ProcessingResult.DEFERRED_TIKA_UNAVAILABLE;
+                } else {
+                    markFailed(documentId,"پردازش سند ناموفق بود.");
                 }
-                log.error("Failed to index knowledge document id={}: {}", documentId, e.getMessage(), e);
-                markFailed(documentId, "خطا در پردازش یا امبدینگ سند: " + safeTruncate(e.getMessage(), 320));
-                return ProcessingResult.DONE;
-            } catch (Exception e) {
-                log.error("Failed to index knowledge document id={}: {}", documentId, e.getMessage(), e);
-                markFailed(documentId, "خطا در پردازش یا امبدینگ سند: " + safeTruncate(e.getMessage(), 320));
                 return ProcessingResult.DONE;
             }
     }
 
-    // ── Internal FIFO Queue & Extraction Helpers ─────────────────────────────
-
+    /** Normalized extraction result with source coordinates. */
     private record ExtractionOutcome(
             List<SmartTextChunker.SourceUnit> units,
             int pageCount,
@@ -507,20 +571,33 @@ public class KnowledgeDocumentService {
         triggerQueueDrain();
     }
 
-    /** Submits a FIFO drain pass on the single-threaded worker so queued files process strictly one at a time. */
+    /** Submits a priority queue drain pass on the single-threaded worker so queued files process strictly one at a time. */
     private void triggerQueueDrain() {
         if (!asyncSubmissionEnabled) {
             return;
         }
-        tikaQueue.submit(this::drainQueuedDocumentsSequentially);
+        if (pendingPoll.compareAndSet(false,true)) {
+            tikaQueue.submit(() -> {
+                pendingPoll.set(false);
+                drainQueuedDocumentsSequentially();
+            });
+        }
     }
 
     /**
-     * Processes all {@code QUEUED} documents strictly one by one in FIFO ({@code createdAt ASC}) order.
+     * Claim one ready job at a time. Standalone callers without a job repository use creation order.
      * If Tika is offline, plain-text UTF-8 files still complete immediately while Tika-dependent files
      * remain {@code QUEUED} and a retry pass is scheduled automatically after {@link #tikaRetryDelaySeconds}.
      */
     public void drainQueuedDocumentsSequentially() {
+        if (jobs != null) {
+            // Re-evaluate priority after each item and let private attachments use the shared queue.
+            jobs.next().ifPresent(id -> {
+                processDocumentSynchronized(id);
+                triggerQueueDrain();
+            });
+            return;
+        }
         List<KnowledgeDocument> queued = documentRepository.findByStatusInOrderByCreatedAtAsc(
                 List.of(KnowledgeDocument.Status.QUEUED));
         if (queued.isEmpty()) {
@@ -579,7 +656,7 @@ public class KnowledgeDocumentService {
         }
     }
 
-    private ExtractionOutcome extractDocumentUnits(KnowledgeDocument doc) throws IOException, InterruptedException {
+    private ExtractionOutcome extractDocumentUnits(KnowledgeDocument doc, Ticket ticket) throws IOException, InterruptedException {
         String ext = fileExtension(doc);
 
         // Fast Path: Read UTF-8 plain-text formats directly from disk without requiring Tika
@@ -614,6 +691,7 @@ public class KnowledgeDocumentService {
             if (!tikaOcrEnabled) {
                 throw new TikaClient.Refused("OCR is disabled; cannot extract text from image files");
             }
+            if (ticket != null) jobs.progress(ticket,"OCR",18);
             TikaReading ocrReading = tikaClient.read(
                     TikaClient.Lane.OCR, null,
                     () -> openUnchecked(doc.getStoredPath()),
@@ -642,6 +720,7 @@ public class KnowledgeDocumentService {
                     String preset = quality.verdict() == TextQuality.Verdict.GARBAGE ? "ocr-only" : "every-page";
                     log.info("Escalating PDF doc id={} to Tika OCR lane (reason={}, preset={})",
                             doc.getId(), combinedLayer.isBlank() ? "EMPTY_TEXT_LAYER" : "GARBAGE_ENCODING", preset);
+                    if (ticket != null) jobs.progress(ticket,"OCR",18);
                     TikaReading ocrReading = tikaClient.read(
                             TikaClient.Lane.OCR, preset,
                             () -> openUnchecked(doc.getStoredPath()),

@@ -61,14 +61,12 @@ public class DocumentAdminController {
         long indexedCount = docs.stream()
                 .filter(d -> d.getStatus() == KnowledgeDocument.Status.INDEXED)
                 .count();
-        long activeQueueCount = docs.stream()
-                .filter(d -> d.getStatus() == KnowledgeDocument.Status.QUEUED
-                        || d.getStatus() == KnowledgeDocument.Status.EXTRACTING
-                        || d.getStatus() == KnowledgeDocument.Status.EMBEDDING)
-                .count();
-        long failedCount = docs.stream()
-                .filter(d -> d.getStatus() == KnowledgeDocument.Status.FAILED)
-                .count();
+        var jobs = documentService.jobViews(docs);
+        model.addAttribute("jobs",jobs);
+        long activeQueueCount = jobs.values().stream()
+                .filter(j -> j.state().equals("RUNNING") || j.state().equals("QUEUED")).count();
+        long failedCount = docs.stream().filter(doc -> jobs.containsKey(doc.getId())
+                ? jobs.get(doc.getId()).state().equals("FAILED") : doc.getStatus()==KnowledgeDocument.Status.FAILED).count();
 
         if (canEditCatalog(authentication)) {
             model.addAttribute("catalogEntries", catalog.entries());
@@ -92,11 +90,14 @@ public class DocumentAdminController {
     public List<Map<String, Object>> documentStatuses(Authentication authentication) {
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
-        return documentService.listDocumentsForUser(actor, fullAdmin).stream()
+        var docs = documentService.listDocumentsForUser(actor, fullAdmin);
+        var jobs = documentService.jobViews(docs);
+        return docs.stream()
                 .map(d -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("id", d.getId());
                     m.put("status", d.getStatus().name());
+                    m.put("job",jobs.get(d.getId()));
                     m.put("chunkCount", d.getChunkCount());
                     m.put("pageCount", d.getPageCount());
                     m.put("ocrUsed", d.isOcrUsed());
@@ -118,8 +119,9 @@ public class DocumentAdminController {
         try {
             List<KnowledgeDocument> uploaded = documentService.uploadDocuments(
                     files, globalScope, chatbotIds, actor, fullAdmin);
-            ra.addFlashAttribute("success",
-                    uploaded.size() + " سند در پوشه data ذخیره شد و به صف استخراج متن و امبدینگ RAG افزوده شد.");
+            long duplicates = java.util.Arrays.stream(files).filter(f -> f != null && !f.isEmpty()).count() - uploaded.size();
+            ra.addFlashAttribute("success","اسناد افزوده‌شده به صف " + uploaded.size()
+                    + (duplicates > 0 ? " · تکراری در همین محدوده " + duplicates : ""));
         } catch (SecurityException e) {
             throw new AccessDeniedException(e.getMessage(), e);
         } catch (Exception e) {
@@ -129,7 +131,23 @@ public class DocumentAdminController {
         return "redirect:/admin/documents";
     }
 
-    /** Updates per-chatbot or global RAG scoping for an existing document and triggers re-indexing. */
+    /** Enforce the same document access checks for pause, resume and priority changes. */
+    @PostMapping("/{id}/job")
+    public String controlJob(@PathVariable Long id, @RequestParam String action, Authentication auth,
+                             RedirectAttributes redirect) {
+        try {
+            boolean changed = documentService.controlJob(id, action,resolveActor(auth),isFullAdmin(auth));
+            redirect.addFlashAttribute(changed ? "success" : "error",
+                    changed ? "تغییر وضعیت صف ثبت شد." : "این عملیات در وضعیت فعلی سند مجاز نیست.");
+        } catch (com.hnp.privatechatbot.repository.DocumentJobRepository.Revoked missing) {
+            redirect.addFlashAttribute("error","سند دیگر وجود ندارد.");
+        } catch (SecurityException denied) {
+            throw new AccessDeniedException("Denied document operation",denied);
+        }
+        return "redirect:/admin/documents";
+    }
+
+    /** Apply per-chatbot or global scope to the live vector metadata. */
     @PostMapping("/{id}/assign")
     public String updateDocumentAssignments(@PathVariable Long id,
                                             @RequestParam(defaultValue = "false") boolean globalScope,
@@ -140,7 +158,7 @@ public class DocumentAdminController {
         User actor = resolveActor(authentication);
         try {
             documentService.updateAssignments(id, globalScope, chatbotIds, actor, fullAdmin);
-            ra.addFlashAttribute("success", "تخصیص چت‌بات‌های سند بروزرسانی شد و بازنمایی برداری در حال بروزرسانی است.");
+            ra.addFlashAttribute("success", "تخصیص چت‌بات‌های سند بروزرسانی شد و دسترسی جست‌وجو به‌روز شد.");
         } catch (SecurityException e) {
             throw new AccessDeniedException(e.getMessage(), e);
         } catch (Exception e) {
@@ -163,7 +181,7 @@ public class DocumentAdminController {
         } catch (SecurityException e) {
             throw new AccessDeniedException(e.getMessage(), e);
         } catch (Exception e) {
-            ra.addFlashAttribute("error", e.getMessage());
+            ra.addFlashAttribute("error", "بازسازی ممکن نیست. وضعیت صف و وجود فایل اصلی را بررسی کنید.");
         }
         return "redirect:/admin/documents";
     }
@@ -197,7 +215,7 @@ public class DocumentAdminController {
     public String rebuildCatalog(Authentication authentication, RedirectAttributes redirect) {
         if (!canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
         int count = catalog.rebuild(true);
-        redirect.addFlashAttribute("success", "تعداد شناسنامه‌های بازسازی‌شده " + count);
+        redirect.addFlashAttribute("success", "تعداد شناسنامه‌های افزوده‌شده به صف " + count);
         return "redirect:/admin/documents";
     }
 

@@ -1,0 +1,25 @@
+# Offline overlay. Start only clamd, with an operator-provided signature database.
+services:
+  app:
+    environment:
+      RAG_CLAMD_HOST: scanner
+      RAG_CLAMD_PORT: "3310"
+    networks:
+      - scan_net
+  scanner:
+    image: ${CLAMAV_IMAGE:-clamav/clamav:stable_base}
+    pull_policy: never
+    entrypoint: ["clamd", "--foreground=true", "--config-file=/etc/clamav/clamd.conf"]
+    user: clamav
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=1g
+    volumes:
+      - ./clamd.conf:/etc/clamav/clamd.conf:ro
+      - ./data/clamav:/var/lib/clamav:ro
+    networks:
+      - scan_net
+networks:
+  scan_net:
+    internal: true

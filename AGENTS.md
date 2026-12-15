@@ -27,6 +27,7 @@
   - Clear section headers and explanatory comments in Thymeleaf HTML templates, CSS stylesheets, and frontend JavaScript functions.
 
 ### 1.3. English-Only Documentation & Code Comments
+- **Repository-wide Markdown rule** — Write every Markdown file in English, including README.md, ROADMAP.md, AGENTS.md, CLAUDE.md and all nested documentation. This applies to headings, tables, comments, example prompts, sample payloads and code blocks. Use Unicode escapes or code point names when explaining language-specific characters. Keep localized test inputs in dedicated non-Markdown fixture files. Check new and edited Markdown for compliance before finishing a task.
 - **100% English for Engineering Artifacts:** All Markdown files (`README.md`, `AGENTS.md`, `CLAUDE.md`, etc.), Javadocs, inline comments (in Java, HTML, CSS, JS, SQL, XML, and `.properties`), log statements, exception messages, and commit/developer notes MUST be written strictly in **English**.
 - **End-User UI Language:** Only the user-facing UI strings rendered in the browser (Thymeleaf template labels, placeholders, alerts, RTL interface copy) are in **Persian (Farsi)**. Even inside Persian HTML templates, all developer comments (`<!-- ... -->`, `/* ... */`, `// ...`) must be written in English.
 

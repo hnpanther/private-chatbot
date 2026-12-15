@@ -7,7 +7,7 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 ## Features
 
 - **Real-time SSE token streaming** — word-by-word live response generation (`POST /api/chat/stream`) with server-side filtering of `<think>` and `<thought>` reasoning blocks, incremental Markdown/code rendering, **"Stop Generating"** abort control, and per-chatbot / per-turn **Thinking** and **RAG** toggles
-- **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed strictly **one file at a time in FIFO order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
+- **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed **one file at a time per application instance in priority order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
 - **Hybrid retrieval** — Flyway V4 indexes existing passage text and filenames in PostgreSQL. Keyword search and semantic ranking share the same chatbot permissions and result budget. Phone and identifier lookups use exact local matching and skip embeddings. Newly processed Excel workbooks keep separate rows. Reprocess older workbooks to restore records split across chunk boundaries.
 - **Native thinking controls** — the chatbot default and authorized per-turn override apply to synchronous and streaming requests. Ollama receives a Boolean `think` for switchable Qwen3 and DeepSeek-R1 models. OpenAI-compatible Qwen deployments use `LLM_QWEN_THINKING_MODE`. Fixed Thinking/Instruct variants and unrelated models receive no Qwen extension. Confirm the inference server and chat template support the chosen field.
 - **Administrator diagnostics** — only `ROLE_ADMIN` receives retrieval methods and semantic similarity percentages in live chat, saved replies and chat audit. A grouped citation reports the highest cosine similarity for its selected passages. Exact and keyword matches alone have no semantic score. Older replies keep their original citations.
@@ -226,15 +226,25 @@ Administrators (`ROLE_ADMIN`) and Department Administrators (`ROLE_DEPT_ADMIN`) 
 1. **Local Disk Storage (`./data`):**
    - Uploaded files are streamed onto local disk under `data/documents/<uuid>/<filename>` (configured via `APP_DATA_DIR`, default `./data`, excluded in `.gitignore` and `.dockerignore`, and volume-mounted in `deploy/docker/app/docker-compose.yml`).
    - Deleting a document from `/admin/documents` removes its vector chunks from `vector_store`, deletes its physical file from `data/`, and deletes its database record.
-2. **Strict Single-File FIFO Queue & Automatic Tika Outage Recovery:**
-   - All uploads enter a **single-threaded FIFO queue (`rag-tika-fifo-worker`)** protected by a mutual-exclusion lock so **at most one file is sent to Apache Tika at any time**. When multiple users upload multiple files concurrently, they are processed **strictly one by one in turn**.
-   - If the Apache Tika containers are offline, restarting, or temporarily saturated (`HTTP 429`), documents are **never marked failed** — they remain in **`QUEUED`** status and the background scheduler automatically retries every `TIKA_RETRY_DELAY_SECONDS` (default `15s`), indexing the backlog in order as soon as Tika comes back online.
+2. **Persistent document queue and recovery**
+   - Flyway V10 creates work records for interrupted native imports. Each instance uses its existing Tika worker, picks the highest priority ready job and breaks ties by due time and document ID. A 120-second database lease renews every 30 seconds. Recovery checks run every five seconds.
+   - Native uploads with identical SHA-256 and the same global scope or exact bot set are skipped. A scope edit updates the searchable metadata in the same transaction. An explicit reindex keeps the current index live until publication succeeds.
+   - Pause takes effect after a blocking step finishes. Resume repeats integrity checks, scanning when enabled, and extraction. It reuses matching batches of 32 embeddings from private staging. Increment `RAG_EMBEDDING_REVISION` when replacing model weights under the same name. Successful publication removes checkpoints. Failed or paused jobs keep them until completion, explicit replacement or document deletion.
+   - Progress is an estimate based on phases and completed batches. Tika and storage outages retry with backoff capped at 300 seconds. Other transient errors use `RAG_JOB_MAX_ATTEMPTS` (default 4). Refused or empty files stop for review. Catalog-only refreshes use existing passages at low priority without re-embedding.
 3. **Smart Two-Lane Extraction & Persian PDF Quality Repair:**
    - **Direct UTF-8 Fast Path:** Plain-text files (`.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.log`, `.yml`) are read directly from disk without requiring Tika.
    - **Text Lane (`tika-text:9998`):** Word, Excel, PowerPoint, OpenDocument, RTF, and digital-text PDFs. Visual-order **reversed Persian PDF text layers** are detected via lexical scoring and repaired in memory without OCR overhead.
    - **OCR Lane (`tika-ocr:9999`):** Images (`.png`, `.jpg`, `.tiff`, `.webp`) and scanned or corrupted-font (`GARBAGE`) PDFs are automatically routed to Tesseract OCR (`fas+eng`).
 4. **Per-Document Chatbot Assignment:**
    - Each uploaded file can be marked **Global / Shared** (searchable by all RAG-enabled chatbots) or restricted to **one or multiple specific chatbots**. Re-assigning chatbots on an existing file updates its vector scope cleanly.
+
+### Optional offline antivirus for native knowledge documents
+
+`app.jobs.clamd-enabled=${RAG_CLAMD_ENABLED:false}` defaults to disabled. The application opens no scanner connection while disabled, even with a configured host. SHA-256 and length checks remain enabled. This setting covers native knowledge indexing, including reindexing. It does not scan private chat attachments or the external vector API.
+
+To opt in with an existing internal clamd, set `RAG_CLAMD_ENABLED=true`, `RAG_CLAMD_HOST` and `RAG_CLAMD_PORT` (default 3310). Restrict the scanner to a private network. Each file must receive an explicit clean response before extraction. A rejection stops the attempt. A timeout or invalid reply prevents publication and follows the retry budget. Align scanner limits with upload limits.
+
+To use the optional Compose overlay, preload the approved local ClamAV image on the Docker host. Set `CLAMAV_IMAGE` to the imported tag or digest. Supply current trusted signature databases under `deploy/docker/app/data/clamav/` readable by the container user. From `deploy/docker/app` run `docker compose -f docker-compose.yml -f compose.clamav.yml up -d --pull never` after enabling the flag. The overlay supplies the scanner hostname, mounts signatures read-only, starts clamd directly, publishes no scanner port and disables image pulls for the scanner. No image, definitions or internet updater are bundled. Update signatures through the organization's offline transfer process and verify scanner readiness after restart.
 
 ## Hierarchical Organizational Departments
 
@@ -257,9 +267,9 @@ On startup, three protected system groups are automatically seeded and synchroni
 
 | System Group | Display Label | Default Capabilities |
 |---|---|---|
-| `ROLE_ADMIN` | System Administrator (`مدیر کل سامانه`) | Unrestricted access across all departments, chatbots, RAG documents, users, groups, API keys, global settings, and chat monitoring/audit. |
-| `ROLE_DEPT_ADMIN` | Department Manager (`مدیر واحد`) | Scoped strictly to their assigned department hierarchy (parent + descendant sub-departments). In the chat workspace, **views grounded RAG source citations beneath messages** (`CHAT_VIEW_CITATIONS`), **can toggle Deep Reasoning / Thinking mode** (`CHAT_THINKING_TOGGLE`), accesses session tools (`CHAT_ADVANCED_TOOLS`), and manages chatbots & RAG documents of their department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`). |
-| `ROLE_USER` | Regular User (`کاربر عادی`) | **Pure chat only (`CHAT_USE`)** — clean, distraction-free chat with chatbots of their assigned department(s); no RAG source citation pills beneath replies, no Deep Reasoning toggle, no advanced session export/pin toolbar clutter, and no admin menus. |
+| `ROLE_ADMIN` | System Administrator | Unrestricted access across all departments, chatbots, RAG documents, users, groups, API keys, global settings, and chat monitoring/audit. |
+| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy (parent + descendant sub-departments). In the chat workspace, **views grounded RAG source citations beneath messages** (`CHAT_VIEW_CITATIONS`), **can toggle Deep Reasoning / Thinking mode** (`CHAT_THINKING_TOGGLE`), accesses session tools (`CHAT_ADVANCED_TOOLS`), and manages chatbots & RAG documents of their department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`). |
+| `ROLE_USER` | Regular User | **Pure chat only (`CHAT_USE`)** — clean, distraction-free chat with chatbots of their assigned department(s); no RAG source citation pills beneath replies, no Deep Reasoning toggle, no advanced session export/pin toolbar clutter, and no admin menus. |
 
 ### 2. Cloning Built-in Groups & Creating Custom Groups (`/admin/roles`)
 
@@ -319,7 +329,7 @@ Direct answers bypass chat inference unless the current turn includes attachment
 
 System administrators can review the metadata in the document manager, correct grouping numbers, and save verified fields. A manual rebuild skips verified rows. The admin citation panel shows the route, source methods, file and passage counts and generation mode. Ordinary citation permissions never expose this trace.
 
-Optional local extraction is disabled by default. Set `RAG_CATALOG_LOCAL_MODEL` to an already installed offline Ollama model on loopback port 11434 to fill missing subjects for recognized types during manual rebuilds only. Use a local model with cloud features disabled. Only verbatim single-line quotes from the supplied cover are accepted. Each request has a 20-second timeout. The rebuild runs synchronously, so enable this option only when its latency is acceptable.
+Optional local extraction is disabled by default. Set `RAG_CATALOG_LOCAL_MODEL` to an already installed offline Ollama model on loopback port 11434 to fill missing subjects for recognized types during manual rebuilds only. Use a local model with cloud features disabled. Only verbatim single-line quotes from the supplied cover are accepted. Each request has a 20-second timeout. Manual refreshes run as low-priority jobs. Review queue status in the document manager.
 
 ### External pgVector & File Ingestion REST API (`/api/v1/external`)
 
@@ -368,16 +378,16 @@ curl -X POST http://localhost:8081/api/v1/external/documents \
     "chatbotTags": ["hr", "policy"],
     "chunks": [
       {
-        "content": "ماده ۱: ساعات کاری موظف کارکنان ۴۴ ساعت در هفته می‌باشد.",
+        "content": "Article 1 requires employees to work 44 hours per week.",
         "page": 1,
-        "unitLabel": "صفحه ۱",
+        "unitLabel": "Page 1",
         "metadata": { "department": "HR" },
         "embedding": [0.0124, -0.0341, 0.0087]
       },
       {
-        "content": "ماده ۲: مرخصی استحقاقی سالانه ۲۶ روز کاری است.",
+        "content": "Article 2 grants 26 working days of annual leave.",
         "page": 2,
-        "unitLabel": "صفحه ۲",
+        "unitLabel": "Page 2",
         "embedding": [-0.0042, 0.0219, 0.0195]
       }
     ]
@@ -422,9 +432,9 @@ Save the returned **`documentId` (`104`)** in your external system so you can in
       "globalScope": true,
       "chunks": [
         {
-          "content": "متن استخراج شده توسط سرویس OCR خارجی...",
+          "content": "Text extracted by the external OCR service...",
           "page": 1,
-          "unitLabel": "صفحه ۱",
+          "unitLabel": "Page 1",
           "embedding": [0.0124, -0.0341, 0.0087]
         }
       ]
@@ -716,7 +726,7 @@ Key differences from the OpenAI-compatible workflow:
     },
     {
       "parameters": {
-        "jsCode": "const text = $input.first().json.text;\n\nconst CHUNK_SIZE = 500;   // characters — lower this for more precise matching\nconst OVERLAP = 80;\n\n// ---------- Farsi normalization ----------\nfunction normalizeFarsi(input) {\n  if (!input) return \"\";\n  return input\n    // Arabic letters → Farsi\n    .replace(/ك/g, \"ک\")\n    .replace(/[يىئ]/g, \"ی\")            // Arabic yeh, alef maksura, yeh with hamza\n    .replace(/ة/g, \"ه\")               // teh marbuta\n    .replace(/[أإآ]/g, \"ا\")           // alef variants with hamza\n    .replace(/ؤ/g, \"و\")\n    .replace(/\\u0640/g, \"\")           // tatweel (kashida ـ)\n    // remove diacritics / harakat\n    .replace(/[\\u064B-\\u0652\\u0670\\u0653-\\u0655]/g, \"\")\n    // Arabic digits → Farsi (Latin digits left untouched for technical names)\n    .replace(/[\\u0660-\\u0669]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 0x06F0))\n    // normalize ZWNJ: trim spaces around it and collapse repeats\n    .replace(/[ \\t]*\\u200C[ \\t]*/g, \"\\u200C\")\n    .replace(/\\u200C{2,}/g, \"\\u200C\")\n    // collapse whitespace (except newlines)\n    .replace(/[^\\S\\n]+/g, \" \")\n    .trim();\n}\n// -----------------------------------------\n\nconst clean = normalizeFarsi(text);\n\n// Sentence boundaries: period, Farsi/Latin question & exclamation, ellipsis, semicolon, newline\nconst sentences = clean\n  .split(/(?<=[.!?؟…؛\\n])\\s*/)\n  .map(s => s.trim())\n  .filter(Boolean);\n\nconst items = [];\nlet chunk = \"\";\n\nconst push = (c) => {\n  const t = c.trim();\n  if (t) items.push(t);\n};\n\nfor (const s of sentences) {\n  // Force-split a sentence longer than the chunk size\n  if (s.length > CHUNK_SIZE) {\n    push(chunk);\n    chunk = \"\";\n    for (let i = 0; i < s.length; i += CHUNK_SIZE - OVERLAP) {\n      push(s.slice(i, i + CHUNK_SIZE));\n    }\n    continue;\n  }\n\n  if ((chunk + \" \" + s).length > CHUNK_SIZE) {\n    push(chunk);\n    chunk = chunk.slice(-OVERLAP) + \" \" + s;  // carry overlap\n  } else {\n    chunk = chunk ? chunk + \" \" + s : s;\n  }\n}\npush(chunk);\n\n// Output with metadata\nreturn items.map((chunk, index) => ({\n  json: { chunk, index, length: chunk.length }\n}));"
+        "jsCode": "const text = $input.first().json.text;\n\nconst CHUNK_SIZE = 500;   // characters — lower this for more precise matching\nconst OVERLAP = 80;\n\n// ---------- Farsi normalization ----------\nfunction normalizeFarsi(input) {\n  if (!input) return \"\";\n  return input\n    // Arabic letters → Farsi\n    .replace(/\\u0643/g, \"\\u06A9\")\n    .replace(/[\\u064A\\u0649\\u0626]/g, \"\\u06CC\")            // Arabic yeh, alef maksura, yeh with hamza\n    .replace(/\\u0629/g, \"\\u0647\")               // teh marbuta\n    .replace(/[\\u0623\\u0625\\u0622]/g, \"\\u0627\")           // alef variants with hamza\n    .replace(/\\u0624/g, \"\\u0648\")\n    .replace(/\\u0640/g, \"\")           // tatweel (kashida)\n    // remove diacritics / harakat\n    .replace(/[\\u064B-\\u0652\\u0670\\u0653-\\u0655]/g, \"\")\n    // Arabic digits → Farsi (Latin digits left untouched for technical names)\n    .replace(/[\\u0660-\\u0669]/g, d => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 0x06F0))\n    // normalize ZWNJ: trim spaces around it and collapse repeats\n    .replace(/[ \\t]*\\u200C[ \\t]*/g, \"\\u200C\")\n    .replace(/\\u200C{2,}/g, \"\\u200C\")\n    // collapse whitespace (except newlines)\n    .replace(/[^\\S\\n]+/g, \" \")\n    .trim();\n}\n// -----------------------------------------\n\nconst clean = normalizeFarsi(text);\n\n// Sentence boundaries: period, Farsi/Latin question & exclamation, ellipsis, semicolon, newline\nconst sentences = clean\n  .split(/(?<=[.!?\\u061F…\\u061B\\n])\\s*/)\n  .map(s => s.trim())\n  .filter(Boolean);\n\nconst items = [];\nlet chunk = \"\";\n\nconst push = (c) => {\n  const t = c.trim();\n  if (t) items.push(t);\n};\n\nfor (const s of sentences) {\n  // Force-split a sentence longer than the chunk size\n  if (s.length > CHUNK_SIZE) {\n    push(chunk);\n    chunk = \"\";\n    for (let i = 0; i < s.length; i += CHUNK_SIZE - OVERLAP) {\n      push(s.slice(i, i + CHUNK_SIZE));\n    }\n    continue;\n  }\n\n  if ((chunk + \" \" + s).length > CHUNK_SIZE) {\n    push(chunk);\n    chunk = chunk.slice(-OVERLAP) + \" \" + s;  // carry overlap\n  } else {\n    chunk = chunk ? chunk + \" \" + s : s;\n  }\n}\npush(chunk);\n\n// Output with metadata\nreturn items.map((chunk, index) => ({\n  json: { chunk, index, length: chunk.length }\n}));"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -901,7 +911,7 @@ curl http://localhost:8000/v1/chat/completions \
   -d '{
     "model": "/root/.cache/huggingface/hub/models--gaunernst--gemma-3-4b-it-int4-awq/snapshots/8f28faf05c382a2dd81a471090acdb23156eb354",
     "messages": [
-      {"role": "user", "content": "سلام! یک شعر کوتاه فارسی درباره برنامه‌نویسی بگو."}
+      {"role": "user", "content": "Hello! Write a short poem in Persian about programming."}
     ],
     "max_tokens": 256
   }'

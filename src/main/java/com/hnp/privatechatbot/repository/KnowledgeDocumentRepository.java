@@ -15,6 +15,9 @@ import java.util.List;
  */
 public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocument, Long> {
 
+    /** Compare duplicates within the requested assignment set only. */
+    List<KnowledgeDocument> findBySha256AndGlobalScope(String sha256, boolean globalScope);
+
     /** All uploaded documents ordered newest first for full administrators. */
     List<KnowledgeDocument> findAllByOrderByCreatedAtDesc();
 

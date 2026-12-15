@@ -56,7 +56,7 @@ Currently, vector documents are ingested externally (e.g., via SQL or n8n workfl
 - Handle Tika `429 Too Many Requests` (`Retry-After`) with bounded worker concurrency and exponential backoff.
 
 ### 2.3. Persian Normalization, Smart Chunking & Vector Indexing
-- Apply Persian text normalization prior to chunking and embedding (unifying Arabic `ك`/`ي` variants to Persian `ک`/`ی`, removing stray diacritics/tatweel, normalizing ZWNJ half-spaces, and preserving technical Latin identifiers).
+- Apply Persian text normalization prior to chunking and embedding (mapping Arabic kaf (U+0643) and yeh (U+064A) to Persian keheh (U+06A9) and Farsi yeh (U+06CC), removing stray diacritics/tatweel, normalizing ZWNJ half-spaces, and preserving technical Latin identifiers).
 - Split extracted text using sentence- and heading-aware overlapping chunking rather than naive mid-word character cuts, recording rich chunk metadata (`document_id`, `source`, `page_number`, `chunk_index`, and `chatbot_id` tags) in PostgreSQL `vector_store`.
 
 ### 2.4. Per-Document Chatbot Assignment & Knowledge Management UI
@@ -326,3 +326,61 @@ These are proposed pilot settings. Tune them using representative hardware, docu
 3. **Resource qualification.** Test five and ten concurrent users mixing chat, uploads, indexing and exports. Record time to first token, job wait time, render duration, peak memory, temporary disk and failure rates. Compare with a chat-only baseline and agree on operating limits before expansion.
 4. **Failure drills.** Interrupt workers during writes, fill the temporary volume, restart the application, revoke a role and delete a session during rendering. Verify deterministic recovery, zero cross-session access, no partial downloads and eventual orphan cleanup.
 5. **Pilot and rollback.** Enable a small pilot group, review access logs and failed fixtures, then expand by role. Roll back by disabling new submissions, draining or cancelling active jobs and retaining authorized downloads until expiry. Keep cleanup running. Avoid destructive schema rollback.
+
+## Enterprise readiness programme
+
+These workstreams supplement the product phases above. They describe future deliverables unless explicitly marked as implemented. Keep the application deployable as one offline Spring Boot service. Run each rollout first on an isolated copy with anonymized fixtures and a tested rollback.
+
+### P0 — Access and information governance
+
+- Resolve user, role, department subtree, bot, document classification and expiry in one authorization service. Migrate unscoped legacy vectors into a review queue. Apply the same decision to SQL, vector search, catalog counts, source previews, exports and cached results.
+- Classify personal, payroll, banking and contract data before inference. Configure allow, redact, block, local-only and audit rules per destination. Add an outbound endpoint allowlist, encrypted credential references, rotation, prompt-free production logs and restricted audit records for privileged reads and changes.
+- Require cross-department denial tests including reassignment during a session, revoked links, expired documents and attempted forwarding of restricted text to an unauthorized model. Verify no snippets, counts or keys leak through diagnostics.
+
+### P0 — Operations, recovery and load
+
+- Correlate REST, SSE, retrieval, model calls and workers with a trace ID. Expose restricted Actuator probes and Micrometer metrics. Deploy offline Prometheus, Grafana, Loki, OpenTelemetry and GPU monitoring as needed. Measure queue wait, extraction time, first token, throughput, model errors, empty evidence, tokens and GPU memory. Avoid prompt text and user IDs in metric labels.
+- Exercise 5 and 10 concurrent sessions with long contexts, cancellation and provider outages. Establish p50/p95 latency and error budgets. Add per-model capacity, user fairness, bounded queues, atomic token reservations, cancellation, idempotency, circuit breakers and policy-approved fallback. Verify refunds on failure and cross-instance exclusion before horizontal scaling.
+- Agree on recovery time and data-loss targets. Back up PostgreSQL with point-in-time recovery, blobs, model manifests, configuration and key references. Restore into an isolated network and reconcile file hashes, vector counts, permissions and representative answers. Test shutdown during ingestion, failed upgrades and rollback. Package signed offline dependencies and record migration compatibility.
+- Introduce load balancing, shared session and capacity state, replicated storage and database failover only after load and recovery tests justify them. Rehearse losing one node during an active stream and a document update.
+
+### P0 — Retrieval evaluation
+
+Build a versioned set of 100–200 approved Persian questions with expected file IDs, pages, acceptable answers and abstentions. Include mixed digits, phone directory rows, duplicate tender revisions, unrelated documents and access denials. Measure recall at K, precision at K, MRR, citation correctness, groundedness, hallucinations and latency separately. Reject unauthorized evidence. Compare model, embedding, prompt and chunking changes against a frozen baseline before promotion.
+
+### P1 — Knowledge quality, structured data and code ownership
+
+- Benchmark a local multilingual cross-encoder against existing rank fusion. Compare the top 30 candidates reranked to five against current retrieval. Enable per bot only after passing the Persian regression set and latency budget.
+- Track owner, approval, effective dates, supersession, review date and classification. Default to approved current versions. Distinguish missing, incomplete and conflicting evidence in strict mode. Serve permission-checked page previews with highlighted passages and stable version references.
+- Extend phase 7 to CSV, PDF tables and approved read-only views. Validate typed filter, group, sort and aggregate requests against allowed columns. Execute bounded deterministic operations and verify totals and provenance against fixtures.
+- Extract orchestration, provider selection, authorization, retrieval, prompt assembly, evaluation and telemetry behind service interfaces. Preserve existing REST, SSE and stored-history contracts with characterization tests before moving responsibilities.
+
+### Internal connectors and controlled actions
+
+Start with read-only adapters for ERP, correspondence, HR, maintenance, IMS, weighing, tenders and help desk. Obtain each system's actual API contract, test tenant and least-privilege credentials. Register typed operations with explicit input, output, timeout, row limit, allowed roles and field masking. Propagate caller identity and check row scope at the source. Prevent arbitrary URLs or SQL. Return dated evidence and a clear unavailable state on timeout.
+
+Introduce an internal tool registry and optionally an offline MCP adapter. Separate read operations from proposed writes. For each write show the exact target and changes, bind approval to the user and a short-lived request digest, recheck authorization, execute once with an idempotency key and retain a receipt. Test denied requests, stale approvals, duplicates, partial failures and reconciliation before enabling each action.
+
+### Document processing delivery boundary
+
+Flyway V10 introduces durable jobs for native knowledge documents and catalog rebuilds. The worker prioritizes ready jobs, renews an exclusive lease, verifies the stored digest and optionally asks internal clamd to scan the file. It repeats extraction when resuming and reuses matching embedding batches. The final transaction validates the row count, swaps vectors and updates the document and catalog. Pause takes effect at a checkpoint. Monitoring is available through the existing document manager. Private chat attachments and external pre-embedded imports retain their own paths. Follow-up work includes retention rules for abandoned checkpoints, queue history, scan policy for other upload paths and deployment-scale load tests.
+
+### User experience delivery plan (section 9 of the enterprise review)
+
+This backlog extends the earlier file phases. Track each item separately behind a permission or rollout flag. Start from the existing title and message search, pinning, Markdown export, streaming stop, citations, tables and attachment support. All new interfaces must remain offline and accessible in Persian RTL.
+
+| Increment | User workflow and delivery | Acceptance gate |
+|---|---|---|
+| A. Feedback and corrections | Add one editable rating per user and assistant message. Negative feedback accepts a category (wrong answer, wrong source, missing detail, stale data, excessive length or disclosure) and optional comment. Bind to the exact response revision, model and evidence IDs. Provide a scoped triage inbox with owner, status, resolution, reopen and anonymized evaluation export. Route sensitive reports to restricted reviewers. | Ownership, concurrent updates, regenerated answers, redaction and deletion are tested. A resolved case can become a reviewed regression fixture without copying the conversation. |
+| B. Evidence and comparisons | Open an authorized page beside the answer using a bundled viewer. Persist source version, page and offsets or bounding boxes. Use a page-only fallback when coordinates are missing. Add multi-select, field selection, side-by-side comparison, missing/conflicting values and per-cell citations. | Compare two authorized tenders with different revisions. No fabricated values or highlights. Revoking a grant blocks preview, comparison and original download. |
+| C. Reports | Implement phase 9.1 for a selected response/table, then 9.2 for validated data and multiple sources. Deliver XLSX, Persian PDF, DOCX and reviewed organization templates in that order. Show preview, selected fields, citations, classification, progress, expiry and retry. Use typed values, embedded fonts and a restricted template vocabulary. | Reopen generated files offline, verify numeric totals, prevent spreadsheet formulas from untrusted cells, test RTL page breaks and repeated headers, and deny expired or revoked downloads. |
+| D. Personal organization | Add private folders, move and archive controls, filters by bot, dates and folder, ranked snippets for existing search and keyboard navigation. Provide personal prompt templates with typed placeholders, versioned department templates and preview before send. | No cross-user results or folder moves. Deleting a folder preserves sessions by default. Rendering a template cannot issue a request. |
+| E. Controlled collaboration | Create department workspaces with owner, editor and viewer grants. Share explicit read-only snapshots, exclude private attachments by default, redact restricted details and support expiry, revocation and access audit. Re-evaluate source permissions for every viewer. | Test lateral department access, role changes, expiry, revocation and links forwarded to another user. No anonymous links. |
+| F. Conversation continuity | Preserve partial output after stop. Add an explicit continuation referencing the exact prior revision, with overlap removal, quota checks and an idempotency key. Show interrupted, cancelled and complete states separately. Keep regenerated versions selectable. | Disconnect and retry an SSE turn, reload, resume once, and verify no duplicate output, token charges or concurrent session writes. |
+
+**Implementation contracts**
+
+- Add versioned migrations for response revisions, feedback, review events, source anchors, report jobs, folders, prompt versions, workspace memberships and snapshot grants. Introduce nullable relationships first and preserve historical messages without inventing their provenance.
+- Expose owner-checked operations under the existing chat API for feedback, source previews, comparisons, report creation, folder moves, templates, sharing and continuation. Keep reviewer operations under the admin API. Validate caller and source grants in the service before returning an object, count or generated artifact.
+- Release A and B to a pilot department, connect approved feedback to the evaluation suite, then release C on saved answers before permitting multi-source reports. D and F can proceed independently. E depends on centralized access checks, retention policy and audit logging.
+- Measure feedback resolution time, citation-open success, report completion, continuation failures and denied share attempts. Keep payloads out of operational metrics. Roll back each flag independently while retaining existing records and download revocations.

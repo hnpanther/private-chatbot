@@ -275,7 +275,8 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 - **SSE Streaming (`POST /api/chat/stream`):** Uses short database transactions (`ChatService.prepareStreamingTurn` and `finalizeStreamingTurn`) around reactive `LlmService.streamChat` (`Flux<String>`), emitting `meta`, `citations`, `token`, and `done` SSE events. Aborting from the browser (`AbortController`) disposes the upstream LLM stream and persists any partial response.
 - **Local Disk Document Storage (`./data`):** `DocumentStorageService` streams uploaded files into `data/documents/<uuid>/<safeFilename>` while computing SHA-256 and preventing path traversal. `data/` is git-ignored and volume-mounted in `deploy/docker/app/docker-compose.yml`.
-- **Two-Lane Apache Tika 4.1 + Sequential FIFO Auto-Retry Queue:** `KnowledgeDocumentService` runs a strictly single-threaded FIFO worker (`rag-tika-fifo-worker`) guarded by a mutual-exclusion lock so **at most one file is ever sent to Apache Tika at a time** across concurrent users. If Tika is offline or busy (`TikaClient.Unavailable`), documents stay in `QUEUED` status (never failing due to transient Tika downtime) and retry automatically every `app.tika.retry-delay-seconds` (default 15s) until Tika recovers.
+- **Document processing** — Flyway V10 separates leased jobs from published document state. The shared Tika worker takes one ready item per instance in priority order. Preserve token checks on batch writes and atomic publication. Scope edits update live metadata immediately. Native file scanning via internal clamd requires explicit RAG_CLAMD_ENABLED=true and is disabled by default. Keep the optional Compose overlay offline. Catalog recovery and manual enrichment use low-priority jobs.
+
 - **Hierarchical Departments (`parent_id`):** `Department` supports multi-level parent/child trees (`Department.parent`). `DepartmentHierarchyUtil.expandWithDescendants` grants users and `ROLE_DEPT_ADMIN` accounts in a parent department (e.g. `IT`) automatic access to chatbots and RAG documents of all descendant sub-departments (e.g. `Helpdesk`, `Network`) while preventing cycles and upward leakage.
 - **Per-Chatbot & Global RAG Scoping:** Each `KnowledgeDocument` is either `globalScope=true` (`document_scope="GLOBAL"`) or scoped to specific `assignedChatBots` (`document_scope="SCOPED"`, `assigned_chatbot_ids="1,4"`), enforced in `LlmService.retrieveRag` alongside legacy `chatbot_id` tags.
 
@@ -318,6 +319,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /admin/documents/status         | Live JSON status polling for background Tika/embedding jobs |
 | POST   | /admin/documents/upload         | Upload files to `data/` and queue extraction/embedding |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
+| POST   | /admin/documents/{id}/job       | Pause, resume or change an authorized job priority |
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
 | GET    | /admin/users                    | User list (`ROLE_ADMIN` only) |

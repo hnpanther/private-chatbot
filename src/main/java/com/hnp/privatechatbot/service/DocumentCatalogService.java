@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hnp.privatechatbot.dto.CatalogEntry;
 import com.hnp.privatechatbot.entity.KnowledgeDocument;
 import com.hnp.privatechatbot.repository.DocumentCatalogRepository;
+import com.hnp.privatechatbot.repository.DocumentJobRepository;
+import org.springframework.transaction.support.TransactionTemplate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
@@ -22,8 +24,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public class DocumentCatalogService {
     private final DocumentCatalogRepository repository;
-    @org.springframework.beans.factory.annotation.Autowired
-    private CatalogEnricher enricher;
+    private final CatalogEnricher enricher;
+    private final DocumentJobRepository jobs;
+    private final TransactionTemplate transactions;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** Recover previously indexed files and interrupted catalog writes without OCR or embeddings. */
@@ -42,17 +45,27 @@ public class DocumentCatalogService {
             for (var doc : page) {
                 cursor = doc.id();
                 try {
-                    var cover = repository.cover(cursor);
-                    if (cover.isEmpty()) continue;
-                    var row = CatalogExtractor.extract(cursor, doc.filename(), doc.count(), cover);
-                    // Startup recovery stays independent of model latency and availability.
-                    repository.save(refresh ? enricher.enrich(row, cover) : row);
-                    saved++;
+                    if (jobs.queueCatalog(cursor,refresh)) saved++;
                 } catch (RuntimeException e) {
                     log.warn("Catalog extraction skipped for document id={} ({})", cursor, e.getClass().getSimpleName());
                 }
             }
         }
+    }
+
+    /** Read indexed passages outside the publication transaction and preserve reviewed entries. */
+    public void processCover(DocumentJobRepository.Ticket ticket, KnowledgeDocument doc) {
+        jobs.progress(ticket,"METADATA",25);
+        var cover = repository.cover(ticket.id());
+        if (cover.isEmpty()) throw new IllegalArgumentException("No indexed cover available");
+        var row = CatalogExtractor.extract(ticket.id(),doc.getOriginalFilename(),doc.getChunkCount(),cover);
+        var result = ticket.kind().equals("ENRICH") ? enricher.enrich(row,cover) : row;
+        transactions.executeWithoutResult(tx -> {
+            jobs.lockDocument(ticket.id());
+            jobs.progress(ticket,"PUBLISHING",99);
+            repository.save(result);
+            jobs.complete(ticket);
+        });
     }
 
     /** Index the same bounded cover for native uploads and externally supplied chunks. */

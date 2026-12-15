@@ -43,7 +43,7 @@ class RichReplyTest {
     @Test
     void mislabeledPersianDiagramPreservesRangesAndOtherWidgets() throws java.io.IOException {
         String raw;
-        try (var input = getClass().getResourceAsStream("/diagrams/persian-flowchart.md")) {
+        try (var input = getClass().getResourceAsStream("/diagrams/persian-flowchart.txt")) {
             raw = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).replace("\r", "").strip();
         }
         String prefix = TABLE + "\n📊 راهنما\n";
@@ -72,7 +72,7 @@ class RichReplyTest {
     void styledImsGraphsRenderWithoutCodeHeaders() throws java.io.IOException {
         for (String file : new String[]{"ims-modules", "ims-actions"}) {
             String raw;
-            try (var input = getClass().getResourceAsStream("/diagrams/" + file + ".md")) {
+            try (var input = getClass().getResourceAsStream("/diagrams/" + file + ".txt")) {
                 raw = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).replace("\r", "").strip();
             }
             for (String prefix : new String[]{"", "mermaid کپی\n", "mermaid\n\n"}) {

@@ -418,4 +418,27 @@ class DocumentAdminAndStreamingControllerTest {
     void departmentAdministratorCannotRefreshOrganizationCatalog() throws Exception {
         mockMvc.perform(post("/admin/documents/catalog/rebuild").with(csrf())).andExpect(status().isForbidden());
     }
+
+    @Test
+    @WithMockUser(username="alice",roles="DEPT_ADMIN")
+    void jobControlsStayWithinDepartmentAndRenderStatus() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        var doc = new KnowledgeDocument();
+        doc.setId(42L);
+        doc.setOriginalFilename("project.txt");
+        var docs = List.of(doc);
+        when(documentService.listDocumentsForUser(alice,false)).thenReturn(docs);
+        when(documentService.jobViews(docs)).thenReturn(java.util.Map.of(42L,
+                new com.hnp.privatechatbot.repository.DocumentJobRepository.View(
+                        "RUNNING","EMBEDDING",1,63,2,null,java.time.LocalDateTime.now())));
+        mockMvc.perform(get("/admin/documents")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-job=\"42\"")));
+        mockMvc.perform(get("/admin/documents/status")).andExpect(jsonPath("$[0].job.progress").value(63));
+        when(documentService.controlJob(42L,"pause",alice,false)).thenReturn(true);
+        mockMvc.perform(post("/admin/documents/42/job").with(csrf()).param("action","pause"))
+                .andExpect(flash().attributeExists("success"));
+        when(documentService.controlJob(43L,"pause",alice,false)).thenThrow(new SecurityException());
+        mockMvc.perform(post("/admin/documents/43/job").with(csrf()).param("action","pause"))
+                .andExpect(status().isForbidden());
+    }
 }
