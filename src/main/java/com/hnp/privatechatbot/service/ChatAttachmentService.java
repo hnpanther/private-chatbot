@@ -6,6 +6,8 @@ import com.hnp.privatechatbot.repository.ChatSessionRepository;
 import com.hnp.privatechatbot.storage.StorageUnavailableException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -34,6 +36,9 @@ public class ChatAttachmentService {
 
     private static final Pattern DRAFT_KEY = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+
+    /** Rows shown on one admin cleanup page. */
+    private static final int ADMIN_PAGE_SIZE = 40;
 
     /** Rows whose bytes still belong to the user. Expired and deleting rows do not. */
     private static final List<AttachmentState> ACTIVE = List.of(
@@ -206,6 +211,85 @@ public class ChatAttachmentService {
         attachmentRepository.save(row);
         storage.deleteQuietly(row.getStorageKey());
         attachmentRepository.delete(row);
+    }
+
+    /**
+     * Files every user has uploaded, with the conversation they belong to.
+     * Drafts that were never sent are included so an administrator can reclaim that disk.
+     */
+    @Transactional(readOnly = true)
+    public AdminAttachmentListing listForAdmin(String query, int page) {
+        String q = query == null ? "" : query.trim().replace("%", "").replace("_", "");
+        if (q.length() > 80) {
+            q = q.substring(0, 80);
+        }
+        int safePage = Math.max(page, 0);
+        Page<ChatAttachment> result = attachmentRepository.searchForAdmin(
+                q.isEmpty() ? null : q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
+        if (result.getTotalPages() > 0 && safePage >= result.getTotalPages()) {
+            safePage = result.getTotalPages() - 1;
+            result = attachmentRepository.searchForAdmin(
+                    q.isEmpty() ? null : q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
+        }
+        List<AdminAttachmentRow> rows = new ArrayList<>();
+        for (ChatAttachment row : result.getContent()) {
+            rows.add(toAdminRow(row));
+        }
+        return new AdminAttachmentListing(
+                rows,
+                attachmentRepository.count(),
+                sizeLabel(attachmentRepository.sumAllBytes()),
+                result.getTotalElements(),
+                safePage,
+                result.getTotalPages(),
+                q);
+    }
+
+    /** Removes one private file from disk and from the conversation. The chat text stays. */
+    @Transactional
+    public void deleteByAdmin(String id, String actor) {
+        ChatAttachment row = attachmentRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("فایل پیدا نشد"));
+        String owner = row.getOwner() != null ? row.getOwner().getUsername() : "unknown";
+        Long sessionId = row.getSession() != null ? row.getSession().getId() : null;
+        log.info("Admin deleted private attachment: actor={}, owner={}, sessionId={}, name={}, bytes={}",
+                actor, owner, sessionId, row.getDisplayName(), row.getSizeBytes());
+        row.setState(AttachmentState.DELETING);
+        row.setUpdatedAt(LocalDateTime.now());
+        attachmentRepository.save(row);
+        storage.deleteQuietly(row.getStorageKey());
+        attachmentRepository.delete(row);
+    }
+
+    private static AdminAttachmentRow toAdminRow(ChatAttachment row) {
+        ChatSession session = row.getSession();
+        String department = row.getChatBot() != null && row.getChatBot().getDepartment() != null
+                ? row.getChatBot().getDepartment().getFullHierarchyName()
+                : "";
+        return new AdminAttachmentRow(
+                row.getId(),
+                row.getDisplayName(),
+                row.getOwner() != null ? row.getOwner().getUsername() : "",
+                row.getOwner() != null ? row.getOwner().getFullName() : "",
+                row.getChatBot() != null ? row.getChatBot().getName() : "",
+                department,
+                session != null ? session.getId() : null,
+                session != null && session.getTitle() != null ? session.getTitle() : "",
+                row.getState() != null ? row.getState().name() : "",
+                row.getFormat() != null ? row.getFormat().name() : "",
+                sizeLabel(row.getSizeBytes()),
+                row.getCreatedAt());
+    }
+
+    /** Compact size for the admin table. Digits stay Latin so the column sorts by eye. */
+    static String sizeLabel(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024 * 1024) {
+            return (bytes / 1024) + " KB";
+        }
+        return String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0);
     }
 
     /** Rejects a send that references files the caller cannot claim. Does not create a session. */
@@ -585,5 +669,32 @@ public class ChatAttachmentService {
 
     /** Bytes the download controller streams. The caller closes the stream. */
     public record Download(String filename, String mediaType, InputStream body, long sizeBytes) {
+    }
+
+    /** One page of private files plus the disk total, for the admin cleanup screen. */
+    public record AdminAttachmentListing(
+            List<AdminAttachmentRow> rows,
+            long totalFiles,
+            String totalBytesLabel,
+            long matched,
+            int page,
+            int totalPages,
+            String query) {
+    }
+
+    /** A file row that no longer needs the persistence session. */
+    public record AdminAttachmentRow(
+            String id,
+            String name,
+            String ownerUsername,
+            String ownerName,
+            String chatbotName,
+            String departmentName,
+            Long sessionId,
+            String sessionTitle,
+            String state,
+            String format,
+            String sizeLabel,
+            LocalDateTime createdAt) {
     }
 }

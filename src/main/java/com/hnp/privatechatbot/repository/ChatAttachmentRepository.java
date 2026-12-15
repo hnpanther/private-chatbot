@@ -5,6 +5,8 @@ import com.hnp.privatechatbot.entity.ChatAttachment;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.User;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -74,4 +76,24 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
             where a.owner = :owner and a.state in :states
             """)
     long sumBytes(@Param("owner") User owner, @Param("states") Collection<AttachmentState> states);
+
+    /** Every private file, newest first. A blank query matches all rows. */
+    @Query("""
+            select a from ChatAttachment a
+            join a.owner o
+            join a.chatBot b
+            left join a.session s
+            where :q is null
+               or lower(a.displayName) like lower(concat('%', :q, '%'))
+               or lower(o.username) like lower(concat('%', :q, '%'))
+               or lower(o.fullName) like lower(concat('%', :q, '%'))
+               or lower(b.name) like lower(concat('%', :q, '%'))
+               or lower(s.title) like lower(concat('%', :q, '%'))
+            order by a.createdAt desc
+            """)
+    Page<ChatAttachment> searchForAdmin(@Param("q") String q, Pageable pageable);
+
+    /** Bytes still stored for every user, including drafts that were never sent. */
+    @Query("select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a")
+    long sumAllBytes();
 }

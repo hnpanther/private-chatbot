@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<!--
+  Admin cleanup for private chat files (/admin/attachments).
+  Lists every user's attachment, the conversation it belongs to, and deletes the bytes from disk.
+  The conversation transcript is not removed.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>پیوست‌های گفتگو | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('attachments')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-paperclip" style="color:var(--brand);"></i>
+                    <span>پیوست‌های گفتگو</span>
+                </h1>
+                <p class="page-subtitle">فایل‌های خصوصی کاربران، گفتگوی مربوط، و حذف از دیسک وقتی فضا زیاد شد. متن مکالمه پاک نمی‌شود.</p>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+        </div>
+
+        <div class="stats-grid" style="margin-bottom:1rem;">
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--brand-soft);color:var(--brand);">
+                    <i class="bi bi-paperclip"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" th:text="${totalFiles}">0</div>
+                    <div class="stat-tile-label">کل فایل‌ها</div>
+                </div>
+            </div>
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--warning-soft);color:var(--warning);">
+                    <i class="bi bi-hdd"></i>
+                </div>
+                <div>
+                    <div class="stat-tile-val" dir="ltr" th:text="${totalBytesLabel}">0 B</div>
+                    <div class="stat-tile-label">حجم روی دیسک</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <form method="get" th:action="@{/admin/attachments}" style="display:flex;gap:0.4rem;flex:1;min-width:260px;max-width:480px;">
+                    <div class="search-box" style="flex:1;">
+                        <i class="bi bi-search"></i>
+                        <input type="text" name="q" class="pcb-input" th:value="${query}"
+                               placeholder="نام فایل، کاربر، عنوان گفتگو یا چت‌بات...">
+                    </div>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
+                <span style="font-size:0.8rem;color:var(--text-muted);"
+                      th:text="${matched + ' مورد'}">0 مورد</span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>فایل</th>
+                            <th>کاربر</th>
+                            <th>گفتگو</th>
+                            <th>وضعیت</th>
+                            <th>حجم</th>
+                            <th>زمان</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="file : ${files}">
+                            <td>
+                                <strong dir="auto" th:text="${file.name}"></strong>
+                                <div style="font-size:0.74rem;color:var(--text-muted);" th:text="${file.format}"></div>
+                            </td>
+                            <td>
+                                <span class="mono" dir="ltr" th:text="${file.ownerUsername}"></span>
+                                <div th:if="${file.ownerName != null and !file.ownerName.isBlank()}"
+                                     style="font-size:0.74rem;color:var(--text-muted);" th:text="${file.ownerName}"></div>
+                            </td>
+                            <td>
+                                <a th:if="${file.sessionId != null}"
+                                   th:href="@{/admin/chats(sessionId=${file.sessionId})}"
+                                   th:text="${file.sessionTitle != null and !file.sessionTitle.isBlank() ? file.sessionTitle : 'گفتگو'}"></a>
+                                <span th:if="${file.sessionId == null}" style="color:var(--text-muted);">هنوز به گفتگو وصل نشده</span>
+                                <div style="font-size:0.74rem;color:var(--text-muted);">
+                                    <span th:text="${file.chatbotName}"></span>
+                                    <span th:if="${file.departmentName != null and !file.departmentName.isBlank()}"
+                                          th:text="${' · ' + file.departmentName}"></span>
+                                </div>
+                            </td>
+                            <td>
+                                <span th:switch="${file.state}">
+                                    <span th:case="'READY'">آماده</span>
+                                    <span th:case="'QUEUED'">در صف</span>
+                                    <span th:case="'EXTRACTING'">در حال استخراج</span>
+                                    <span th:case="'FAILED'">استخراج نشد</span>
+                                    <span th:case="'EXPIRED'">منقضی</span>
+                                    <span th:case="'QUARANTINED'">ذخیره‌شده</span>
+                                    <span th:case="*">نامشخص</span>
+                                </span>
+                            </td>
+                            <td class="mono" dir="ltr" th:text="${file.sizeLabel}"></td>
+                            <td style="font-size:0.78rem;color:var(--text-muted);" th:text="${@shamsi.format(file.createdAt)}"></td>
+                            <td>
+                                <form th:action="@{/admin/attachments/{id}/delete(id=${file.id})}" method="post"
+                                      style="margin:0;"
+                                      onsubmit="return confirm('این فایل از دیسک حذف می‌شود. متن گفتگو باقی می‌ماند. ادامه می‌دهید؟')">
+                                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                    <input type="hidden" name="q" th:value="${query}">
+                                    <input type="hidden" name="page" th:value="${page}">
+                                    <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-sm" title="حذف فایل از دیسک">
+                                        <i class="bi bi-trash3"></i>
+                                        <span>حذف</span>
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        <tr th:if="${files == null or files.isEmpty()}">
+                            <td colspan="7" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+                                فایلی با این مشخصات پیدا نشد
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div th:if="${totalPages > 1}" class="pcb-card-header" style="justify-content:flex-end;gap:0.5rem;">
+                <a th:if="${page > 0}" class="pcb-btn pcb-btn-sm"
+                   th:href="@{/admin/attachments(q=${query}, page=${page - 1})}">قبلی</a>
+                <span style="font-size:0.8rem;color:var(--text-muted);"
+                      th:text="${(page + 1) + ' / ' + totalPages}"></span>
+                <a th:if="${page + 1 < totalPages}" class="pcb-btn pcb-btn-sm"
+                   th:href="@{/admin/attachments(q=${query}, page=${page + 1})}">بعدی</a>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+</body>
+</html>

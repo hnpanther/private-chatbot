@@ -121,6 +121,8 @@ public class SecurityConfig {
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_SETTINGS")
                 .requestMatchers("/admin/chats/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_AUDIT_CHATS")
+                .requestMatchers("/admin/attachments/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_ATTACHMENTS")
                 .requestMatchers("/admin/chatbots/**").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_CHATBOTS")
                 .requestMatchers("/admin/documents/**").hasAnyAuthority(
@@ -130,7 +132,7 @@ public class SecurityConfig {
                         "PERM_DEPT_MANAGE_CHATBOTS", "PERM_DEPT_MANAGE_DOCUMENTS",
                         "PERM_ADMIN_MANAGE_USERS", "PERM_ADMIN_MANAGE_DEPARTMENTS",
                         "PERM_ADMIN_MANAGE_API_KEYS", "PERM_ADMIN_MANAGE_SETTINGS",
-                        "PERM_ADMIN_AUDIT_CHATS")
+                        "PERM_ADMIN_AUDIT_CHATS", "PERM_ADMIN_MANAGE_ATTACHMENTS")
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )

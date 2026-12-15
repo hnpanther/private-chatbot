@@ -60,7 +60,8 @@ class AccessQuotaAndApiKeyServiceTest {
                 .doesNotContain(
                         Permission.ADMIN_ALL_DEPARTMENTS,
                         Permission.ADMIN_MANAGE_USERS,
-                        Permission.ADMIN_MANAGE_API_KEYS);
+                        Permission.ADMIN_MANAGE_API_KEYS,
+                        Permission.ADMIN_MANAGE_ATTACHMENTS);
 
         // Regular User must strictly have pure chat only
         assertThat(FixedRole.ROLE_USER.getPermissions())

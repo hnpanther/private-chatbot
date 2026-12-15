@@ -9,6 +9,7 @@ import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.repository.ChatMessageRepository;
 import com.hnp.privatechatbot.repository.ChatSessionRepository;
 import com.hnp.privatechatbot.service.AppSettingService;
+import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.RoleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ import java.util.stream.Collectors;
  *       and group-level daily/monthly token limits</li>
  *   <li>{@code /admin/settings} — Runtime global token quota defaults</li>
  *   <li>{@code /admin/chats} — Administrative conversation audit &amp; monitoring viewer</li>
+ *   <li>{@code /admin/attachments} — Private chat files, the conversation they belong to, and disk cleanup</li>
  * </ul>
  */
 @Controller
@@ -45,6 +47,7 @@ public class AccessAndSettingsAdminController {
     private final AppSettingService appSettingService;
     private final ChatSessionRepository sessionRepository;
     private final ChatMessageRepository messageRepository;
+    private final ChatAttachmentService attachments;
 
     // ── Groups / Roles Management (/admin/roles) ──────────────────────────────
 
@@ -171,5 +174,44 @@ public class AccessAndSettingsAdminController {
         model.addAttribute("auditSources", evidence);
         model.addAttribute("inspectedMessages", inspectedMessages);
         return "admin/chats";
+    }
+
+    /** Lists every user's private files and the conversation each one belongs to. */
+    @GetMapping("/attachments")
+    public String attachmentsPage(@RequestParam(required = false) String q,
+                                  @RequestParam(defaultValue = "0") int page,
+                                  Model model) {
+        ChatAttachmentService.AdminAttachmentListing listing = attachments.listForAdmin(q, page);
+        model.addAttribute("files", listing.rows());
+        model.addAttribute("totalFiles", listing.totalFiles());
+        model.addAttribute("totalBytesLabel", listing.totalBytesLabel());
+        model.addAttribute("matched", listing.matched());
+        model.addAttribute("page", listing.page());
+        model.addAttribute("totalPages", listing.totalPages());
+        model.addAttribute("query", listing.query());
+        return "admin/attachments";
+    }
+
+    /** Deletes one private file from disk. The conversation transcript is left in place. */
+    @PostMapping("/attachments/{id}/delete")
+    public String deleteAttachment(@PathVariable String id,
+                                   @RequestParam(required = false) String q,
+                                   @RequestParam(defaultValue = "0") int page,
+                                   Authentication authentication,
+                                   RedirectAttributes ra) {
+        String actor = authentication != null ? authentication.getName() : "admin";
+        try {
+            attachments.deleteByAdmin(id, actor);
+            ra.addFlashAttribute("success", "فایل از دیسک و از گفتگو حذف شد. متن مکالمه باقی می‌ماند.");
+        } catch (IllegalArgumentException ex) {
+            ra.addFlashAttribute("error", ex.getMessage());
+        }
+        if (q != null && !q.isBlank()) {
+            ra.addAttribute("q", q);
+        }
+        if (page > 0) {
+            ra.addAttribute("page", page);
+        }
+        return "redirect:/admin/attachments";
     }
 }

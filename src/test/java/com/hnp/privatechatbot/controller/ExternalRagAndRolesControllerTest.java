@@ -2,6 +2,9 @@ package com.hnp.privatechatbot.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hnp.privatechatbot.entity.AttachmentFormat;
+import com.hnp.privatechatbot.entity.AttachmentState;
+import com.hnp.privatechatbot.entity.ChatAttachment;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
@@ -9,6 +12,7 @@ import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.ChatAttachmentRepository;
 import com.hnp.privatechatbot.repository.ChatBotRepository;
 import com.hnp.privatechatbot.repository.ChatMessageRepository;
 import com.hnp.privatechatbot.repository.ChatSessionRepository;
@@ -64,6 +68,7 @@ class ExternalRagAndRolesControllerTest {
     @Autowired ChatBotRepository chatBotRepository;
     @Autowired ChatSessionRepository sessionRepository;
     @Autowired ChatMessageRepository messageRepository;
+    @Autowired ChatAttachmentRepository attachmentRepository;
 
     /**
      * Mock the PostgreSQL-specific pgVector JDBC writer because the test suite runs on in-memory H2
@@ -267,6 +272,72 @@ class ExternalRagAndRolesControllerTest {
         mockMvc.perform(get("/admin/chats").param("sessionId", session.getId().toString()))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("سلام ناظر")));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void attachmentAdminPageShowsTheConversationAndDeleteRemovesTheFile() throws Exception {
+        Department department = new Department();
+        department.setName("مالی");
+        department = departmentRepository.save(department);
+        User owner = new User();
+        owner.setUsername("file-owner");
+        owner.setPassword("hash");
+        owner.setFullName("مالک فایل");
+        owner = userRepository.save(owner);
+        ChatBot bot = new ChatBot();
+        bot.setName("دستیار مالی");
+        bot.setDepartment(department);
+        bot = chatBotRepository.save(bot);
+        ChatSession session = new ChatSession();
+        session.setUser(owner);
+        session.setChatBot(bot);
+        session.setTitle("گفتگوی فایل آزمایشی");
+        session = sessionRepository.save(session);
+
+        ChatAttachment bound = file("bound-file", "cleanup-probe.xlsx", AttachmentFormat.XLSX, owner, bot);
+        bound.setSession(session);
+        attachmentRepository.save(bound);
+        attachmentRepository.save(file("draft-file", "unsent-probe.txt", AttachmentFormat.TXT, owner, bot));
+
+        mockMvc.perform(get("/admin/attachments"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("cleanup-probe.xlsx")))
+                .andExpect(content().string(containsString("file-owner")))
+                .andExpect(content().string(containsString("گفتگوی فایل آزمایشی")))
+                .andExpect(content().string(containsString("هنوز به گفتگو وصل نشده")))
+                .andExpect(content().string(containsString("/admin/chats?sessionId=" + session.getId())));
+
+        mockMvc.perform(post("/admin/attachments/bound-file/delete").with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/admin/attachments"));
+
+        mockMvc.perform(get("/admin/attachments"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("cleanup-probe.xlsx"))))
+                .andExpect(content().string(containsString("unsent-probe.txt")));
+    }
+
+    @Test
+    @WithMockUser(username = "alice", roles = "USER")
+    void regularUserCannotOpenAttachmentAdmin() throws Exception {
+        mockMvc.perform(get("/admin/attachments"))
+                .andExpect(status().isForbidden());
+    }
+
+    private static ChatAttachment file(String id, String name, AttachmentFormat format, User owner, ChatBot bot) {
+        ChatAttachment row = new ChatAttachment();
+        row.setId(id);
+        row.setOwner(owner);
+        row.setChatBot(bot);
+        row.setDraftKey("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+        row.setDisplayName(name);
+        row.setStorageKey("chat-attachments/missing/" + id);
+        row.setFormat(format);
+        row.setSizeBytes(4096);
+        row.setSha256("abc");
+        row.setState(AttachmentState.READY);
+        return row;
     }
 
     @Test

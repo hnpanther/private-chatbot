@@ -198,6 +198,14 @@
         <span>نظارت بر مکالمات</span>
     </a>
 
+    <a th:href="@{/admin/attachments}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_ATTACHMENTS')"
+       th:classappend="${activeTab == 'attachments'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-paperclip"></i>
+        <span>پیوست‌های گفتگو</span>
+    </a>
+
     <a th:href="@{/admin/settings}"
        sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_SETTINGS')"
        th:classappend="${activeTab == 'settings'} ? 'active' : ''"
