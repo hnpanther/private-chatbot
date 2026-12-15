@@ -1281,7 +1281,7 @@ body.workspace-body {
     margin-bottom: 0.25rem;
 }
 
-.turn-bubble h1, .turn-bubble h2, .turn-bubble h3, .turn-bubble h4 {
+.turn-bubble h1, .turn-bubble h2, .turn-bubble h3, .turn-bubble h4, .turn-bubble h5, .turn-bubble h6 {
     margin: 0.85rem 0 0.45rem 0;
     font-weight: 700;
     line-height: 1.4;
@@ -1290,6 +1290,27 @@ body.workspace-body {
 .turn-bubble h1 { font-size: 1.16rem; }
 .turn-bubble h2 { font-size: 1.06rem; }
 .turn-bubble h3 { font-size: 0.98rem; }
+.turn-bubble h4, .turn-bubble h5, .turn-bubble h6 { font-size: 0.92rem; }
+
+.turn-bubble a {
+    color: var(--brand);
+    text-underline-offset: 0.15em;
+}
+
+.turn-bubble del {
+    color: var(--text-muted);
+}
+
+.turn-bubble .task-item label {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+}
+
+.turn-bubble .task-item input {
+    margin-top: 0.35rem;
+    accent-color: var(--brand);
+}
 
 .turn-bubble blockquote {
     margin: 0.6rem 0;

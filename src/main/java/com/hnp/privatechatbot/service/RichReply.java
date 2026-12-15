@@ -46,6 +46,11 @@ public final class RichReply {
     private static final Pattern MERMAID_MARKER = Pattern.compile("(?im)^\\h*(?:```\\h*)?mermaid(?:\\h+کپی)?\\h*$");
     private static final Pattern RECOVERABLE_FENCE = Pattern.compile(
             "(?im)^\\h*```\\h*" + FLOW_FENCE.pattern() + "\\h*\\R\\s*(?:flowchart|graph)\\h+");
+    // Models often copy the one-line example instead of wrapping it in a fence.
+    private static final Pattern LABELED = Pattern.compile("(?i)^(chart|table)\\h*:\\h*(.*)$");
+    private static final Pattern LABEL_PREFIX = Pattern.compile("(?i)^(chart|table)\\h*:\\h*");
+    private static final Pattern RECOVERABLE_VISUAL = Pattern.compile(
+            "(?im)^\\h*(?:```\\h*(?:chart|table|json)\\b|(?:chart|table)\\h*:)");
     private static final Pattern UNSAFE = Pattern.compile(
             "(?i)%%|[<>](?=[a-z/!])|\\b(click|href|link|links|callback|style|classDef|linkStyle|icon|img|image)\\b|(?:https?|javascript|data):|url\\s*\\(");
     private static final ObjectMapper JSON = new ObjectMapper()
@@ -65,6 +70,8 @@ public final class RichReply {
     private int offset;
     private boolean thinking;
     private boolean bareDiagram;
+    /** Collects a chart:/table: object that was not wrapped in a closing fence. */
+    private boolean loose;
 
     /** Keep all mutable state local to a single turn. */
     public RichReply(ChatBot bot) {
@@ -77,17 +84,19 @@ public final class RichReply {
         String visible = message.getDisplayContent();
         if (message.getRole() != ChatMessage.Role.ASSISTANT) return stored;
         boolean changed = !java.util.Objects.equals(visible, message.getContent());
-        boolean recover = bot.isDiagramsEnabled() && (RECOVERABLE_FENCE.matcher(visible).find()
+        boolean recoverDiagram = bot.isDiagramsEnabled() && (RECOVERABLE_FENCE.matcher(visible).find()
                 || MERMAID_MARKER.matcher(visible).find());
-        if (!changed && !recover) return stored;
+        boolean recoverVisual = (bot.isChartsEnabled() || bot.isTablesEnabled())
+                && RECOVERABLE_VISUAL.matcher(visible).find();
+        if (!changed && !recoverDiagram && !recoverVisual) return stored;
 
         // Rebuild every range together so mixed replies keep their tables and charts in order.
         RichReply parser = new RichReply(bot);
         parser.feed(visible);
         var parsed = parser.finish();
-        if (changed || parsed.stream().anyMatch(block -> block.type().equals("mermaid"))) {
-            return serialize(parsed);
-        }
+        // A failed rescan must not hide widgets that were already validated at save time.
+        if (parsed.isEmpty()) return stored;
+        if (changed || recoverDiagram || recoverVisual) return serialize(parsed);
         return stored;
     }
 
@@ -112,6 +121,10 @@ public final class RichReply {
     public List<ReplyBlock> finish() {
         if (!line.isEmpty() && blocks.size() < MAX_BLOCKS) consumeLine();
         line.setLength(0);
+        if (loose && blocks.size() < MAX_BLOCKS && jsonShape(body.toString().strip()) == JsonShape.COMPLETE) {
+            validate(body.toString().strip(), offset);
+        }
+        loose = false;
         if (bareDiagram && blocks.size() < MAX_BLOCKS) closeBlock();
         return List.copyOf(blocks);
     }
@@ -139,10 +152,18 @@ public final class RichReply {
                 fence = null;
             }
         }
+        // A rejected continuation is parsed again so a later fence on that line still opens.
+        if (loose) {
+            if (continueLoose(text)) return;
+            loose = false;
+            fence = null;
+            body.setLength(0);
+        }
         if (fence == null) {
             String lower = text.toLowerCase(Locale.ROOT);
             if (lower.contains("<think>")) thinking = true;
             if (lower.contains("</think>")) thinking = false;
+            if (!thinking && tryLabeled(text)) return;
             if (!thinking && (text.startsWith("```") || BARE_LABEL.matcher(lower).matches())) {
                 start = offset - line.length();
                 bareDiagram = BARE_LABEL.matcher(lower).matches();
@@ -156,11 +177,82 @@ public final class RichReply {
         }
     }
 
+    /**
+     * Accept {@code chart:} / {@code table:} followed by an object on the same line or the lines below.
+     * Prose that only resembles the label stays ordinary Markdown.
+     */
+    private boolean tryLabeled(String text) {
+        var labeled = LABELED.matcher(text);
+        if (!labeled.matches()) return false;
+        String payload = labeled.group(2).strip();
+        if (!payload.isEmpty() && !payload.startsWith("{")) return false;
+        start = offset - line.length();
+        fence = labeled.group(1).toLowerCase(Locale.ROOT);
+        body.setLength(0);
+        if (payload.isEmpty()) {
+            loose = true;
+            return true;
+        }
+        JsonShape shape = jsonShape(payload);
+        if (shape == JsonShape.REJECT) {
+            fence = null;
+            return false;
+        }
+        if (shape == JsonShape.COMPLETE) {
+            validate(payload, offset);
+            fence = null;
+            return true;
+        }
+        loose = true;
+        body.append(payload);
+        return true;
+    }
+
+    /** Keep reading while the object is unfinished. A fence or a prose line ends the attempt. */
+    private boolean continueLoose(String text) {
+        if (text.startsWith("```")) return false;
+        if (text.isEmpty()) return body.isEmpty();
+        if (body.length() + line.length() + 1 > MAX_PAYLOAD) return false;
+        String previous = body.toString();
+        if (!body.isEmpty()) body.append('\n');
+        body.append(line);
+        JsonShape shape = jsonShape(body.toString().strip());
+        if (shape == JsonShape.REJECT) {
+            body.setLength(0);
+            body.append(previous);
+            return false;
+        }
+        if (shape == JsonShape.COMPLETE) {
+            validate(body.toString().strip(), offset);
+            loose = false;
+            fence = null;
+            body.setLength(0);
+        }
+        return true;
+    }
+
+    private enum JsonShape { COMPLETE, OPEN, REJECT }
+
+    /** Split tokens stay open. Trailing prose and malformed objects are rejected. */
+    private static JsonShape jsonShape(String source) {
+        if (source.isEmpty() || source.indexOf('\0') >= 0) return JsonShape.REJECT;
+        try {
+            JSON.readTree(source);
+            return JsonShape.COMPLETE;
+        } catch (com.fasterxml.jackson.core.JsonParseException ex) {
+            String message = ex.getMessage() == null ? "" : ex.getMessage().toLowerCase(Locale.ROOT);
+            return message.contains("end-of-input") ? JsonShape.OPEN : JsonShape.REJECT;
+        } catch (java.io.IOException ex) {
+            return JsonShape.REJECT;
+        }
+    }
+
     /** Finalize a block at its closing fence or at the end of an unfenced diagram. */
     private void closeBlock() {
         if (body.length() <= MAX_PAYLOAD) validate(body.toString().strip(), offset);
         fence = null;
         bareDiagram = false;
+        loose = false;
     }
 
     /** Drop ordinary comment lines and reject directives, interactive commands and unsafe styles. */
@@ -195,19 +287,47 @@ public final class RichReply {
             }
             return;
         }
-        boolean chart = "chart".equals(fence) && bot.isChartsEnabled();
-        boolean table = "table".equals(fence) && bot.isTablesEnabled();
-        if (!chart && !table) return;
+        String payload = unlabeledJson(fence, source);
+        String kind = visualKind(fence, payload);
+        if (kind.isEmpty()) return;
         try {
-            JsonNode data = JSON.readTree(source);
+            JsonNode data = JSON.readTree(payload);
             if (data.isObject() && (!data.has("title") || label(data.get("title")))
-                    && (chart ? validChart(data) : validTable(data))) {
+                    && ("chart".equals(kind) ? validChart(data) : validTable(data))) {
                 // Use plain maps for interoperability across the two Jackson generations.
-                blocks.add(new ReplyBlock(fence, start, end, JSON.convertValue(data, Object.class)));
+                blocks.add(new ReplyBlock(kind, start, end, JSON.convertValue(data, Object.class)));
             }
         } catch (java.io.IOException | IllegalArgumentException ignored) {
             // Incomplete model syntax is ordinary text, not an application failure.
         }
+    }
+
+    /** Drop a repeated chart:/table: prefix, including when the object continues on the next line. */
+    private static String unlabeledJson(String fence, String source) {
+        String trimmed = source.strip();
+        var labeled = LABEL_PREFIX.matcher(trimmed);
+        if (!labeled.lookingAt()) return trimmed;
+        String declared = labeled.group(1).toLowerCase(Locale.ROOT);
+        if (!"json".equals(fence) && !fence.equals(declared)) return trimmed;
+        return trimmed.substring(labeled.end()).strip();
+    }
+
+    /**
+     * A {@code json} fence is promoted only when the object matches a chart or table schema.
+     * Other languages stay code so an example snippet is not turned into a widget by accident.
+     */
+    private String visualKind(String fence, String payload) {
+        if ("chart".equals(fence) && bot.isChartsEnabled()) return "chart";
+        if ("table".equals(fence) && bot.isTablesEnabled()) return "table";
+        if (!"json".equals(fence)) return "";
+        try {
+            JsonNode data = JSON.readTree(payload);
+            if (bot.isChartsEnabled() && validChart(data)) return "chart";
+            if (bot.isTablesEnabled() && validTable(data)) return "table";
+        } catch (java.io.IOException ignored) {
+            // Malformed JSON inside a json fence remains a code block.
+        }
+        return "";
     }
 
     /** Reject executable option objects, unexpected keys and PostgreSQL-incompatible strings. */
@@ -285,15 +405,29 @@ public final class RichReply {
         if (!VISUAL_REQUEST.matcher(request).find()) return "";
         List<String> formats = new ArrayList<>();
         if (bot.isChartsEnabled()) formats.add("""
-                chart: {"title":"Sales","chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
+                ```chart
+                {"title":"Sales","chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
+                ```
+                Same-line form: chart: {"title":"Sales","chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
                 Types: bar, line, pie (one series), radar (3+ categories), mixed (add type bar or line per series). Optional unit.""");
         if (bot.isTablesEnabled()) formats.add("""
-                table: {"title":"Sales","columns":["Month","Sales"],"rows":[["A",1],["B",2]]}""");
+                ```table
+                {"title":"Sales","columns":["Month","Sales"],"rows":[["A",1],["B",2]]}
+                ```
+                Same-line form: table: {"title":"Sales","columns":["Month","Sales"],"rows":[["A",1],["B",2]]}""");
         if (bot.isDiagramsEnabled()) formats.add("mermaid: plain flowchart, graph, sequenceDiagram, classDiagram, erDiagram, gantt, mindmap or architecture-beta source. Always label the fence mermaid. Use spaces instead of HTML line breaks. No HTML, URLs, actions or directives.");
         if (formats.isEmpty()) return "";
-        return "For requested visuals use fenced Markdown. Start with three backticks plus the exact format name "
-                + "on its own line, then the payload, then three backticks on a separate line. Use strict JSON for chart/table. "
-                + "Use the user's language for labels. Never invent missing data. Examples of allowed formats:\n"
+        String labels = bot.isChartsEnabled() && bot.isTablesEnabled() ? "chart: or table:"
+                : bot.isChartsEnabled() ? "chart:" : "table:";
+        String sameLine = bot.isChartsEnabled() || bot.isTablesEnabled()
+                ? "A single line beginning with " + labels + " followed by one JSON object is also accepted. "
+                + "Use strict JSON. "
+                : "";
+        return "For requested visuals, prefer fenced Markdown: three backticks plus the exact format name "
+                + "on its own line, then the payload, then three backticks on a separate line. "
+                + sameLine
+                + "Use the user's language for labels. Never invent missing data. "
+                + "Examples of allowed formats:\n"
                 + String.join("\n", formats);
     }
 

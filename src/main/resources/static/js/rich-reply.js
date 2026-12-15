@@ -521,12 +521,37 @@
         }
         let tail = raw.slice(state.offset);
         // Keep unfinished payloads out of the visible text until validation succeeds.
-        if (live) {
-            tail = tail.replace(/^\s*```(chart|table|mermaid)[ \t]*\n(?:(?!```)[\s\S])*$/im,'در حال آماده‌سازی نمایش…');
-            // Hide mislabeled diagrams only after their flowchart declaration arrives.
-            tail = tail.replace(/^\s*```[ \t]*[a-z0-9_+#.-]{0,32}[ \t]*\n\s*(?:flowchart|graph)[ \t]+(?:TD|TB|BT|LR|RL)\b(?:(?!```)[\s\S])*$/im, 'در حال آماده‌سازی نمایش…');
-        }
+        if (live) tail = hideOpenVisual(tail);
         renderProse(state.tail, tail, live);
+    }
+
+    /** Hide a fence or a still-open chart:/table: object without swallowing the prose after a finished one. */
+    function hideOpenVisual(tail) {
+        let next = tail.replace(/^\s*```(?:chart|table|mermaid)[ \t]*\n(?:(?!```)[\s\S])*$/im, 'در حال آماده‌سازی نمایش…');
+        next = next.replace(/^\s*```[ \t]*[a-z0-9_+#.-]{0,32}[ \t]*\n\s*(?:flowchart|graph)[ \t]+(?:TD|TB|BT|LR|RL)\b(?:(?!```)[\s\S])*$/im, 'در حال آماده‌سازی نمایش…');
+        const labeled = next.match(/(^|\n)([ \t]*(?:chart|table)[ \t]*:[ \t]*)(\{[\s\S]*)$/i);
+        if (labeled && unclosedObject(labeled[3])) {
+            return next.slice(0, labeled.index) + labeled[1] + 'در حال آماده‌سازی نمایش…';
+        }
+        return next.replace(/(^|\n)[ \t]*(?:chart|table)[ \t]*:[ \t]*$/i, '$1در حال آماده‌سازی نمایش…');
+    }
+
+    function unclosedObject(json) {
+        let depth = 0;
+        let quote = false;
+        let escaped = false;
+        for (const ch of json) {
+            if (quote) {
+                if (escaped) escaped = false;
+                else if (ch === '\\') escaped = true;
+                else if (ch === '"') quote = false;
+                continue;
+            }
+            if (ch === '"') quote = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}') depth--;
+        }
+        return depth > 0 || quote;
     }
 
     /** Older messages and malformed metadata always retain their text representation. */

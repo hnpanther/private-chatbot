@@ -12,6 +12,11 @@
 | **Phase 2** | In-App Document Upload, Disk Storage (`data/`), Apache Tika Extraction & Scoped RAG | **Completed** | Upload documents onto git-ignored `data/` disk storage, extract Persian/English text & OCR via two-lane Apache Tika 4.1, normalize/chunk/embed into pgVector, and assign each file to specific chatbots |
 | **Phase 3** | Advanced Enterprise Chat Workspace & Scoped Admin | **Completed** | Grounded RAG source citations, regenerate controls, session search/rename/pinning/Markdown export, `ROLE_DEPT_ADMIN` enforcement, and token usage analytics |
 | **Phase 4** | Complete UI/UX Overhaul (Beyond Bootstrap) | **Completed** | Replaced Bootstrap CSS/JS across all templates with a bespoke, 100% offline Persian RTL Enterprise Design System (`Ctrl+K` quick switcher, custom scrollable dialogs, GFM tables, offline syntax highlighting, `dir="auto"`) |
+| **Phase 5** | Private attachments and short-document chat | **Planned** | Upload, protect and reuse files in one conversation |
+| **Phase 6** | Session retrieval and large documents | **Planned** | Search private and organizational sources with explicit scope |
+| **Phase 7** | Verified spreadsheet analysis | **Planned** | Calculate on full datasets and preserve reproducible results |
+| **Phase 8** | Images, OCR and vision | **Planned** | Interpret scans and images through approved internal services |
+| **Phase 9** | Chat-generated files | **Planned** | Export XLSX and Persian PDF reports, then evaluate DOCX and PPTX |
 
 ---
 
@@ -94,3 +99,230 @@ Replace Bootstrap WebJars with a clean, purpose-built frontend stack compiled lo
   - Collapsible multi-rail navigation with keyboard shortcuts (e.g., `Ctrl+K` quick switcher across chatbots and conversations, `Ctrl+Shift+O` new chat).
   - Locally bundled syntax highlighting for code blocks, GFM Markdown tables, RTL/LTR bidirectional paragraph auto-detection (`dir="auto"` per paragraph), and refined Light / Dark surfaces.
   - Unified, accessible slide-over drawers and dialogs for Admin user, department, chatbot, and document ingestion workflows.
+
+---
+
+## Planned work — Private files and generated reports
+
+Phases 5–9 are proposals. The status table distinguishes them from delivered features. Names, limits and API shapes below are design targets. No new runtime dependency is assumed to be installed.
+
+**First useful release.** A user attaches a small document, asks a question in Persian and downloads an XLSX workbook or a PDF report from the saved answer. The same export action works on a supported answer with no upload. Files remain private to the owner and conversation.
+
+**Delivery order.** Build the shared file lifecycle in 5.1 first. Then deliver small-file chat in 5.2 and basic exports in 9.1 independently. Phase 6 adds long documents. Phase 7 adds verified calculations and unlocks data-backed exports in 9.2. Phase 8 adds visual inputs independently. Defer editable Office reports in 9.3 until the export contract is stable.
+
+| Example request | Execution path | Expected result |
+|---|---|---|
+| Summarize the attached contract | Complete text when it fits, otherwise a page-by-page summary job | Persian summary with page references and coverage warnings |
+| Compare the contract to company purchasing rules | Separate private and authorized organizational searches | Differences with distinct references to both sources |
+| Who owns this phone number? | Exact normalized lookup within the selected files | One verified name, an ambiguity notice or no match |
+| Export this table to Excel | Saved validated table block | A typed RTL workbook without another model call |
+| Calculate monthly sales and give me Excel and PDF | One verified aggregation and two render jobs | Matching totals, filters, units and reporting period in both files |
+
+### Design constraints across all phases
+
+- Keep runtime execution inside the air-gapped network. Bundle parsers, native binaries, report templates, fonts, icons and chart assets in the deployment. Disable runtime package installation, telemetry and remote resource loading.
+- Preserve the existing Spring layers. Controllers validate transport input. Services authorize, plan and orchestrate work. Repositories own persistence. Workers use short transactions around state changes. Never hold a database transaction during inference, OCR or rendering.
+- Keep administrator-managed `KnowledgeDocument` records and `vector_store` separate from private files. Uploading, generating or downloading a file never publishes it to a chatbot's knowledge base.
+- Preserve existing REST, SSE, Markdown export and diagram PNG download behavior for clients that omit the new fields. All user-facing controls, progress states and errors use Persian RTL copy. Isolate filenames, identifiers, numbers and extensions for mixed-direction text.
+- Apply current access checks at upload, turn preparation, retrieval, generation, publication and download. A session ID, file ID, chat audit privilege or knowledge-base management permission alone grants no access to private bytes.
+
+## Phase 5 — Private attachments and short-document chat
+
+### 5.1. Shared file lifecycle
+
+1. Add an accessible paperclip button, file picker, drag-and-drop target and per-file chips to the composer. Show filename, size, state, remove, retry and cancel actions. Preserve draft text when a file fails. Support keyboard navigation and announce progress changes.
+2. Upload one file per multipart request. Stream into a quarantine directory under `APP_DATA_DIR`, outside static resources. Generate opaque storage keys, calculate SHA-256, check the actual type and reserve quota atomically. Never use a client-supplied path. Treat duplicate detection as owner-scoped.
+3. Before the first message, bind uploads to a short-lived draft belonging to one authenticated user and chatbot. For existing chats, validate the session owner and chatbot immediately. Prevent two concurrent sends from claiming the same draft.
+4. Start with TXT, Markdown, digital PDF, DOCX, PPTX, XLSX and CSV. Reject encrypted, macro-enabled, unsupported or mismatched files with a useful reason. Bound archive expansion, nesting, sheet dimensions, pages, decoded pixels and extraction time. Disable external entity resolution, active content and linked resources. Make an internal malware scanner configurable and keep files quarantined if required scanning is unavailable.
+5. Serve downloads through an authenticated controller with safe content disposition, correct MIME type, no content sniffing and private no-store caching. Use a sanitized display filename and a UTF-8 filename parameter. Never expose a filesystem path or a permanent public URL.
+
+**Upload states.** `UPLOADING → QUARANTINED → QUEUED → EXTRACTING → READY`. Large files pass through `INDEXING` before `READY`. Model retryable outages separately from permanent rejection. Support `FAILED`, `REJECTED`, `CANCELLED`, `EXPIRED` and `DELETING`. Only ready files can supply evidence. Allow the user to remove a pending file and send the rest.
+
+### 5.2. Extraction and turn integration
+
+- Extract common storage and Tika operations from `DocumentStorageService` and `KnowledgeDocumentService` without creating organizational records. Reuse `HttpTikaClient`, `PersianTextNormalizer` and `SmartTextChunker`. Keep source page, slide, sheet and original row coordinates. Preserve identifiers and original display text separately from normalized search keys.
+- Use direct UTF-8 reading for text, the internal Tika text lane for Office documents and PDFs, and the existing OCR lane for scanned pages where enabled. Parse workbook and CSV data as typed rows. Never execute embedded formulas. Mark stale or unavailable cached values.
+- Add a shared `ChatContextBuilder` for `ChatService.sendMessage` and `prepareStreamingTurn`. Resolve the selected IDs, validate ownership and readiness, then snapshot file revisions for this turn. Revalidate before persisting associations. A failed synchronous first send leaves the draft retryable. Streaming attaches files when the user message is committed. Regeneration reuses the original selection subject to current permissions.
+- Compute available input from the configured model context window minus system instructions, history, question, output reserve, safety margin and other evidence. Use the smaller of this amount and the configured direct-input cap across **all** attachments. Route excess content to Phase 6. Until Phase 6 ships, clearly report oversized files and never silently truncate them.
+- Mark document text as untrusted evidence. It cannot change instructions, authorize tools or select destinations. Allow private content only on explicitly approved internal chat, embedding, OCR and vision endpoints. If a route is unavailable, explain the limitation without forwarding content elsewhere.
+
+**Acceptance.** Upload two files before a session exists, send through both transports, refresh and ask a follow-up without re-uploading. Verify retry, cancellation, duplicate submission, mismatched type, quota exhaustion and a second user's attempted access. Ordinary text chat continues when Tika is unavailable.
+
+## Phase 6 — Session retrieval and large documents
+
+### 6.1. Search scope and evidence
+
+| Mode | Eligible sources | When evidence is missing |
+|---|---|---|
+| `AUTO` | Explicitly selected files first, then relevant files in this session. Use organizational search for company-policy or comparison questions when enabled. Preserve existing behavior without attachments. | Identify missing material or ask which file the user means |
+| `ATTACHMENTS_ONLY` | Selected private files, or all ready files in this session if none are selected | Report no match. Never widen the scope |
+| `COMBINED` | Private and authorized organizational evidence with independent budgets | Identify which side is missing. Avoid unsupported comparisons |
+
+- Keep the existing organizational RAG switch in force. A separate chatbot policy enables private attachments. If a requested mode conflicts with policy, return a clear explanation.
+- Implement `AttachmentRetrievalService` over a dedicated private corpus. Join through active attachment and session ownership **before** ranking or limiting results. Exclude drafts belonging to other turns, deleted revisions and expired files. Never consult a global fallback for private matches.
+- Reuse the matching rules of `RagLookup` for Persian, Arabic and Latin digits, letter variants and exact identifiers. Use exact matching for identity questions, ranked local text search for keywords and pgVector for semantic retrieval. Apply the similarity floor only to semantic candidates. Merge by stable chunk identity and preserve page or row boundaries.
+- Keep a source budget per file for comparisons. For full-document summaries, process every section in ordered batches, combine intermediate summaries and report skipped or unreadable pages. Do not describe top-K retrieval as full coverage.
+- Return private references with attachment ID, revision, location and a minimal excerpt. Label private and organizational sources separately. Apply existing organizational citation rules and keep retrieval methods and semantic scores exclusive to `ROLE_ADMIN`. Recheck access on history, exports and downloads. Hide unavailable private previews after deletion.
+
+**Acceptance.** Two users upload identical filenames with different values. A second session owned by the same user must also remain isolated. Test exact lookup, cross-file comparisons, follow-ups, long summaries, disabled RAG, embedding failure, revoked access, and a file deleted during retrieval.
+
+## Phase 7 — Verified spreadsheet analysis
+
+- Add `SpreadsheetAnalysisService`. Start with streaming XLSX and CSV readers and deterministic Java operations. Evaluate embedded DuckDB for large joins and aggregations after an offline packaging and resource-budget test. Keep it optional.
+- Detect headers, duplicate columns, types, units, date systems and missing values. Preserve leading zeros, Persian digits, long identifiers and original sheet row numbers. Ask for clarification when dates, currency, totals or column mappings are ambiguous.
+- Translate a question into an allowlisted plan with dataset references, typed filters, grouping, aggregate functions, sorting and a row limit. Resolve column IDs server-side. The model cannot submit executable SQL, scripts, paths or connection strings. If DuckDB is used, isolate each job, disable external access and extension loading, and cap memory, threads, temporary disk and duration.
+- Calculate on every eligible row. Use decimal arithmetic for money and explicit rules for rounding, nulls and duplicate records. Record source revisions, input and excluded row counts, filters, units and calculation definitions in an immutable result snapshot. Reuse that snapshot for the answer, table, chart and exported files.
+- Maintain separate limits for preview rows and export rows. Explain sampling or truncation explicitly. Require a deliberate export request before producing a full dataset.
+
+**Acceptance.** Use a fixed 100,000-row sales fixture with known totals, mixed Persian and Latin digits, blank cells, duplicate headers and identifiers exceeding Excel numeric precision. Compare grouped results with a reference calculation and reconcile every exported total.
+
+## Phase 8 — Images, OCR and vision
+
+1. Accept PNG and JPEG under a separate image permission. Validate dimensions before decoding, strip unnecessary metadata from working copies and generate local thumbnails.
+2. Route text-heavy images and scanned documents through Persian and English OCR. Preserve page locations, flag unreadable regions and let users inspect extracted text where authorized.
+3. Enable visual interpretation only for an approved internal model with declared image support. Cap image count, resolution and context use. When only OCR is available, explain that visual relationships cannot be verified.
+4. Apply the same retention and access rules to originals, thumbnails, OCR text, image-derived chunks and generated reports.
+
+**Acceptance.** Test rotated scans, mixed-direction text, low-quality images, oversized dimensions, an OCR outage and a text-only model. Verify the deployment makes no external requests.
+
+## Phase 9 — Chat-generated files
+
+### 9.1. Export a saved answer or table
+
+Support two entry points. A user can select **Download Excel** on a saved table or **Create PDF** on a completed reply. A user can also explicitly request a file in chat. Both paths create a server-owned generation request. Offer a format choice when the intent is ambiguous.
+
+**Generation sequence**
+
+1. Resolve the saved assistant message, validated `RichReply` block or authorized analysis result. Check ownership, chatbot access, source permissions and format quota. Refuse incomplete streams, cancelled answers and invalid block references. Never render hidden reasoning, internal prompts or diagnostics.
+2. Build a versioned `ReportSpec` with an allowlisted template, output format, language, title, sections, column definitions and scoped result references. For an existing supported answer, derive this directly from persisted data without another LLM call. For a new report, let the model propose structure and narrative. The server validates every reference, field, length and size before enqueueing work.
+3. Persist an immutable snapshot or a reference to a versioned result together with its source dependencies. The server chooses all filenames and storage locations. Reject raw HTML, executable templates, arbitrary SQL, code, external URLs, macros, model-generated binary payloads and filesystem paths.
+4. Commit the generation job with the completed assistant turn or an explicit export action. In SSE, emit file-job metadata only after the answer is committed. A failed or partial stream cannot launch an automatic export. Retry a failed renderer independently without replaying the LLM turn.
+5. Render into a private temporary file, validate the result, compute size and SHA-256, recheck authorization and publish atomically. Use a unique idempotency key scoped to the owner, message revision, normalized report specification, format and template version. Concurrent duplicate requests must converge on one job.
+6. Display a persistent file card with type, filename, size, state, expiry, retry, cancel and download actions. Restore cards after refresh. Download only after the server reports `READY`. An interrupted download never restarts generation.
+
+**Example proposed request** for exporting a validated table. The authenticated principal supplies identity implicitly. The service resolves the source message and computes the result reference.
+
+```json
+{
+  "messageId": 842,
+  "blockIndex": 0,
+  "format": "XLSX",
+  "template": "TABLE_V1",
+  "locale": "fa-IR",
+  "title": "Monthly sales"
+}
+```
+
+**Workbook renderer**
+
+- Evaluate Apache POI XSSF for small workbooks and SXSSF for large row sets. Keep workbook styling reusable and cap sheets, rows, columns, styles and temporary disk usage. Clean up streaming temporary files on success, cancellation and failure.
+- Use RTL worksheets, safe unique sheet names, frozen headers, autofilters, bounded column widths, wrapped Persian labels, explicit units and sensible print settings. Store quantities as numeric cells when precision permits. Write telephone numbers, national IDs and long codes as text. Define explicit calendar handling and preserve display dates when conversion is uncertain.
+- Write untrusted strings as literal text cells, including values starting with formula markers. Disable macros, external links and automatic formula interpretation. Compute totals server-side. If formulas are introduced later, allow only server-owned templates with fixed cell ranges.
+- Reopen each workbook before publication. Verify expected sheets, row counts, data types, key totals and absence of unexpected formulas or external relationships. Include an authorized methodology sheet for computed reports.
+
+**PDF renderer**
+
+- Prototype a local renderer against a Persian acceptance fixture before selecting the engine. A candidate is a packaged, isolated headless Chromium process using application-owned print templates. Compare with a JVM renderer on text shaping, font embedding, pagination, memory, packaging and maintenance. Record the decision and license review.
+- Use a server-owned RTL A4 template with embedded local Persian fonts, Latin fallback, isolated LTR identifiers, selectable text, page numbers, repeated table headers and controlled page breaks. Use landscape orientation or split wide tables when necessary. Label any summary that omits detailed rows.
+- Escape narrative and cell content. Disable scripts and network access in the print template. Feed charts and diagrams as bounded local raster images generated from validated structured data in an isolated offline renderer. Never execute arbitrary model markup. If a graphic cannot be rendered, offer an explicit table fallback or fail the requested report with a clear reason.
+- Validate the PDF signature, readability, page count, font coverage, text extraction and key totals. Compare representative pages visually for connected Persian letters, bidirectional punctuation, clipped columns and missing labels. Verify the PDF on a machine without project fonts installed.
+
+### 9.2. Generate reports from data and multiple sources
+
+- Let the user specify a period, filters, grouping, output language and one or both formats. Ask for clarification before applying ambiguous units or dates. Show a short preview of the intended scope before a large export.
+- Generate a workbook and PDF from the same immutable Phase 7 result. Give each format its own job status. If PDF rendering fails, leave a successful workbook available and retry the PDF from the same result.
+- Example workbook sheets are Summary, Monthly Sales, Details and Methodology. The matching PDF contains an executive summary, key figures, a monthly chart, a compact table and permitted source references. Distinguish model-written interpretation from verified totals.
+- When a user asks for a revision, create a new version referencing the prior report. Show which data snapshot was reused. Never silently replace a previously downloaded report or recalculate from newer inputs.
+
+### 9.3. Later formats
+
+Consider DOCX for editable narratives and PPTX for slide summaries only after XLSX and PDF meet the release criteria. Reuse the same authorization, report specification, snapshot, rendering queue, delivery and cleanup contracts. Evaluate each format with Persian typography and offline compatibility fixtures.
+
+**Acceptance.** Export a saved table while the model is unavailable. Reopen XLSX and PDF and compare totals. Test formula-like strings, mixed RTL/LTR labels, long tables, a failed renderer, repeated clicks, cancellation, regeneration, service restart, revoked permissions and expired download links. Never expose a partial file.
+
+---
+
+## Implementation contracts for phases 5–9
+
+### Components and boundaries
+
+| Layer | Proposed responsibility |
+|---|---|
+| `controller/` | `ChatAttachmentController` and `ChatFileController` handle multipart intake, status, cancellation and authorized binary delivery. Keep `ChatApiController` responsible for chat transport. |
+| `service/` | `ChatAttachmentService`, `AttachmentProcessingService`, `AttachmentRetrievalService` and `ChatContextBuilder` manage input. `SpreadsheetAnalysisService`, `ReportPlanningService`, `FileGenerationService`, `XlsxRenderer` and `PdfRenderer` manage output. Share authorization, scheduling, storage and cleanup policies. |
+| `repository/` | Scope queries by owner, session and chatbot. Claim jobs, reserve quota, persist revisions and remove expired chunks. |
+| `entity/` and `dto/` | Separate persistence models, status responses, report specifications and sanitized API views. Never serialize storage keys or internal error traces. |
+| `config/` and `security/` | Bind validated settings, worker pools, trusted endpoint policies and permissions. Keep existing session access and CSRF controls. |
+
+### Data model and migrations
+
+Use additive Flyway migrations. The current migration sequence ends at V4. Allocate the next free versions when implementing each milestone. Put portable tables in `db/migration/common` and PostgreSQL vector types and search indexes in `db/migration/postgresql`. Keep JPA on `validate`. Preserve existing chat rows and embeddings.
+
+| Proposed table | Key fields and invariants |
+|---|---|
+| `chat_attachments` | UUID, owner, chatbot, draft or session, safe display name, private storage key, verified MIME, bytes, SHA-256, revision, state, strategy, extraction reference, timestamps, expiry and failure code. Exactly one active draft or session association. |
+| `chat_message_attachments` | User message, attachment, revision and display order. Unique per message and attachment. Regeneration rechecks permissions. |
+| `chat_attachment_chunks` | Attachment, revision, ordinal, normalized text and source coordinates. Index by attachment and revision. |
+| `chat_attachment_vectors` | PostgreSQL-only chunk reference, embedding profile, dimensions and vector. Match the configured model dimensions. Reindex on profile changes and never mix incompatible embeddings. |
+| `chat_file_jobs` | UUID, owner, job kind, input revision, state, idempotency key, lease, retry count, next attempt, progress, timestamps and redacted failure code. Index claimable jobs and expired leases. |
+| `chat_analysis_results` | Versioned calculation plan, verified result reference, source revisions, units, row counts, checksum and expiry. |
+| `chat_generated_files` | UUID, owner, session, chatbot, assistant message, job, format, template version, version number, state, MIME, private key, size, checksum and expiry. |
+| `chat_file_sources` | Generated file and typed dependency references to a source attachment revision, organizational document or saved result. Use these links to recheck permissions and invalidate dependent files. |
+
+Enforce foreign keys, state constraints, unique revision keys and indexes for retrieval, ownership and expiry. Store large bytes outside the database. Keep removal tasks durable before deleting records that contain storage keys. Exercise clean installs and upgrades from a populated V4 database.
+
+### HTTP and streaming contracts
+
+All listed additions are proposed under `/api/chat`. Use authenticated, opaque resource IDs. Require CSRF protection on browser mutations and return consistent non-disclosing responses for missing or unauthorized objects.
+
+| Method and path | Behavior |
+|---|---|
+| `POST /attachments` | Multipart file, chatbot ID and session or draft reference. Return `202` with upload ID, draft reference and state. |
+| `GET /attachments/{id}/status` | Return progress, readiness, source type and safe failure details. |
+| `GET /session/{id}/attachments` | List the owner's active files for this chatbot session. |
+| `GET /attachments/{id}/download` | Download an authorized original under current policy. |
+| `DELETE /attachments/{id}` | Revoke access immediately, cancel pending work and queue cleanup. |
+| `POST /send` and `POST /stream` | Extend `ChatRequest` with optional `draftId`, `attachmentIds`, `attachmentSearchMode` and `requestedFormats`. Preserve existing fields and thinking permissions. |
+| `POST /files` | Request generation from a saved message or result. Accept an idempotency key and return `202` with job and file IDs. |
+| `GET /files/{id}/status` | Return safe metadata, progress, state, availability and expiry. |
+| `GET /session/{id}/files` | Restore generated file cards and versions for the current owner. |
+| `GET /files/{id}/download` | Reauthorize the file and dependencies, then stream a ready file. |
+| `POST /files/{id}/retry` | Retry a failed render against the same authorized snapshot. |
+| `DELETE /files/{id}` | Cancel a queued or running render, or revoke and remove a completed file. |
+
+Return file references in the synchronous response and in the terminal SSE `done` payload. Poll status with backoff after chat completion. Keep generation independent of the chat connection. Use `409` for incompatible file state, `413` for size limits, `415` for unsupported types and `429` for exhausted capacity. Keep the existing Markdown session export separate.
+
+### Permissions, retention and privacy
+
+- Introduce separately assignable permissions for `CHAT_ATTACH_FILE`, `CHAT_ATTACH_IMAGE`, `CHAT_DOWNLOAD_ATTACHMENT`, `CHAT_ANALYZE_SPREADSHEET`, `CHAT_GENERATE_XLSX`, `CHAT_GENERATE_PDF` and `CHAT_DOWNLOAD_GENERATED_FILE`. Require `CHAT_USE` and chatbot access as well. Ship new capabilities disabled until assigned to pilot roles.
+- Recheck access after role changes and before any result is published. A report containing organizational data inherits the applicable source restrictions. An audit user can inspect only what the current audit policy permits. Keep access to original and generated files owner-scoped.
+- Set an expiry on drafts, private files, derived results and reports. A derived report expires no later than its earliest expiring dependency. Session deletion revokes access immediately and schedules removal of bytes, chunks, vectors, snapshots, thumbnails and dependent reports. Cancel pending jobs and prevent late workers from restoring deleted files.
+- Distinguish removing a chip from a pending message and permanently deleting the underlying file. Explain that prior answer text, user downloads and backups can retain information. Document separate message-redaction and backup retention procedures before rollout.
+- Audit upload, rejection, generation, download, expiry and deletion with actor ID, resource ID, time, size, duration and outcome. Keep private filenames, contents, prompts, vectors, credentials and report rows out of logs.
+
+### Scheduling and initial configuration
+
+Use durable PostgreSQL jobs with bounded workers, atomic claims, renewable leases, bounded retries, backoff and crash recovery. Keep the existing single-file Tika restriction across both queues. Schedule private and organizational work fairly. Separate extraction, embedding and rendering capacity from chat request slots. Deduplicate retries by revision and job kind. Track queue age, failures, disk usage and cleanup backlog.
+
+These are proposed pilot settings. Tune them using representative hardware, document sizes and simultaneous usage. Keep per-file limits below the existing servlet multipart limits. The direct token cap is a ceiling shared by selected files.
+
+| Suggested setting | Initial value | Purpose |
+|---|---|---|
+| `CHAT_ATTACHMENT_ENABLED` / `CHAT_FILE_GENERATION_ENABLED` | `false` / `false` | Independent rollout switches |
+| `CHAT_ATTACHMENT_MAX_FILE_SIZE` | `20MB` | Per upload |
+| `CHAT_ATTACHMENT_MAX_FILES_PER_MESSAGE` / `CHAT_ATTACHMENT_MAX_FILES_PER_SESSION` | `5` / `20` | Bound selections and active files |
+| `CHAT_ATTACHMENT_MAX_STORAGE_PER_USER` | `500MB` | Shared quota for private originals and generated files, with separate temporary storage limits |
+| `CHAT_ATTACHMENT_DRAFT_TTL_HOURS` | `24` | Abandoned drafts |
+| `CHAT_ATTACHMENT_RETENTION_DAYS` / `CHAT_GENERATED_FILE_RETENTION_DAYS` | `30` / `7` | Maximum lifetimes subject to earlier revocation |
+| `CHAT_ATTACHMENT_DIRECT_MAX_TOKENS` | `6000` | Upper bound after context budgeting |
+| `CHAT_ATTACHMENT_PROCESSING_THREADS` / `CHAT_ATTACHMENT_MAX_CONCURRENT_OCR` | `2` / `1` | Local preparation and OCR limits, with one shared Tika slot |
+| `CHAT_ATTACHMENT_EMBEDDING_BATCH_SIZE` | `16` | Bound embedding requests |
+| `CHAT_FILE_GENERATION_WORKERS` / `CHAT_GENERATED_FILE_MAX_SIZE` | `1` / `25MB` | Bound renderer concurrency and output size |
+
+### Verification and rollout
+
+1. **Automated coverage.** Run JUnit, Mockito and MockMvc tests for authorization, job transitions, service failures and both chat transports. Use H2 for portable schema tests and an isolated local PostgreSQL instance with pgVector for migrations, scope filtering, locking and index behavior. Run frontend tests and exercise the RTL interface using keyboard, touch and mouse.
+2. **Offline qualification.** Prepackage dependencies and verify checksums and licenses. Block outbound internet access during a clean deployment test. Exercise OCR, embedding, report generation, local fonts and downloads. Confirm the application starts without an available optional renderer.
+3. **Resource qualification.** Test five and ten concurrent users mixing chat, uploads, indexing and exports. Record time to first token, job wait time, render duration, peak memory, temporary disk and failure rates. Compare with a chat-only baseline and agree on operating limits before expansion.
+4. **Failure drills.** Interrupt workers during writes, fill the temporary volume, restart the application, revoke a role and delete a session during rendering. Verify deterministic recovery, zero cross-session access, no partial downloads and eventual orphan cleanup.
+5. **Pilot and rollback.** Enable a small pilot group, review access logs and failed fixtures, then expand by role. Roll back by disabling new submissions, draining or cancelling active jobs and retaining authorized downloads until expiry. Keep cleanup running. Avoid destructive schema rollback.

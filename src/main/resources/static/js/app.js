@@ -8,7 +8,7 @@
  *   4. Offline clipboard helper with LAN HTTP fallback
  *   5. Incremental streaming-safe Markdown renderer supporting:
  *      - Live unclosed <think> reasoning blocks and fenced ``` code blocks during token streaming
- *      - GitHub-Flavored Markdown (GFM) pipe tables
+ *      - GitHub-Flavored Markdown (GFM) pipe tables, task lists, links and strikethrough
  *      - Local regex-based code syntax highlighting (Java, Python, SQL, JS/TS, JSON, Bash)
  *      - Automatic bidirectional paragraph direction for mixed Persian/English prose
  *   6. Client-side table filtering
@@ -170,6 +170,26 @@
         return out.replace(/@@HLTOK_(\d+)@@/g, (_, idx) => tokens[Number(idx)]);
     }
 
+    /** Emphasis runs after links are stashed so asterisks inside a URL stay literal. */
+    function emphasis(escaped) {
+        return escaped
+            .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
+            .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+            .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+    }
+
+    /**
+     * Allow only navigable URLs. The value is already HTML-escaped, so it cannot
+     * break out of the attribute. Remote images are never requested.
+     */
+    function safeHref(href) {
+        const value = href.replace(/&amp;/g, '&');
+        if (/^(https?:\/\/|mailto:)/i.test(value) || (value.startsWith('/') && !value.startsWith('//'))) {
+            return href;
+        }
+        return '';
+    }
+
     function formatInlineMarkdown(escapedLine) {
         const codeSpans = [];
         let processed = escapedLine.replace(/`([^`]+)`/g, (_, code) => {
@@ -178,10 +198,26 @@
             return `@@INLINECODE_${idx}@@`;
         });
 
-        processed = processed
-            .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-            .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+        // Show the description instead of fetching a remote picture in an air-gapped browser.
+        processed = processed.replace(/!\[([^\]]*)\]\([^)\s]+\)/g, (_, alt) => alt || 'تصویر');
 
+        const links = [];
+        processed = processed.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, href) => {
+            const safe = safeHref(href);
+            if (!safe) return match;
+            const idx = links.length;
+            const external = safe.startsWith('http') ? ' rel="noopener noreferrer" target="_blank"' : '';
+            links.push(`<a href="${safe}"${external}>${emphasis(label)}</a>`);
+            return `@@LINK_${idx}@@`;
+        });
+
+        processed = emphasis(processed);
+        processed = processed.replace(/@@LINK_(\d+)@@/g, (_, idx) => links[Number(idx)]);
+        processed = processed.replace(/(^|[\s(])((?:https?:\/\/)[^\s<]+)/g, (_, lead, url) => {
+            const trimmed = url.replace(/[.,;:!?)]+$/g, '');
+            const rest = url.slice(trimmed.length);
+            return `${lead}<a href="${trimmed}" rel="noopener noreferrer" target="_blank">${trimmed}</a>${rest}`;
+        });
         return processed.replace(/@@INLINECODE_(\d+)@@/g, (_, idx) => codeSpans[Number(idx)]);
     }
 
@@ -279,6 +315,9 @@
             );
             working = working.substring(0, openFenceMatch.index) + `\n@@CODEBLOCK_${idx}@@\n`;
         }
+
+        // Line breaks written as HTML stay text inside code, and become real breaks in prose.
+        working = working.replace(/<br\s*\/?>/gi, '\n');
 
         // Recognize only disclosure delimiters outside code. Build the actual markup
         // ourselves so model-provided attributes and arbitrary HTML cannot execute.
@@ -389,7 +428,7 @@
 
             const escaped = escapeHtml(rawLine);
 
-            const headingMatch = escaped.match(/^\s*(#{1,4})\s+(.+)$/);
+            const headingMatch = escaped.match(/^\s*(#{1,6})\s+(.+)$/);
             if (headingMatch) {
                 closeList();
                 const level = headingMatch[1].length;
@@ -410,7 +449,20 @@
                 continue;
             }
 
-            const ulMatch = escaped.match(/^\s*[-*•]\s+(.+)$/);
+            const taskMatch = escaped.match(/^\s*[-*+•]\s+\[([ xX])\]\s+(.+)$/);
+            if (taskMatch) {
+                if (listType !== 'ul') {
+                    closeList();
+                    listType = 'ul';
+                    htmlParts.push('<ul class="task-list">');
+                }
+                const checked = taskMatch[1].toLowerCase() === 'x' ? ' checked' : '';
+                htmlParts.push(`<li class="task-item" dir="${textDirection(taskMatch[2])}">` +
+                    `<label><input type="checkbox" disabled${checked}> ${formatInlineMarkdown(taskMatch[2])}</label></li>`);
+                continue;
+            }
+
+            const ulMatch = escaped.match(/^\s*[-*+•]\s+(.+)$/);
             if (ulMatch) {
                 if (listType !== 'ul') {
                     closeList();
@@ -421,14 +473,16 @@
                 continue;
             }
 
-            const olMatch = escaped.match(/^\s*(?:\d+|[۰-۹]+)[.)]\s+(.+)$/);
+            const olMatch = escaped.match(/^\s*(\d+|[۰-۹]+)[.)]\s+(.+)$/);
             if (olMatch) {
                 if (listType !== 'ol') {
                     closeList();
                     listType = 'ol';
-                    htmlParts.push('<ol>');
+                    const digits = olMatch[1].replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 1776));
+                    const start = Number.parseInt(digits, 10);
+                    htmlParts.push(Number.isFinite(start) && start > 1 ? `<ol start="${start}">` : '<ol>');
                 }
-                htmlParts.push(`<li dir="${textDirection(olMatch[1])}">${formatInlineMarkdown(olMatch[1])}</li>`);
+                htmlParts.push(`<li dir="${textDirection(olMatch[2])}">${formatInlineMarkdown(olMatch[2])}</li>`);
                 continue;
             }
 

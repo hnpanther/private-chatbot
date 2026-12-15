@@ -209,6 +209,80 @@ class RichReplyTest {
     }
 
     @Test
+    void labeledChartJsonRendersAndHistoricalMessagesRecoverIt() {
+        String chart = "chart: {\"title\": \"توزیع جنسیتی شماره‌های تماس پرسنل فعال\", \"chartType\": \"bar\", "
+                + "\"categories\": [\"آقایان\", \"خانم‌ها\"], \"series\": [{\"name\": \"تعداد افراد\", \"data\": [1, 0]}]}";
+        String raw = "بنابراین، نمودار زیر رسم شده است.\n\n" + chart + "\n";
+        var parser = new RichReply(bot);
+        for (int i = 0; i < raw.length(); i++) parser.feed(raw.substring(i, i + 1));
+        var blocks = parser.finish();
+        assertThat(blocks).hasSize(1);
+        assertThat(blocks.getFirst().type()).isEqualTo("chart");
+        assertThat(raw.substring(blocks.getFirst().start(), blocks.getFirst().end())).isEqualTo(chart);
+
+        var message = new ChatMessage();
+        message.setRole(ChatMessage.Role.ASSISTANT);
+        message.setContent(raw);
+        assertThat(RichReply.displayBlocks(bot, message)).isEqualTo(RichReply.serialize(blocks));
+
+        String fenced = """
+                ```chart
+                {"title":"روند درخواست‌ها","chartType":"bar","categories":["فروردین","اردیبهشت","خرداد"],"series":[{"name":"تعداد","data":[12,15,20]}]}
+                ```
+                """;
+        var historical = new ChatMessage();
+        historical.setRole(ChatMessage.Role.ASSISTANT);
+        historical.setContent(fenced);
+        assertThat(RichReply.displayBlocks(bot, historical)).contains("فروردین", "chart");
+
+        bot.setChartsEnabled(false);
+        var disabled = new RichReply(bot);
+        disabled.feed(raw);
+        assertThat(disabled.finish()).isEmpty();
+        assertThat(RichReply.displayBlocks(bot, message)).isNull();
+        bot.setChartsEnabled(true);
+    }
+
+    @Test
+    void multilineLabelsJsonFencesAndFollowingWidgetsStayIndependent() {
+        String reply = """
+                chart:
+                {
+                  "title": "Sales",
+                  "chartType": "line",
+                  "categories": ["A", "B"],
+                  "series": [{"name": "Sales", "data": [1, 2]}]
+                }
+                بعد از نمودار
+                table: {"columns":["ماه","تعداد"],"rows":[["دی",42]]}
+                ```json
+                {"title":"Mix","chartType":"bar","categories":["A","B","C"],"series":[{"name":"Count","data":[1,2,3]}]}
+                ```
+                ```json
+                {"hello":1}
+                ```
+                chart: not json
+                ```chart
+                chart: {"chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
+                ```
+                ```mermaid
+                flowchart TD
+                A[اول<br/>دوم] --> B
+                style A fill:#e1f5fe,stroke:#01579b,stroke-width:2px
+                ```
+                """;
+        var parser = new RichReply(bot);
+        parser.feed(reply);
+        var blocks = parser.finish();
+        assertThat(blocks).extracting(ReplyBlock::type).containsExactly("chart", "table", "chart", "chart", "mermaid");
+        assertThat(blocks.getLast().data().toString()).contains("اول دوم").doesNotContain("<br");
+
+        var thinking = new RichReply(bot);
+        thinking.feed("<think>\nchart: {\"chartType\":\"bar\",\"categories\":[\"A\"],\"series\":[{\"name\":\"N\",\"data\":[1]}]}\n</think>");
+        assertThat(thinking.finish()).isEmpty();
+    }
+
+    @Test
     void limitsPreventUnboundedWidgetCreation() {
         var parser = new RichReply(bot);
         assertThat(parser.feed((TABLE + "\n").repeat(15))).hasSize(8);
