@@ -165,6 +165,19 @@ public final class AnalysisWorkbook {
     }
 
     private static boolean filterMatches(SheetProfile.ColumnProfile column, AnalysisPlan.Filter filter, String raw) {
+        if (column.kind() == SheetProfile.Kind.DATE && dateOrdered(filter.op())) {
+            int compare = SheetProfile.SheetText.compareIso(raw, filter.value());
+            if (compare == Integer.MIN_VALUE) {
+                return false;
+            }
+            return switch (filter.op()) {
+                case GT -> compare > 0;
+                case GTE -> compare >= 0;
+                case LT -> compare < 0;
+                case LTE -> compare <= 0;
+                case EQ, CONTAINS -> false;
+            };
+        }
         if (column.kind() == SheetProfile.Kind.DECIMAL && filter.op() != AnalysisPlan.Op.CONTAINS) {
             BigDecimal left = SheetProfile.SheetText.decimal(SheetProfile.SheetText.asciiDigits(raw));
             BigDecimal right = SheetProfile.SheetText.decimal(SheetProfile.SheetText.asciiDigits(filter.value()));
@@ -175,7 +188,9 @@ public final class AnalysisWorkbook {
             return switch (filter.op()) {
                 case EQ -> compare == 0;
                 case GT -> compare > 0;
+                case GTE -> compare >= 0;
                 case LT -> compare < 0;
+                case LTE -> compare <= 0;
                 case CONTAINS -> false;
             };
         }
@@ -184,8 +199,12 @@ public final class AnalysisWorkbook {
         return switch (filter.op()) {
             case EQ -> left.equals(right);
             case CONTAINS -> left.contains(right);
-            case GT, LT -> false;
+            case GT, GTE, LT, LTE -> false;
         };
+    }
+
+    private static boolean dateOrdered(AnalysisPlan.Op op) {
+        return op == AnalysisPlan.Op.GT || op == AnalysisPlan.Op.GTE || op == AnalysisPlan.Op.LT || op == AnalysisPlan.Op.LTE;
     }
 
     private static void verify(byte[] bytes, SpreadsheetCalculator.Result result) throws IOException {

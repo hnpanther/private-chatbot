@@ -56,6 +56,8 @@ import java.util.concurrent.Executors;
  *   <li>{@code GET /api/chat/sessions/search} — Searches conversation titles and message history</li>
  *   <li>{@code GET /api/chat/session/{id}/export} — Exports a conversation as a UTF-8 Markdown file</li>
  *   <li>{@code GET /api/chat/message/{id}/export} — Downloads one saved reply as PDF or one table as XLSX</li>
+ *   <li>{@code GET /api/chat/analysis/reports/{id}/export} — Downloads a workbook or PDF built from one stored calculation</li>
+ *   <li>{@code GET|POST /api/chat/analysis/reports/{id}/retry} — Renders one failed format again from that same calculation</li>
  *   <li>{@code DELETE /api/chat/session/{id}} — Deletes a conversation and its messages</li>
  * </ul>
  */
@@ -426,6 +428,61 @@ public class ChatApiController {
                     .header("X-Content-Type-Options", "nosniff")
                     .contentType(MediaType.parseMediaType(file.mediaType()))
                     .body(file.bytes());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest()
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * Downloads a workbook or PDF that was rendered from one stored calculation.
+     * The source spreadsheet is not opened again.
+     */
+    @GetMapping("/analysis/reports/{reportId}/export")
+    public ResponseEntity<byte[]> exportAnalysisReport(@PathVariable String reportId,
+                                                       @RequestParam String format,
+                                                       @AuthenticationPrincipal UserDetails principal) {
+        if (spreadsheetAnalysisService == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        User user = userService.findByUsername(principal.getUsername());
+        try {
+            var file = spreadsheetAnalysisService.exportReport(user, reportId, format);
+            ContentDisposition disposition = ContentDisposition.attachment()
+                    .filename(file.filename(), StandardCharsets.UTF_8)
+                    .build();
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .contentType(MediaType.parseMediaType(file.mediaType()))
+                    .body(file.bytes());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest()
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * Tries a failed workbook or PDF again. The chat page can open this with a link, so GET and POST
+     * do the same work. A ready format is not replaced.
+     */
+    @RequestMapping(value = "/analysis/reports/{reportId}/retry", method = {RequestMethod.GET, RequestMethod.POST})
+    public ResponseEntity<byte[]> retryAnalysisReport(@PathVariable String reportId,
+                                                      @RequestParam String format,
+                                                      @AuthenticationPrincipal UserDetails principal) {
+        if (spreadsheetAnalysisService == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        User user = userService.findByUsername(principal.getUsername());
+        try {
+            String status = spreadsheetAnalysisService.retryReport(user, reportId, format);
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body(status.getBytes(StandardCharsets.UTF_8));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest()
                     .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))

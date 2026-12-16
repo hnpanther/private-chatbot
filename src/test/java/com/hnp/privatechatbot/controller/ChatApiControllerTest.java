@@ -8,6 +8,7 @@ import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
+import com.hnp.privatechatbot.service.SpreadsheetAnalysisService;
 import com.hnp.privatechatbot.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ class ChatApiControllerTest {
     @MockitoBean UserService userService;
     @MockitoBean LlmService llmService;
     @MockitoBean DataInitializer dataInitializer;
+    @MockitoBean SpreadsheetAnalysisService spreadsheetAnalysisService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -201,5 +203,30 @@ class ChatApiControllerTest {
     void exportReply_unauthenticated_redirectsToLogin() throws Exception {
         mockMvc.perform(get("/api/chat/message/8/export").param("format", "pdf"))
                 .andExpect(status().is3xxRedirection());
+    }
+
+    @Test
+    @WithMockUser(username = "alice")
+    void exportAnalysisReport_returnsTheSnapshotFile() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(mockUser);
+        when(spreadsheetAnalysisService.exportReport(mockUser, "r1", "pdf"))
+                .thenReturn(new ReplyFile(new byte[] {'%', 'P', 'D', 'F'}, "report-v1.pdf", "application/pdf"));
+
+        mockMvc.perform(get("/api/chat/analysis/reports/r1/export").param("format", "pdf"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("report-v1.pdf")))
+                .andExpect(content().contentType("application/pdf"));
+    }
+
+    @Test
+    @WithMockUser(username = "alice")
+    void exportAnalysisReport_missing_is400() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(mockUser);
+        when(spreadsheetAnalysisService.exportReport(mockUser, "missing", "xlsx"))
+                .thenThrow(new IllegalArgumentException("گزارش پیدا نشد"));
+
+        mockMvc.perform(get("/api/chat/analysis/reports/missing/export").param("format", "xlsx"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("گزارش پیدا نشد")));
     }
 }

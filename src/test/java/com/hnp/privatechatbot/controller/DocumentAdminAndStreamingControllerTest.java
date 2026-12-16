@@ -38,6 +38,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -86,6 +87,8 @@ class DocumentAdminAndStreamingControllerTest {
         alice.setUsername("alice");
         alice.setDepartments(Set.of(hrDept));
         alice.setRoles(Set.of(new Role("ROLE_DEPT_ADMIN", "Department Manager")));
+        lenient().when(chatService.openEvidence(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenReturn(new ChatService.OpenedEvidence("", LlmService.RagRetrievalResult.empty(), List.of()));
     }
 
     /** Fences can span model tokens even at the last character of a stream. */
@@ -122,7 +125,6 @@ class DocumentAdminAndStreamingControllerTest {
         when(chatService.prepareStreamingTurn(alice, 5L, null, "chart", false))
                 .thenReturn(new ChatService.PreparedTurn(hrBot, 77L, "chart", "chart", List.of()));
         var rag = LlmService.RagRetrievalResult.empty();
-        when(llmService.retrieveRag(hrBot, List.of(), "chart")).thenReturn(rag);
         String reply = """
                 ```chart
                 {"chartType":"bar","categories":["A","B","C"],"series":[{"name":"Count","data":[12,15,20]}]}
@@ -141,7 +143,7 @@ class DocumentAdminAndStreamingControllerTest {
         assertThat(body).containsSubsequence("event:meta", "event:retry", "event:token", "event:blocks", "event:done")
                 .doesNotContain("event:error").containsOnlyOnce("event:meta");
         verify(chatService).prepareStreamingTurn(alice, 5L, null, "chart", false);
-        verify(llmService).retrieveRag(hrBot, List.of(), "chart");
+        verify(chatService).openEvidence(eq(alice), eq(hrBot), eq(77L), any(), eq("chart"), any(), any(), any(), eq(false));
         verify(llmService, org.mockito.Mockito.times(2)).streamChat(eq(hrBot), anyList(), eq("chart"), eq(rag), any());
         verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq(reply), anyList(), anyInt(),
                 argThat(blocks -> blocks.size() == 1 && blocks.getFirst().type().equals("chart")));
@@ -157,8 +159,9 @@ class DocumentAdminAndStreamingControllerTest {
                 .thenReturn(new ChatService.PreparedTurn(hrBot, 77L, "سلام", "سلام", List.of()));
 
         RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L, Set.of(RagCitationDto.Method.EXACT));
-        when(llmService.retrieveRag(eq(hrBot), anyList(), eq("سلام")))
-                .thenReturn(new LlmService.RagRetrievalResult("متن مستند", List.of(citation)));
+        when(chatService.openEvidence(eq(alice), eq(hrBot), any(), any(), eq("سلام"), any(), any(), any(), anyBoolean()))
+                .thenReturn(new ChatService.OpenedEvidence("",
+                        new LlmService.RagRetrievalResult("متن مستند", List.of(citation)), List.of()));
         when(llmService.streamChat(eq(hrBot), anyList(), eq("سلام"), any(), any()))
                 .thenReturn(Flux.just("درود", " بر شما"));
 
@@ -227,7 +230,7 @@ class DocumentAdminAndStreamingControllerTest {
         assertThat(events).contains("event:error").doesNotContain("event:done");
         verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq("partial"), anyList(), anyInt(), anyList());
 
-        when(chatService.sendMessage(alice, 5L, 77L, "hello"))
+        when(chatService.sendMessage(eq(alice), eq(5L), eq(77L), eq("hello"), any(), any(), any(), any(), anyBoolean()))
                 .thenReturn(new ChatService.ChatResult(77L, "hello", "ok"));
         mockMvc.perform(post("/api/chat/send").contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk());
@@ -247,8 +250,9 @@ class DocumentAdminAndStreamingControllerTest {
                 .thenReturn(new ChatService.PreparedTurn(hrBot, 88L, "سلام", "سلام", List.of()));
 
         RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L, Set.of(RagCitationDto.Method.EXACT));
-        when(llmService.retrieveRag(eq(hrBot), anyList(), eq("سلام")))
-                .thenReturn(new LlmService.RagRetrievalResult("متن مستند", List.of(citation)));
+        when(chatService.openEvidence(eq(bob), eq(hrBot), any(), any(), eq("سلام"), any(), any(), any(), anyBoolean()))
+                .thenReturn(new ChatService.OpenedEvidence("",
+                        new LlmService.RagRetrievalResult("متن مستند", List.of(citation)), List.of()));
         when(llmService.streamChat(eq(hrBot), anyList(), eq("سلام"), any(), any()))
                 .thenReturn(Flux.just("پاسخ", " عادی"));
 

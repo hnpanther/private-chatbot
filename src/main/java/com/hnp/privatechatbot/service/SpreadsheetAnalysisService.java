@@ -14,6 +14,7 @@ import com.hnp.privatechatbot.repository.ChatAttachmentRepository;
 import com.hnp.privatechatbot.service.spreadsheet.AnalysisPlan;
 import com.hnp.privatechatbot.service.spreadsheet.AnalysisPlanner;
 import com.hnp.privatechatbot.service.spreadsheet.AnalysisWorkbook;
+import com.hnp.privatechatbot.service.spreadsheet.ReportRequest;
 import com.hnp.privatechatbot.service.spreadsheet.SheetProfile;
 import com.hnp.privatechatbot.service.spreadsheet.SpreadsheetCalculator;
 import jakarta.persistence.EntityManager;
@@ -46,6 +47,7 @@ public class SpreadsheetAnalysisService {
     private final DocumentStorageService storage;
     private final TransactionOperations transactions;
     private final EntityManager entities;
+    private final AnalysisReportService reports;
 
     @Value("${app.analysis.preview-rows:20}")
     private int previewRows = 20;
@@ -66,12 +68,14 @@ public class SpreadsheetAnalysisService {
                                       AnalysisSnapshotRepository snapshots,
                                       DocumentStorageService storage,
                                       TransactionOperations transactions,
-                                      EntityManager entities) {
+                                      EntityManager entities,
+                                      AnalysisReportService reports) {
         this.attachments = attachments;
         this.snapshots = snapshots;
         this.storage = storage;
         this.transactions = transactions;
         this.entities = entities;
+        this.reports = reports;
     }
 
     /**
@@ -79,10 +83,15 @@ public class SpreadsheetAnalysisService {
      * Null leaves the normal chat path unchanged.
      */
     public String verifiedAnswer(User user, Long chatbotId, Long sessionId, Collection<String> attachmentIds, String question) {
-        if (isExportOnly(question) && !isCalculation(question)) {
+        ReportRequest request = ReportRequest.parse(question);
+        boolean calculation = isCalculation(question);
+        if (request.requested() && !calculation) {
+            return reports.describe(user, sessionId, null, request);
+        }
+        if (isExportOnly(question) && !calculation) {
             return exportLink(user, sessionId);
         }
-        if (!isCalculation(question)) {
+        if (!calculation) {
             return null;
         }
         List<FileRef> files = transactions.execute(status -> loadFiles(user, chatbotId, sessionId, attachmentIds));
@@ -115,8 +124,12 @@ public class SpreadsheetAnalysisService {
                 return "محاسبه در سقف " + maxRows + " ردیف متوقف شد و جمع تأییدشده نیست.";
             }
             String id = UUID.randomUUID().toString();
-            save(user, sessionId, file, id, decision.plan(), result);
-            return render(file, profile, decision.plan(), result, id);
+            save(user, sessionId, file, id, decision.plan(), profile, result);
+            String answer = render(file, profile, decision.plan(), result, id);
+            if (request.requested()) {
+                answer = answer + "\n\n" + reports.describe(user, sessionId, id, request);
+            }
+            return answer;
         } catch (IOException ex) {
             return "خواندن فایل برای محاسبه ممکن نشد.";
         }
@@ -161,7 +174,18 @@ public class SpreadsheetAnalysisService {
         }
     }
 
-    private void save(User user, Long sessionId, FileRef file, String id, AnalysisPlan plan, SpreadsheetCalculator.Result result) {
+    /** Downloads one ready report format. A failed PDF does not remove a ready workbook. */
+    public ReplyFile exportReport(User user, String reportId, String format) {
+        return reports.export(user, reportId, format);
+    }
+
+    /** Retries one failed format of the same report version and the same snapshot. */
+    public String retryReport(User user, String reportId, String format) {
+        return reports.retry(user, reportId, format);
+    }
+
+    private void save(User user, Long sessionId, FileRef file, String id, AnalysisPlan plan, SheetProfile profile,
+                      SpreadsheetCalculator.Result result) {
         transactions.executeWithoutResult(status -> {
             AnalysisSnapshot row = new AnalysisSnapshot();
             row.setId(id);
@@ -178,9 +202,28 @@ public class SpreadsheetAnalysisService {
                 totals.put("inputRows", result.inputRows());
                 totals.put("excludedRows", result.excludedRows());
                 totals.put("duplicateRows", result.duplicateRows());
+                totals.put("nullMeasures", result.nullMeasures());
+                totals.put("eligibleRows", result.eligibleRows());
+                totals.put("groupsTruncated", result.groupsTruncated());
+                totals.put("firstSheetRow", result.firstSheetRow());
+                totals.put("lastSheetRow", result.lastSheetRow());
                 var grand = totals.putArray("grand");
                 if (!result.groups().isEmpty()) {
                     result.groups().get(0).values().forEach(grand::add);
+                }
+                var labels = totals.putArray("labels");
+                labels(plan, profile).forEach(labels::add);
+                var definitions = totals.putArray("definitions");
+                result.definitions().forEach(definitions::add);
+                var groups = totals.putArray("groups");
+                for (SpreadsheetCalculator.GroupLine line : result.groups()) {
+                    if (line.key().isEmpty()) {
+                        continue;
+                    }
+                    var node = groups.addObject();
+                    node.put("key", line.key());
+                    var values = node.putArray("values");
+                    line.values().forEach(values::add);
                 }
                 row.setResultJson(JSON.writeValueAsString(totals));
             } catch (IOException ex) {

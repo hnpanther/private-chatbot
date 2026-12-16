@@ -273,6 +273,31 @@ public record SheetProfile(
             return out.toString();
         }
 
+        /** {@code yyyy-mm-dd}, or null when the text is not a year-first date. */
+        public static String isoDate(String raw) {
+            String text = asciiDigits(raw).trim();
+            if (text.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                return text;
+            }
+            if (text.matches("\\d{4}/\\d{2}/\\d{2}")) {
+                return text.substring(0, 4) + "-" + text.substring(5, 7) + "-" + text.substring(8, 10);
+            }
+            return null;
+        }
+
+        /**
+         * Compares two year-first dates. {@link Integer#MIN_VALUE} means one side is not an ISO date,
+         * so the caller must not treat the row as inside the period.
+         */
+        public static int compareIso(String raw, String expected) {
+            String left = isoDate(raw);
+            String right = isoDate(expected);
+            if (left == null || right == null) {
+                return Integer.MIN_VALUE;
+            }
+            return left.compareTo(right);
+        }
+
         static boolean leadingZero(String ascii) {
             String digits = ascii.replace(" ", "");
             return digits.length() > 1 && digits.charAt(0) == '0' && digits.chars().allMatch(Character::isDigit);

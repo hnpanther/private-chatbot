@@ -144,6 +144,9 @@ public final class SpreadsheetCalculator {
     }
 
     private static boolean matches(SheetProfile.ColumnProfile column, AnalysisPlan.Filter filter, String raw) {
+        if (column.kind() == SheetProfile.Kind.DATE && ordered(filter.op())) {
+            return dateOrdered(raw, filter);
+        }
         if (column.kind() == SheetProfile.Kind.DECIMAL && filter.op() != AnalysisPlan.Op.CONTAINS) {
             BigDecimal left = SheetProfile.SheetText.decimal(SheetProfile.SheetText.asciiDigits(raw));
             BigDecimal right = SheetProfile.SheetText.decimal(SheetProfile.SheetText.asciiDigits(filter.value()));
@@ -154,7 +157,9 @@ public final class SpreadsheetCalculator {
             return switch (filter.op()) {
                 case EQ -> compare == 0;
                 case GT -> compare > 0;
+                case GTE -> compare >= 0;
                 case LT -> compare < 0;
+                case LTE -> compare <= 0;
                 case CONTAINS -> false;
             };
         }
@@ -163,7 +168,26 @@ public final class SpreadsheetCalculator {
         return switch (filter.op()) {
             case EQ -> left.equals(right);
             case CONTAINS -> left.contains(right);
-            case GT, LT -> false;
+            case GT, GTE, LT, LTE -> false;
+        };
+    }
+
+    private static boolean ordered(AnalysisPlan.Op op) {
+        return op == AnalysisPlan.Op.GT || op == AnalysisPlan.Op.GTE || op == AnalysisPlan.Op.LT || op == AnalysisPlan.Op.LTE;
+    }
+
+    /** A date that is not year-first stays outside the period instead of being guessed. */
+    private static boolean dateOrdered(String raw, AnalysisPlan.Filter filter) {
+        int compare = SheetProfile.SheetText.compareIso(raw, filter.value());
+        if (compare == Integer.MIN_VALUE) {
+            return false;
+        }
+        return switch (filter.op()) {
+            case GT -> compare > 0;
+            case GTE -> compare >= 0;
+            case LT -> compare < 0;
+            case LTE -> compare <= 0;
+            case EQ, CONTAINS -> false;
         };
     }
 

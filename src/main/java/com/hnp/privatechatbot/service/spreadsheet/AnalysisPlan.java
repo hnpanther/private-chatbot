@@ -12,7 +12,7 @@ public record AnalysisPlan(String sheet, List<String> groupColumnIds, List<Measu
     }
 
     public enum Op {
-        EQ, GT, LT, CONTAINS
+        EQ, GT, GTE, LT, LTE, CONTAINS
     }
 
     /** One aggregate. {@code columnId} is empty for a row count. */

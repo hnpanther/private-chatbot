@@ -17,6 +17,8 @@ public final class AnalysisPlanner {
     private static final Pattern EXPORT_FILE = Pattern.compile("اکسل|xlsx|excel|کامل");
     private static final Pattern GROUP = Pattern.compile("بر اساس|به تفکیک|group by");
     private static final Pattern COLUMN_NO = Pattern.compile("ستون\\s*(\\d+)|\\bc(\\d+)\\b");
+    private static final Pattern PERIOD = Pattern.compile(
+            "(?:از|from)\\s+(\\d{4}-\\d{2}-\\d{2}|\\d{4}/\\d{2}/\\d{2})\\s+(?:تا|to)\\s+(\\d{4}-\\d{2}-\\d{2}|\\d{4}/\\d{2}/\\d{2})");
 
     private AnalysisPlanner() {
     }
@@ -62,11 +64,77 @@ public final class AnalysisPlanner {
         if (filterError != null) {
             return new Decision(null, filterError, false);
         }
+        String periodError = applyPeriod(sheet, folded, filters);
+        if (periodError != null) {
+            return new Decision(null, periodError, false);
+        }
         if (sheet.dateAmbiguous() && filters.stream().anyMatch(filter -> kind(sheet, filter.columnId()) == SheetProfile.Kind.DATE)) {
             return new Decision(null, "نظام تاریخ این ستون مبهم است. تاریخ را با سال-ماه-روز بنویسید.", false);
         }
         return new Decision(new AnalysisPlan(sheet.name(), group.column == null ? List.of() : List.of(group.column.id()),
                 measures, filters), null, false);
+    }
+
+    /** Inclusive year-first bounds, or null when the question does not name a period. */
+    public static String[] periodBounds(String folded) {
+        if (folded == null || folded.isBlank()) {
+            return null;
+        }
+        Matcher matcher = PERIOD.matcher(folded);
+        if (!matcher.find()) {
+            return null;
+        }
+        return new String[]{matcher.group(1).replace('/', '-'), matcher.group(2).replace('/', '-')};
+    }
+
+    private static String applyPeriod(SheetProfile sheet, String folded, List<AnalysisPlan.Filter> filters) {
+        String[] bounds = periodBounds(folded);
+        if (bounds == null) {
+            return null;
+        }
+        if (bounds[0].compareTo(bounds[1]) > 0) {
+            return "بازه نامعتبر است.";
+        }
+        if (sheet.dateAmbiguous()) {
+            return "نظام تاریخ این ستون مبهم است. تاریخ را با سال-ماه-روز بنویسید.";
+        }
+        List<SheetProfile.ColumnProfile> dates = new ArrayList<>();
+        for (SheetProfile.ColumnProfile column : sheet.columns()) {
+            if (column.kind() == SheetProfile.Kind.DATE) {
+                dates.add(column);
+            }
+        }
+        if (dates.isEmpty()) {
+            return "ستونی از نوع تاریخ برای این بازه پیدا نشد.";
+        }
+        SheetProfile.ColumnProfile chosen = null;
+        if (dates.size() == 1) {
+            chosen = dates.get(0);
+        } else {
+            for (SheetProfile.ColumnProfile column : dates) {
+                String header = SheetProfile.SheetText.fold(column.header());
+                if (header.length() >= 2 && folded.contains(header)) {
+                    if (chosen != null) {
+                        return "کدام ستون تاریخ برای این بازه است؟ " + dateNames(dates);
+                    }
+                    chosen = column;
+                }
+            }
+            if (chosen == null) {
+                return "کدام ستون تاریخ برای این بازه است؟ " + dateNames(dates);
+            }
+        }
+        filters.add(new AnalysisPlan.Filter(chosen.id(), AnalysisPlan.Op.GTE, bounds[0]));
+        filters.add(new AnalysisPlan.Filter(chosen.id(), AnalysisPlan.Op.LTE, bounds[1]));
+        return null;
+    }
+
+    private static String dateNames(List<SheetProfile.ColumnProfile> dates) {
+        List<String> names = new ArrayList<>();
+        for (SheetProfile.ColumnProfile column : dates) {
+            names.add(column.header());
+        }
+        return String.join("، ", names);
     }
 
     private static SheetProfile chooseSheet(List<SheetProfile> sheets, String folded) {
@@ -100,7 +168,7 @@ public final class AnalysisPlanner {
             return ColumnRef.none();
         }
         String clause = folded.substring(matcher.end());
-        int stop = indexOfAny(clause, "برابر", "مساوی", "بزرگتر", "کوچکتر", "بیشتر از", "کمتر از", "شامل");
+        int stop = indexOfAny(clause, "برابر", "مساوی", "بزرگتر", "کوچکتر", "بیشتر از", "کمتر از", "شامل", " از ", " from ");
         if (stop >= 0) {
             clause = clause.substring(0, stop);
         }
