@@ -28,6 +28,7 @@ class ChatServiceTest {
     @Mock ChatMessageRepository messageRepository;
     @Mock ChatBotRepository chatBotRepository;
     @Mock LlmService llmService;
+    @Mock SpreadsheetAnalysisService spreadsheetAnalysisService;
 
     private ChatService chatService;
 
@@ -295,5 +296,18 @@ class ChatServiceTest {
 
         assertThatThrownBy(() -> chatService.getSession(100L, adminUser))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void verifiedSpreadsheetAnswerSkipsRetrieval() {
+        when(spreadsheetAnalysisService.verifiedAnswer(eq(regularUser), eq(10L), eq(100L), any(), eq("جمع مبلغ")))
+                .thenReturn("جمع = 10");
+        chatService.setSpreadsheetAnalysisService(spreadsheetAnalysisService);
+
+        ChatService.OpenedEvidence opened = chatService.openEvidence(
+                regularUser, bot, 100L, List.of(), "جمع مبلغ", "file text", List.of("a"), "AUTO", false);
+
+        assertThat(opened.rag().directAnswer()).isEqualTo("جمع = 10");
+        verifyNoInteractions(llmService);
     }
 }

@@ -14,7 +14,7 @@
 | **Phase 4** | Complete UI/UX Overhaul (Beyond Bootstrap) | **Completed** | Replaced Bootstrap CSS/JS across all templates with a bespoke, 100% offline Persian RTL Enterprise Design System (`Ctrl+K` quick switcher, custom scrollable dialogs, GFM tables, offline syntax highlighting, `dir="auto"`) |
 | **Phase 5** | Private attachments and short-document chat | **5.1 and 5.2 delivered** | Upload, protect and reuse files in one conversation |
 | **Phase 6** | Session retrieval and large documents | **6.1 delivered** | Search private and organizational sources with explicit scope |
-| **Phase 7** | Verified spreadsheet analysis | **Planned** | Calculate on full datasets and preserve reproducible results |
+| **Phase 7** | Verified spreadsheet analysis | **7.1 delivered** | Calculate on full datasets and preserve reproducible results. DuckDB remains unevaluated |
 | **Phase 8** | Images, OCR and vision | **Planned** | Interpret scans and images through approved internal services |
 | **Phase 9** | Chat-generated files | **9.1 delivered** | Export XLSX and Persian PDF from a saved reply. Calculated reports and later formats remain planned |
 
@@ -168,7 +168,7 @@ Phases 5–9 are proposals. The status table distinguishes them from delivered f
 
 **Acceptance.** Two users upload identical filenames with different values. A second session owned by the same user must also remain isolated. Test exact lookup, cross-file comparisons, follow-ups, long summaries, disabled RAG, embedding failure, revoked access, and a file deleted during retrieval.
 
-**Delivered.** Passages live in `attachment_chunks`, not in `vector_store`. A file that fits the turn is still sent whole. A file that does not fit is retrieved: exact identifier matches, keyword matches, and on PostgreSQL a pgVector score that is dropped when the embedding provider fails. The similarity floor applies only to semantic hits. Search loads rows only after the owner and the allowed attachment ids are known. Attachments-only mode does not add other session files or organizational evidence. Automatic and combined modes keep organizational retrieval when the chatbot allows it, and combined mode explains the conflict when that retrieval is off. Summaries walk sections in order, at most eight model batches, and name the sections that were not summarized. Citations are labeled `پیوست:` and store the file id so a deleted file loses its preview in history, export and the audit view. The composer offers the three modes. Phase 7 is still required for verified totals over every spreadsheet row.
+**Delivered.** Passages live in `attachment_chunks`, not in `vector_store`. A file that fits the turn is still sent whole. A file that does not fit is retrieved: exact identifier matches, keyword matches, and on PostgreSQL a pgVector score that is dropped when the embedding provider fails. The similarity floor applies only to semantic hits. Search loads rows only after the owner and the allowed attachment ids are known. Attachments-only mode does not add other session files or organizational evidence. Automatic and combined modes keep organizational retrieval when the chatbot allows it, and combined mode explains the conflict when that retrieval is off. Summaries walk sections in order, at most eight model batches, and name the sections that were not summarized. Citations are labeled `پیوست:` and store the file id so a deleted file loses its preview in history, export and the audit view. The composer offers the three modes. Verified totals over every spreadsheet row are Phase 7.
 
 ## Phase 7 — Verified spreadsheet analysis
 
@@ -179,6 +179,8 @@ Phases 5–9 are proposals. The status table distinguishes them from delivered f
 - Maintain separate limits for preview rows and export rows. Explain sampling or truncation explicitly. Require a deliberate export request before producing a full dataset.
 
 **Acceptance.** Use a fixed 100,000-row sales fixture with known totals, mixed Persian and Latin digits, blank cells, duplicate headers and identifiers exceeding Excel numeric precision. Compare grouped results with a reference calculation and reconcile every exported total.
+
+**Delivered.** `SpreadsheetAnalysisService` streams CSV and XLSX in Java and aggregates every eligible row with `BigDecimal`. There is no DuckDB path. A question becomes an allowlisted plan: resolved column ids, typed filters, grouping, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, and no SQL, script, path or connection string. Duplicate headers, identifier columns, mixed date systems and mixed currencies ask for clarification instead of guessing. Leading zeros, Persian digits and long identifiers stay text. Empty numeric cells are skipped by sums and still counted. Duplicate rows are kept and reported. The snapshot stores the plan, the grand totals and the source digest. The chat answer shows a short group preview and a same-origin workbook link. Opening that link recalculates the file and refuses the download when the totals differ. Detail rows in the workbook stop at the export cap and the summary says when that list is shorter than the eligible rows. Phase 8 and the later report formats are unchanged.
 
 ## Phase 8 — Images, OCR and vision
 

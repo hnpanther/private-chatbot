@@ -48,6 +48,7 @@ public class ChatService {
     private ChatAttachmentService chatAttachmentService;
     private AttachmentRetrievalService attachmentRetrievalService;
     private ReplyExportService replyExportService;
+    private SpreadsheetAnalysisService spreadsheetAnalysisService;
 
     @Autowired(required = false)
     public void setChatAttachmentService(ChatAttachmentService chatAttachmentService) {
@@ -62,6 +63,11 @@ public class ChatService {
     @Autowired(required = false)
     public void setReplyExportService(ReplyExportService replyExportService) {
         this.replyExportService = replyExportService;
+    }
+
+    @Autowired(required = false)
+    public void setSpreadsheetAnalysisService(SpreadsheetAnalysisService spreadsheetAnalysisService) {
+        this.spreadsheetAnalysisService = spreadsheetAnalysisService;
     }
 
     @Autowired(required = false)
@@ -580,6 +586,12 @@ public class ChatService {
     public OpenedEvidence openEvidence(User user, ChatBot chatBot, Long sessionId, List<ChatMessage> history,
                                        String question, String inline, List<String> attachmentIds,
                                        String retrievalMode, boolean oversized) {
+        if (spreadsheetAnalysisService != null) {
+            String verified = spreadsheetAnalysisService.verifiedAnswer(user, chatBot.getId(), sessionId, attachmentIds, question);
+            if (verified != null) {
+                return new OpenedEvidence("", new LlmService.RagRetrievalResult("", List.of(), verified), List.of());
+            }
+        }
         boolean filesPresent = oversized
                 || (inline != null && !inline.isBlank())
                 || (attachmentIds != null && !attachmentIds.isEmpty());

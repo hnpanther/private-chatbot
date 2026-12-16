@@ -15,6 +15,7 @@ import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
 import com.hnp.privatechatbot.service.QuotaExceededException;
+import com.hnp.privatechatbot.service.SpreadsheetAnalysisService;
 import com.hnp.privatechatbot.service.UserService;
 import com.hnp.privatechatbot.util.ShamsiDateUtil;
 import jakarta.annotation.PreDestroy;
@@ -70,6 +71,7 @@ public class ChatApiController {
     private final LlmService llmService;
     private final ChatAttachmentService chatAttachmentService;
     private final ShamsiDateUtil shamsiDateUtil;
+    private SpreadsheetAnalysisService spreadsheetAnalysisService;
 
     /** Virtual-thread executor driving non-blocking SSE stream orchestration. */
     private final ExecutorService streamExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -90,6 +92,11 @@ public class ChatApiController {
         this.llmService = llmService;
         this.chatAttachmentService = chatAttachmentService;
         this.shamsiDateUtil = shamsiDateUtil;
+    }
+
+    @Autowired(required = false)
+    public void setSpreadsheetAnalysisService(SpreadsheetAnalysisService spreadsheetAnalysisService) {
+        this.spreadsheetAnalysisService = spreadsheetAnalysisService;
     }
 
     @PreDestroy
@@ -394,6 +401,35 @@ public class ChatApiController {
             return ResponseEntity.ok(ChatResponse.success(updated.getId(), updated.getTitle(), null));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(ChatResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * Downloads the verified workbook for one stored calculation. The owner check and the total
+     * reconciliation happen before any byte is returned.
+     */
+    @GetMapping("/analysis/{snapshotId}/export")
+    public ResponseEntity<byte[]> exportAnalysis(@PathVariable String snapshotId,
+                                                 @AuthenticationPrincipal UserDetails principal) {
+        if (spreadsheetAnalysisService == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        User user = userService.findByUsername(principal.getUsername());
+        try {
+            var file = spreadsheetAnalysisService.export(user, snapshotId);
+            ContentDisposition disposition = ContentDisposition.attachment()
+                    .filename(file.filename(), StandardCharsets.UTF_8)
+                    .build();
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .contentType(MediaType.parseMediaType(file.mediaType()))
+                    .body(file.bytes());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest()
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
         }
     }
 
