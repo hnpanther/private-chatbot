@@ -11,7 +11,9 @@ public enum AttachmentFormat {
     PDF("pdf", "application/pdf", "PDF"),
     DOCX("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word"),
     PPTX("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "PowerPoint"),
-    XLSX("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel");
+    XLSX("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel"),
+    PNG("png", "image/png", "تصویر PNG"),
+    JPEG("jpeg", "image/jpeg", "تصویر JPEG");
 
     private final String extension;
     private final String mediaType;
@@ -35,7 +37,19 @@ public enum AttachmentFormat {
         return titleFa;
     }
 
-    /** Maps a filename extension, including the {@code markdown} alias, to a supported kind. */
+    /** PNG and JPEG are granted only by the image permission, never by a document-format list. */
+    public boolean isImage() {
+        return this == PNG || this == JPEG;
+    }
+
+    /** Every supported kind except PNG and JPEG. */
+    public static java.util.Set<AttachmentFormat> documents() {
+        java.util.EnumSet<AttachmentFormat> documents = java.util.EnumSet.allOf(AttachmentFormat.class);
+        documents.removeIf(AttachmentFormat::isImage);
+        return documents;
+    }
+
+    /** Maps a filename extension, including the {@code markdown} and {@code jpg} aliases, to a supported kind. */
     public static AttachmentFormat fromExtension(String extension) {
         if (extension == null || extension.isBlank()) {
             return null;
@@ -43,6 +57,9 @@ public enum AttachmentFormat {
         String normalized = extension.trim().toLowerCase(java.util.Locale.ROOT);
         if ("markdown".equals(normalized)) {
             return MARKDOWN;
+        }
+        if ("jpg".equals(normalized)) {
+            return JPEG;
         }
         for (AttachmentFormat format : values()) {
             if (format.extension.equals(normalized)) {

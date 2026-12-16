@@ -13,7 +13,7 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 - **Administrator diagnostics** — only `ROLE_ADMIN` receives retrieval methods and semantic similarity percentages in live chat, saved replies and chat audit. A grouped citation reports the highest cosine similarity for its selected passages. Exact and keyword matches alone have no semantic score. Older replies keep their original citations.
 - **Short directory replies** — a simple phone ownership question can be answered locally from one authorized Excel row when the phone column and name are recognizable. Bots with custom system instructions still use the configured model. The direct answer includes only the name.
 - **Grounded RAG source citations** — assistant replies display interactive source pills (`filename • page/chunk`) with expandable chunk snippet previews for authorized roles (`ROLE_ADMIN`, `ROLE_DEPT_ADMIN`, or custom groups with `CHAT_VIEW_CITATIONS`)
-- **Granular Role Groups, Cloning & 3-Tier Token Quotas** — 3 built-in system groups (`ROLE_ADMIN` full access, `ROLE_DEPT_ADMIN` department-scoped with RAG citations & Deep Reasoning toggle, `ROLE_USER` pure chat only), one-click group cloning & custom permission groups (`/admin/roles`), chat session auditing (`/admin/chats`), and hierarchical daily/monthly token quotas (`User → Group → Global App Settings` at `/admin/settings`)
+- **Granular Role Groups, Cloning & 3-Tier Token Quotas** — 3 built-in system groups (`ROLE_ADMIN` full access, `ROLE_DEPT_ADMIN` department-scoped chat, file, image and department tools, `ROLE_USER` pure chat only), one-click group cloning and custom permission groups (`/admin/roles`), chat session auditing (`/admin/chats`), and hierarchical daily/monthly token quotas (`User → Group → Global App Settings` at `/admin/settings`)
 - **External pgVector & File Ingestion REST API + API Key Management** — external OCR/chunking/embedding pipelines can push physical files together with pre-computed vector embeddings via `/api/v1/external/documents`, receive a `documentId`, and delete both the stored file and all `pgVector` chunks by `documentId`, authenticated with revocable SHA-256 API keys created in `/admin/api-keys`
 - **Enterprise authentication (Local + Active Directory / LDAPS)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), brute-force account lockout, and department-scoped `ROLE_DEPT_ADMIN` management
 - **Hierarchical department-scoped access** — departments support multi-level parent/child hierarchies (e.g., `IT › Helpdesk`); members and department admins of a parent unit automatically inherit access to chatbots of all its child sub-departments
@@ -168,7 +168,12 @@ Default credentials (change immediately in production):
 | `TIKA_ENABLED`          | `true`                                           | Enable Apache Tika 4.1 extraction for PDFs, Office documents, and images |
 | `TIKA_TEXT_URL`         | `http://127.0.0.1:9998`                          | Fast non-OCR Tika container URL (`tika-text`) |
 | `TIKA_OCR_URL`          | `http://127.0.0.1:9999`                          | Persian/English Tesseract OCR Tika container URL (`tika-ocr`) |
-| `TIKA_OCR_ENABLED`      | `true`                                           | Enable OCR lane for images and scanned/corrupted-encoding PDFs |
+| `TIKA_OCR_ENABLED`      | `true`                                           | Enable OCR lane for private PNG/JPEG scans and scanned/corrupted-encoding PDFs. When false, a private image fails instead of staying queued |
+| `CHAT_IMAGE_MAX_EDGE`   | `8000`                                           | Longest accepted private-image edge, measured from the header before decode |
+| `CHAT_IMAGE_MAX_PIXELS` | `16000000`                                       | Maximum private-image width times height before decode |
+| `CHAT_IMAGE_VISION_MAX_EDGE` | `1024`                                      | Longest edge of the PNG copy sent to a declared vision model |
+| `CHAT_IMAGE_VISION_MAX_COUNT` | `4`                                        | Private images attached to one chat turn |
+| `CHAT_IMAGE_VISION_MODELS` | *(empty)*                                     | Comma-separated model names that may receive image bytes. Empty means OCR text only |
 | `TIKA_RETRY_DELAY_SECONDS` | `15`                                         | Automatic retry interval (seconds) while queued files wait for Tika to come online |
 | `LOG_PATH`              | `ProdLogs`                                       | Directory for the active log file and daily archives |
 | `SERVER_PORT`           | `8081`                                           | HTTP server port |
@@ -268,13 +273,13 @@ On startup, three protected system groups are automatically seeded and synchroni
 | System Group | Display Label | Default Capabilities |
 |---|---|---|
 | `ROLE_ADMIN` | System Administrator | Unrestricted access across all departments, chatbots, RAG documents, users, groups, API keys, global settings, and chat monitoring/audit. |
-| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy (parent + descendant sub-departments). In the chat workspace, **views grounded RAG source citations beneath messages** (`CHAT_VIEW_CITATIONS`), **can toggle Deep Reasoning / Thinking mode** (`CHAT_THINKING_TOGGLE`), accesses session tools (`CHAT_ADVANCED_TOOLS`), and manages chatbots & RAG documents of their department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`). |
-| `ROLE_USER` | Regular User | **Pure chat only (`CHAT_USE`)** — clean, distraction-free chat with chatbots of their assigned department(s); no RAG source citation pills beneath replies, no Deep Reasoning toggle, no advanced session export/pin toolbar clutter, and no admin menus. |
+| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy. Chat tools: `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`. Image tools: `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`. Department tools: `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`. No `ADMIN_MANAGE_ATTACHMENTS`. |
+| `ROLE_USER` | Regular User | **Pure chat only (`CHAT_USE`)** — chat with chatbots of their assigned department(s), without citation pills, the Deep Reasoning toggle, file or image upload, or admin menus. |
 
 ### 2. Cloning Built-in Groups & Creating Custom Groups (`/admin/roles`)
 
 - **Clone & Customize:** Any of the 3 default groups (or any existing custom group) can be **cloned in one click** at **`/admin/roles`** into a new group (e.g., `ROLE_SENIOR_ANALYST` cloned from `ROLE_USER` with `CHAT_VIEW_CITATIONS` and `CHAT_THINKING_TOGGLE` enabled, without granting admin panel access).
-- **Create from Scratch:** Administrators can also create custom groups from scratch by picking any combination of the 12 granular permissions (`CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`, `ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`).
+- **Create from Scratch:** Administrators create a custom group from any subset of `Permission`. The matrix on `/admin/roles` is the current list: chat (`CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`), images (`CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`), department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`) and administration (`ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`, `ADMIN_MANAGE_ATTACHMENTS`). File formats and image formats are chosen separately. An empty format list means every kind allowed by the checked upload permission.
 - **Chat Monitoring & Audit (`/admin/chats`):** Administrators (and any custom group granted `ADMIN_AUDIT_CHATS`) can review and inspect user conversation transcripts and per-message token metrics at **`/admin/chats`**.
 
 ### 3. Hierarchical 3-Tier Token Quotas (`User → Group → Global`)
@@ -1175,6 +1180,9 @@ private-chatbot/
 | GET    | /api/chat/sessions/search       | Search session titles and message contents |
 | GET    | /api/chat/session/{id}/export   | Export a conversation as a UTF-8 Markdown file |
 | DELETE | /api/chat/session/{id}          | Delete a session and its messages |
+| GET    | /api/chat/attachments/{id}/download | Download the owner's file. Images require `CHAT_DOWNLOAD_IMAGE`; documents require `CHAT_DOWNLOAD_ATTACHMENT` |
+| GET    | /api/chat/attachments/{id}/thumbnail | Local PNG thumbnail for the owner when `CHAT_VIEW_IMAGE_THUMBNAIL` is granted |
+| GET    | /api/chat/attachments/{id}/ocr | Stored OCR text for the owner when `CHAT_VIEW_OCR_TEXT` is granted |
 
 ### External RAG & pgVector Ingestion API (`API Key` required: `Authorization: Bearer pck_...` or `X-API-Key: pck_...`)
 | Method | Path                                  | Description |

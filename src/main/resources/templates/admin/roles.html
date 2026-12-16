@@ -257,9 +257,10 @@
                 <div id="attachmentPolicySection" style="margin-top:0.85rem;">
                     <label class="pcb-label">پیوست فایل خصوصی در گفتگو</label>
                     <p style="margin:0 0 0.6rem;font-size:0.74rem;color:var(--text-muted);">
-                        فقط گروهی که «ارسال فایل در گفتگو» دارد می‌تواند فایل بفرستد.
+                        مجوز ارسال فایل فرمت‌های سند را باز می‌کند و مجوز ارسال تصویر فرمت‌های PNG و JPEG را.
+                        اگر هیچ فرمتی تیک نخورد، همهٔ فرمت‌های همان مجوز فعال می‌شود.
                         اگر کاربر چند گروه داشته باشد، بزرگ‌ترین سقف حجم و اجتماع فرمت‌ها اعمال می‌شود.
-                        دانلود فایل، کپی متن، کپی کد و دانلود نمودار مجوزهای جدا هستند.
+                        دانلود سند، دانلود اصل تصویر، تصویر کوچک، دیدن متن OCR، فرستادن OCR به مدل و تفسیر بصری هر کدام جداگانه داده می‌شود.
                     </p>
                     <div class="pcb-field">
                         <label class="pcb-label" for="roleAttachmentMax">سقف حجم هر فایل (مگابایت)</label>
@@ -338,7 +339,9 @@
             cb.onchange = syncAttachmentPolicy;
         });
         document.querySelectorAll('.role-format-check').forEach(cb => {
-            cb.checked = formats.length === 0 ? perms.includes('CHAT_ATTACH_FILE') : formats.includes(cb.value);
+            const image = cb.value === 'PNG' || cb.value === 'JPEG';
+            const granted = image ? perms.includes('CHAT_ATTACH_IMAGE') : perms.includes('CHAT_ATTACH_FILE');
+            cb.checked = formats.length === 0 ? granted : formats.includes(cb.value);
         });
         syncAttachmentPolicy();
         document.getElementById('permissionsMatrixSection').style.opacity = isSystem ? '0.55' : '1';
@@ -351,12 +354,19 @@
     }
 
     function syncAttachmentPolicy() {
-        const attach = Array.from(document.querySelectorAll('.role-perm-check'))
-            .some(cb => cb.value === 'CHAT_ATTACH_FILE' && cb.checked);
+        const checks = Array.from(document.querySelectorAll('.role-perm-check'));
+        const files = checks.some(cb => cb.value === 'CHAT_ATTACH_FILE' && cb.checked);
+        const images = checks.some(cb => cb.value === 'CHAT_ATTACH_IMAGE' && cb.checked);
         const section = document.getElementById('attachmentPolicySection');
-        section.style.display = attach ? '' : 'none';
+        section.style.display = (files || images) ? '' : 'none';
         section.querySelectorAll('input').forEach(input => {
-            input.disabled = !attach;
+            if (input.classList.contains('role-format-check')) {
+                const image = input.value === 'PNG' || input.value === 'JPEG';
+                input.disabled = image ? !images : !files;
+                if (input.disabled) input.checked = false;
+                return;
+            }
+            input.disabled = !(files || images);
         });
     }
 </script>

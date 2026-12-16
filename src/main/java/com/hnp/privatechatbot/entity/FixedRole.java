@@ -45,6 +45,12 @@ public enum FixedRole {
                     Permission.CHAT_DOWNLOAD_VISUAL,
                     Permission.CHAT_ATTACH_FILE,
                     Permission.CHAT_DOWNLOAD_ATTACHMENT,
+                    Permission.CHAT_ATTACH_IMAGE,
+                    Permission.CHAT_VIEW_IMAGE_THUMBNAIL,
+                    Permission.CHAT_DOWNLOAD_IMAGE,
+                    Permission.CHAT_VIEW_OCR_TEXT,
+                    Permission.CHAT_USE_IMAGE_OCR,
+                    Permission.CHAT_USE_IMAGE_VISION,
                     Permission.DEPT_MANAGE_CHATBOTS,
                     Permission.DEPT_MANAGE_DOCUMENTS
             ))

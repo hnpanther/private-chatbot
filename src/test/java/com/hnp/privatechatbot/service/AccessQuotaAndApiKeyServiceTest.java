@@ -56,7 +56,13 @@ class AccessQuotaAndApiKeyServiceTest {
                         Permission.CHAT_THINKING_TOGGLE,
                         Permission.CHAT_ADVANCED_TOOLS,
                         Permission.DEPT_MANAGE_CHATBOTS,
-                        Permission.DEPT_MANAGE_DOCUMENTS)
+                        Permission.DEPT_MANAGE_DOCUMENTS,
+                        Permission.CHAT_ATTACH_IMAGE,
+                        Permission.CHAT_VIEW_IMAGE_THUMBNAIL,
+                        Permission.CHAT_DOWNLOAD_IMAGE,
+                        Permission.CHAT_VIEW_OCR_TEXT,
+                        Permission.CHAT_USE_IMAGE_OCR,
+                        Permission.CHAT_USE_IMAGE_VISION)
                 .doesNotContain(
                         Permission.ADMIN_ALL_DEPARTMENTS,
                         Permission.ADMIN_MANAGE_USERS,

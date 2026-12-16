@@ -21,6 +21,7 @@ import com.hnp.privatechatbot.util.ShamsiDateUtil;
 import jakarta.annotation.PreDestroy;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.content.Media;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ContentDisposition;
@@ -298,8 +299,18 @@ public class ChatApiController {
         ChatStream.Failure failure = null;
         boolean connected = true;
         // Cancellation wraps all attempts and their delays. It cannot trigger an empty-response retry.
+        List<Media> images = List.of();
+        if (chatAttachmentService != null) {
+            List<Media> loaded = chatAttachmentService.visionMedia(user, turn.chatBot(), turn.sessionId(), attachmentIds);
+            if (loaded != null) {
+                images = loaded;
+            }
+        }
+        List<Media> streamImages = images;
         try (var tokens = ChatStream.recover(turn.sessionId(),
-                        () -> llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, rag, thinking),
+                        () -> streamImages.isEmpty()
+                                ? llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, rag, thinking)
+                                : llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, rag, thinking, streamImages),
                         Duration.ofSeconds(readTimeoutSeconds))
                 .takeUntilOther(stop.asMono())
                 // Keep terminal errors behind buffered tokens to preserve partial answers.

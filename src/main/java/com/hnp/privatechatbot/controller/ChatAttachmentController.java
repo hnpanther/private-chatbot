@@ -98,6 +98,49 @@ public class ChatAttachmentController {
                 .body(body);
     }
 
+    @GetMapping("/{id}/thumbnail")
+    public ResponseEntity<?> thumbnail(@PathVariable String id,
+                                       @AuthenticationPrincipal UserDetails principal) {
+        User user = userService.findByUsername(principal.getUsername());
+        try {
+            ChatAttachmentService.Download file = attachments.openThumbnail(user, id);
+            return ResponseEntity.ok()
+                    .contentType(MediaType.IMAGE_PNG)
+                    .contentLength(file.sizeBytes())
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    .body((StreamingResponseBody) output -> {
+                        try (var in = file.body()) {
+                            in.transferTo(output);
+                        }
+                    });
+        } catch (StorageUnavailableException ex) {
+            return storageDown();
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(403).body(Map.of("errorMessage", ex.getMessage()));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("errorMessage", ex.getMessage()));
+        }
+    }
+
+    @GetMapping("/{id}/ocr")
+    public ResponseEntity<?> ocr(@PathVariable String id,
+                                 @AuthenticationPrincipal UserDetails principal) {
+        User user = userService.findByUsername(principal.getUsername());
+        try {
+            String text = attachments.ocrText(user, id);
+            return ResponseEntity.ok()
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    .body(text);
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(403).body(Map.of("errorMessage", ex.getMessage()));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("errorMessage", ex.getMessage()));
+        }
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<?> delete(@PathVariable String id,
                                     @AuthenticationPrincipal UserDetails principal) {

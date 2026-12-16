@@ -15,7 +15,7 @@
 | **Phase 5** | Private attachments and short-document chat | **5.1 and 5.2 delivered** | Upload, protect and reuse files in one conversation |
 | **Phase 6** | Session retrieval and large documents | **6.1 delivered** | Search private and organizational sources with explicit scope |
 | **Phase 7** | Verified spreadsheet analysis | **7.1 delivered** | Calculate on full datasets and preserve reproducible results. DuckDB remains unevaluated |
-| **Phase 8** | Images, OCR and vision | **Planned** | Interpret scans and images through approved internal services |
+| **Phase 8** | Images, OCR and vision | **Delivered** | Interpret scans and images through approved internal services |
 | **Phase 9** | Chat-generated files | **9.1 and 9.2 delivered** | Export a saved reply, and build a workbook and PDF from one stored calculation. Later formats remain planned |
 
 ---
@@ -180,7 +180,7 @@ Phases 5–9 are proposals. The status table distinguishes them from delivered f
 
 **Acceptance.** Use a fixed 100,000-row sales fixture with known totals, mixed Persian and Latin digits, blank cells, duplicate headers and identifiers exceeding Excel numeric precision. Compare grouped results with a reference calculation and reconcile every exported total.
 
-**Delivered.** `SpreadsheetAnalysisService` streams CSV and XLSX in Java and aggregates every eligible row with `BigDecimal`. There is no DuckDB path. A question becomes an allowlisted plan: resolved column ids, typed filters, grouping, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, and no SQL, script, path or connection string. Duplicate headers, identifier columns, mixed date systems and mixed currencies ask for clarification instead of guessing. Leading zeros, Persian digits and long identifiers stay text. Empty numeric cells are skipped by sums and still counted. Duplicate rows are kept and reported. The snapshot stores the plan, the grand totals and the source digest. The chat answer shows a short group preview and a same-origin workbook link. Opening that link recalculates the file and refuses the download when the totals differ. Detail rows in the workbook stop at the export cap and the summary says when that list is shorter than the eligible rows. Phase 8 and the later report formats are unchanged.
+**Delivered.** `SpreadsheetAnalysisService` streams CSV and XLSX in Java and aggregates every eligible row with `BigDecimal`. There is no DuckDB path. A question becomes an allowlisted plan: resolved column ids, typed filters, grouping, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, and no SQL, script, path or connection string. Duplicate headers, identifier columns, mixed date systems and mixed currencies ask for clarification instead of guessing. Leading zeros, Persian digits and long identifiers stay text. Empty numeric cells are skipped by sums and still counted. Duplicate rows are kept and reported. The snapshot stores the plan, the grand totals and the source digest. The chat answer shows a short group preview and a same-origin workbook link. Opening that link recalculates the file and refuses the download when the totals differ. Detail rows in the workbook stop at the export cap and the summary says when that list is shorter than the eligible rows. Later report formats are unchanged.
 
 ## Phase 8 — Images, OCR and vision
 
@@ -190,6 +190,23 @@ Phases 5–9 are proposals. The status table distinguishes them from delivered f
 4. Apply the same retention and access rules to originals, thumbnails, OCR text, image-derived chunks and generated reports.
 
 **Acceptance.** Test rotated scans, mixed-direction text, low-quality images, oversized dimensions, an OCR outage and a text-only model. Verify the deployment makes no external requests.
+
+**Delivered.** Flyway V16 adds six image permissions to `role_permissions_known`. They appear as their own category on `/admin/roles`, and any of them also keeps `CHAT_USE`.
+
+| Permission | What it allows |
+|---|---|
+| `CHAT_ATTACH_IMAGE` | Upload a private PNG or JPEG (`png`, `jpg`, `jpeg`). Document upload stays `CHAT_ATTACH_FILE`. |
+| `CHAT_VIEW_IMAGE_THUMBNAIL` | `GET /api/chat/attachments/{id}/thumbnail` |
+| `CHAT_DOWNLOAD_IMAGE` | `GET /api/chat/attachments/{id}/download` for an image. Documents still use `CHAT_DOWNLOAD_ATTACHMENT`. |
+| `CHAT_VIEW_OCR_TEXT` | `GET /api/chat/attachments/{id}/ocr` for the stored OCR text |
+| `CHAT_USE_IMAGE_OCR` | Put that OCR text in the model prompt |
+| `CHAT_USE_IMAGE_VISION` | Attach image bytes only when the model is declared |
+
+`ROLE_ADMIN` has every permission. `ROLE_DEPT_ADMIN` has these six and does not have `ADMIN_MANAGE_ATTACHMENTS`. `ROLE_USER` stays `CHAT_USE` only. A custom group can enable any subset. An empty format list means every kind that the granted upload permission allows: documents for file upload, PNG and JPEG for image upload. A checked format list stores only those kinds, and an image format is ignored unless `CHAT_ATTACH_IMAGE` is granted.
+
+`CHAT_IMAGE_MAX_EDGE` (8000) and `CHAT_IMAGE_MAX_PIXELS` (16000000) are read from the header before the raster is decoded. The thumbnail and the model copy are new PNG files, so camera metadata is not copied. The owner's download is the stored original. Thumbnails are built on request and are not a second stored file. OCR uses only the local Tika OCR lane. A numbered Tika unit keeps its page number. A blank region is stored as a Persian notice and the file stays ready. OCR that is switched off marks the file failed instead of leaving it queued. An OCR outage uses the existing retry. After the text is ready, the private attachment corpus may index it. Organizational `vector_store` does not receive the image.
+
+`CHAT_IMAGE_VISION_MODELS` is empty by default, so no model receives pixels. When the chatbot model is in that comma-separated list and `CHAT_USE_IMAGE_VISION` is granted, the current user message includes at most `CHAT_IMAGE_VISION_MAX_COUNT` (4) PNG copies whose longest edge is `CHAT_IMAGE_VISION_MAX_EDGE` (1024). Otherwise the prompt says visual relationships cannot be verified.
 
 ## Phase 9 — Chat-generated files
 
@@ -304,7 +321,7 @@ Return file references in the synchronous response and in the terminal SSE `done
 
 ### Permissions, retention and privacy
 
-- Introduce separately assignable permissions for `CHAT_ATTACH_FILE`, `CHAT_ATTACH_IMAGE`, `CHAT_DOWNLOAD_ATTACHMENT`, `CHAT_ANALYZE_SPREADSHEET`, `CHAT_GENERATE_XLSX`, `CHAT_GENERATE_PDF` and `CHAT_DOWNLOAD_GENERATED_FILE`. Require `CHAT_USE` and chatbot access as well. Ship new capabilities disabled until assigned to pilot roles.
+- Attachment and image permissions are assignable on `/admin/roles`: `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`, `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR` and `CHAT_USE_IMAGE_VISION`. `ROLE_ADMIN` has all of them. `ROLE_DEPT_ADMIN` has the file and image permissions and does not have `ADMIN_MANAGE_ATTACHMENTS`. `ROLE_USER` has `CHAT_USE` only. Spreadsheet analysis and the delivered workbook and PDF exports stay owner-scoped. They do not add `CHAT_ANALYZE_SPREADSHEET`, `CHAT_GENERATE_XLSX`, `CHAT_GENERATE_PDF` or `CHAT_DOWNLOAD_GENERATED_FILE`.
 - Recheck access after role changes and before any result is published. A report containing organizational data inherits the applicable source restrictions. An audit user can inspect only what the current audit policy permits. Keep access to original and generated files owner-scoped.
 - Set an expiry on drafts, private files, derived results and reports. A derived report expires no later than its earliest expiring dependency. Session deletion revokes access immediately and schedules removal of bytes, chunks, vectors, snapshots, thumbnails and dependent reports. Cancel pending jobs and prevent late workers from restoring deleted files.
 - Distinguish removing a chip from a pending message and permanently deleting the underlying file. Explain that prior answer text, user downloads and backups can retain information. Document separate message-redaction and backup retention procedures before rollout.
@@ -328,6 +345,8 @@ These are proposed pilot settings. Tune them using representative hardware, docu
 | `CHAT_ATTACHMENT_PROCESSING_THREADS` / `CHAT_ATTACHMENT_MAX_CONCURRENT_OCR` | `2` / `1` | Local preparation and OCR limits, with one shared Tika slot |
 | `CHAT_ATTACHMENT_EMBEDDING_BATCH_SIZE` | `16` | Bound embedding requests |
 | `CHAT_FILE_GENERATION_WORKERS` / `CHAT_GENERATED_FILE_MAX_SIZE` | `1` / `25MB` | Bound renderer concurrency and output size |
+
+The running image limits are `CHAT_IMAGE_MAX_EDGE`, `CHAT_IMAGE_MAX_PIXELS`, `CHAT_IMAGE_VISION_MAX_EDGE`, `CHAT_IMAGE_VISION_MAX_COUNT` and `CHAT_IMAGE_VISION_MODELS`. Private image upload follows the attachment permissions above. There is no `CHAT_ATTACHMENT_ENABLED` switch.
 
 ### Verification and rollout
 

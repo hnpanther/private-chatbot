@@ -112,9 +112,27 @@ public class ChatController {
         ChatAttachmentPolicyService.Policy files = attachmentPolicy.resolve(user);
         model.addAttribute("canAttachFile", files.canUpload());
         model.addAttribute("canDownloadAttachment", files.canDownload());
+        model.addAttribute("canDownloadImage", files.canDownloadImage());
+        model.addAttribute("canViewImageThumbnail", files.canViewThumbnail());
+        model.addAttribute("canViewOcrText", files.canViewOcr());
         model.addAttribute("attachmentMaxBytes", files.maxBytes());
         model.addAttribute("attachmentFormats", files.formats());
         model.addAttribute("attachmentMaxFiles", files.maxFilesPerMessage());
-        model.addAttribute("attachmentExtensions", files.formats().stream().map(AttachmentFormat::getExtension).toList());
+        model.addAttribute("attachmentExtensions", extensions(files.formats()));
+    }
+
+    /** JPEG also accepts the {@code jpg} filename alias. */
+    private static java.util.List<String> extensions(java.util.Set<AttachmentFormat> formats) {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (formats == null) {
+            return names;
+        }
+        for (AttachmentFormat format : formats) {
+            names.add(format.getExtension());
+            if (format == AttachmentFormat.JPEG) {
+                names.add("jpg");
+            }
+        }
+        return names;
     }
 }

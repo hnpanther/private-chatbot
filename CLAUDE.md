@@ -255,6 +255,11 @@ src/test/java/com/hnp/privatechatbot/
 | `AD_TRUSTSTORE_TYPE`   | `PKCS12`                                         | Truststore format (`PKCS12` or `JKS`) |
 | `AD_VERIFY_HOSTNAME`   | `true`                                           | Verify LDAPS certificate SAN/CN against URL host (`false` requires `AD_TRUSTSTORE`) |
 | `AD_VERIFY_CERTIFICATE`| `true`                                           | `false` disables all TLS certificate checks (`CERT_NONE`, logs warning) |
+| `CHAT_IMAGE_MAX_EDGE`  | `8000`                                           | Longest accepted image edge, read from the header before decode |
+| `CHAT_IMAGE_MAX_PIXELS`| `16000000`                                       | Maximum width times height before decode |
+| `CHAT_IMAGE_VISION_MAX_EDGE` | `1024`                                     | Longest edge of the PNG copy sent to a declared vision model |
+| `CHAT_IMAGE_VISION_MAX_COUNT` | `4`                                       | Images attached to one turn |
+| `CHAT_IMAGE_VISION_MODELS` | *(empty — no model receives pixels)*        | Comma-separated chatbot model names allowed to receive image bytes |
 
 ## Roles, Cloneable Permission Groups & 3-Tier Token Quotas
 
@@ -262,9 +267,9 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 | Role              | Default Permissions & Behavior |
 |-------------------|--------------------------------|
-| `ROLE_ADMIN`      | All 12 `Permission` flags — full unrestricted access across all departments, users, groups, API keys, settings, and chat auditing |
-| `ROLE_DEPT_ADMIN` | `CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS` — scoped strictly to assigned department subtrees |
-| `ROLE_USER`       | `CHAT_USE` only — pure chat with assigned department chatbots; no RAG citations, no Deep Reasoning toggle, no advanced export/pin/rename tools, no admin routes |
+| `ROLE_ADMIN`      | Every `Permission` constant, including private-file, image and `ADMIN_MANAGE_ATTACHMENTS` |
+| `ROLE_DEPT_ADMIN` | `CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`, `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`, `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`. Department scope only. No `ADMIN_MANAGE_ATTACHMENTS`. |
+| `ROLE_USER`       | `CHAT_USE` only — pure chat with assigned department chatbots; no RAG citations, no Deep Reasoning toggle, no file or image upload, no admin routes |
 
 - **Cloneable & Custom Groups (`/admin/roles`, `RoleService`):** Built-in or custom `Role` entities can be cloned or created from scratch with any subset of `Permission` values. `UserService` projects granted permissions as `PERM_<NAME>` Spring Security authorities, and `User.hasPermission(Permission)` checks effective permissions across assigned roles.
 - **3-Tier Token Quotas (`TokenQuotaService`):** Enforces daily and monthly `inputTokens + outputTokens` limits before sync/streaming turns (`QuotaExceededException` -> HTTP `429`), resolving `User override (-1 = unlimited) -> max(Group limits) -> Global AppSetting (/admin/settings)`.
@@ -275,6 +280,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 - **SSE Streaming (`POST /api/chat/stream`):** Uses short database transactions (`ChatService.prepareStreamingTurn` and `finalizeStreamingTurn`) around reactive `LlmService.streamChat` (`Flux<String>`), emitting `meta`, `citations`, `token`, and `done` SSE events. Aborting from the browser (`AbortController`) disposes the upstream LLM stream and persists any partial response.
 - **Local Disk Document Storage (`./data`):** `DocumentStorageService` streams uploaded files into `data/documents/<uuid>/<safeFilename>` while computing SHA-256 and preventing path traversal. `data/` is git-ignored and volume-mounted in `deploy/docker/app/docker-compose.yml`.
+- **Private images:** PNG and JPEG stay under `data/chat-attachments` and out of `vector_store`. `CHAT_ATTACH_FILE` never implies PNG or JPEG. Header width, height and pixel count are rejected before decode. OCR uses the local Tika OCR lane. Pixels reach the model only with `CHAT_USE_IMAGE_VISION` and a model listed in `CHAT_IMAGE_VISION_MODELS`. Thumbnail and OCR routes are owner-scoped: `GET /api/chat/attachments/{id}/thumbnail` and `GET /api/chat/attachments/{id}/ocr`.
 - **Document processing** — Flyway V10 separates leased jobs from published document state. The shared Tika worker takes one ready item per instance in priority order. Preserve token checks on batch writes and atomic publication. Scope edits update live metadata immediately. Native file scanning via internal clamd requires explicit RAG_CLAMD_ENABLED=true and is disabled by default. Keep the optional Compose overlay offline. Catalog recovery and manual enrichment use low-priority jobs.
 
 - **Hierarchical Departments (`parent_id`):** `Department` supports multi-level parent/child trees (`Department.parent`). `DepartmentHierarchyUtil.expandWithDescendants` grants users and `ROLE_DEPT_ADMIN` accounts in a parent department (e.g. `IT`) automatic access to chatbots and RAG documents of all descendant sub-departments (e.g. `Helpdesk`, `Network`) while preventing cycles and upward leakage.
@@ -310,6 +316,9 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /api/chat/sessions/search   | Search session titles & message contents |
 | GET    | /api/chat/session/{id}/export | Download conversation as UTF-8 Markdown |
 | DELETE | /api/chat/session/{id}      | Delete session + messages (ownership-checked) |
+| GET    | /api/chat/attachments/{id}/download | Owner download. Images require `CHAT_DOWNLOAD_IMAGE`; other files require `CHAT_DOWNLOAD_ATTACHMENT` |
+| GET    | /api/chat/attachments/{id}/thumbnail | Owner PNG thumbnail when `CHAT_VIEW_IMAGE_THUMBNAIL` is granted |
+| GET    | /api/chat/attachments/{id}/ocr | Owner OCR text when `CHAT_VIEW_OCR_TEXT` is granted |
 
 ### Admin Panel (`ROLE_ADMIN` for all; `ROLE_DEPT_ADMIN` for dashboard, chatbots, and documents)
 | Method | Path                            | Description |

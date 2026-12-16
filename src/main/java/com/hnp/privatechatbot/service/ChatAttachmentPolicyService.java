@@ -41,16 +41,30 @@ public class ChatAttachmentPolicyService {
 
     public Policy resolve(User user) {
         boolean download = user != null && user.hasPermission(Permission.CHAT_DOWNLOAD_ATTACHMENT);
-        if (user == null || user.getRoles() == null || !user.hasPermission(Permission.CHAT_ATTACH_FILE)) {
+        boolean attachImage = user != null && user.hasPermission(Permission.CHAT_ATTACH_IMAGE);
+        boolean downloadImage = user != null && user.hasPermission(Permission.CHAT_DOWNLOAD_IMAGE);
+        boolean thumbnail = user != null && user.hasPermission(Permission.CHAT_VIEW_IMAGE_THUMBNAIL);
+        boolean viewOcr = user != null && user.hasPermission(Permission.CHAT_VIEW_OCR_TEXT);
+        boolean useOcr = user != null && user.hasPermission(Permission.CHAT_USE_IMAGE_OCR);
+        boolean useVision = user != null && user.hasPermission(Permission.CHAT_USE_IMAGE_VISION);
+        boolean attachFile = user != null && user.hasPermission(Permission.CHAT_ATTACH_FILE);
+        if (user == null || user.getRoles() == null || (!attachFile && !attachImage)) {
             return new Policy(false, download, 0, EnumSet.noneOf(AttachmentFormat.class),
-                    maxFilesPerMessage, maxFilesPerSession, maxStoragePerUser, draftTtlHours);
+                    maxFilesPerMessage, maxFilesPerSession, maxStoragePerUser, draftTtlHours,
+                    false, downloadImage, thumbnail, viewOcr, useOcr, useVision);
         }
         long chosen = 0;
         boolean ceiling = false;
         Set<AttachmentFormat> formats = EnumSet.noneOf(AttachmentFormat.class);
-        boolean unrestrictedFormats = false;
+        boolean allDocuments = false;
+        boolean allImages = false;
         for (Role role : user.getRoles()) {
-            if (role == null || !role.getEffectivePermissions().contains(Permission.CHAT_ATTACH_FILE)) {
+            if (role == null) {
+                continue;
+            }
+            boolean files = role.getEffectivePermissions().contains(Permission.CHAT_ATTACH_FILE);
+            boolean images = role.getEffectivePermissions().contains(Permission.CHAT_ATTACH_IMAGE);
+            if (!files && !images) {
                 continue;
             }
             Long cap = role.getAttachmentMaxBytes();
@@ -61,25 +75,45 @@ public class ChatAttachmentPolicyService {
             } else {
                 chosen = Math.max(chosen, defaultMaxBytes);
             }
-            if (role.getAttachmentFormats() == null || role.getAttachmentFormats().isEmpty()) {
-                unrestrictedFormats = true;
+            Set<AttachmentFormat> stored = role.getAttachmentFormats();
+            if (stored == null || stored.isEmpty()) {
+                allDocuments |= files;
+                allImages |= images;
             } else {
-                formats.addAll(role.getAttachmentFormats());
+                for (AttachmentFormat format : stored) {
+                    if (format == null) {
+                        continue;
+                    }
+                    if (format.isImage() && images) {
+                        formats.add(format);
+                    } else if (!format.isImage() && files) {
+                        formats.add(format);
+                    }
+                }
             }
         }
-        if (unrestrictedFormats) {
-            formats = EnumSet.allOf(AttachmentFormat.class);
+        if (allDocuments) {
+            formats.addAll(AttachmentFormat.documents());
+        }
+        if (allImages) {
+            formats.add(AttachmentFormat.PNG);
+            formats.add(AttachmentFormat.JPEG);
         }
         long maxBytes = ceiling ? hardMaxBytes : Math.min(hardMaxBytes, chosen == 0 ? defaultMaxBytes : chosen);
-        return new Policy(true, download, maxBytes, formats,
-                maxFilesPerMessage, maxFilesPerSession, maxStoragePerUser, draftTtlHours);
+        return new Policy(!formats.isEmpty(), download, maxBytes, formats,
+                maxFilesPerMessage, maxFilesPerSession, maxStoragePerUser, draftTtlHours,
+                attachImage && (formats.contains(AttachmentFormat.PNG) || formats.contains(AttachmentFormat.JPEG)),
+                downloadImage, thumbnail, viewOcr, useOcr, useVision);
     }
 
     public long getHardMaxBytes() {
         return hardMaxBytes;
     }
 
-    /** Effective upload rules for the signed-in user. */
+    /**
+     * Effective upload rules for the signed-in user.
+     * Document download and image download stay separate, as do thumbnail, OCR and vision.
+     */
     public record Policy(
             boolean canUpload,
             boolean canDownload,
@@ -88,6 +122,12 @@ public class ChatAttachmentPolicyService {
             int maxFilesPerMessage,
             int maxFilesPerSession,
             long maxStoragePerUser,
-            int draftTtlHours) {
+            int draftTtlHours,
+            boolean canAttachImage,
+            boolean canDownloadImage,
+            boolean canViewThumbnail,
+            boolean canViewOcr,
+            boolean canUseOcr,
+            boolean canUseVision) {
     }
 }

@@ -58,7 +58,23 @@
             name.textContent = file.name;
             name.dir = 'auto';
             chip.append(name, document.createTextNode(statusText(file)));
-            if (options.canDownload && file.id && !file.busy) {
+            const image = file.format === 'PNG' || file.format === 'JPEG';
+            if (image && options.canViewThumbnail && file.id && !file.busy) {
+                const thumb = document.createElement('img');
+                thumb.src = '/api/chat/attachments/' + encodeURIComponent(file.id) + '/thumbnail';
+                thumb.alt = '';
+                thumb.width = 40;
+                thumb.height = 40;
+                chip.append(thumb);
+            }
+            if (image && options.canViewOcr && file.id && file.state === 'READY' && !file.busy) {
+                const ocr = document.createElement('a');
+                ocr.href = '/api/chat/attachments/' + encodeURIComponent(file.id) + '/ocr';
+                ocr.textContent = 'متن';
+                chip.append(ocr);
+            }
+            const allowDownload = image ? options.canDownloadImage : options.canDownload;
+            if (allowDownload && file.id && !file.busy) {
                 const link = document.createElement('a');
                 link.href = '/api/chat/attachments/' + encodeURIComponent(file.id) + '/download';
                 link.textContent = 'دانلود';
@@ -122,6 +138,7 @@
                 if (!res.ok) throw new Error(payload.errorMessage || 'بارگذاری فایل رد شد');
                 placeholder.id = payload.id;
                 placeholder.name = payload.name;
+                placeholder.format = payload.format;
                 placeholder.state = payload.state;
                 placeholder.busy = false;
                 placeholder.bound = false;
@@ -142,7 +159,7 @@
         const payload = await res.json();
         const busy = files.filter(file => file.busy && !file.id);
         files = busy.concat((payload.files || []).map(file => ({
-            id: file.id, name: file.name, state: file.state, bound: !!file.bound, busy: false
+            id: file.id, name: file.name, format: file.format, state: file.state, bound: !!file.bound, busy: false
         })));
         render();
         watch();

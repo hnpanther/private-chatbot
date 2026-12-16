@@ -399,6 +399,9 @@
     const canDownloadVisual  = /*[[${canDownloadVisual != null ? canDownloadVisual : false}]]*/ false;
     const canAttachFile      = /*[[${canAttachFile != null ? canAttachFile : false}]]*/ false;
     const canDownloadAttachment = /*[[${canDownloadAttachment != null ? canDownloadAttachment : false}]]*/ false;
+    const canDownloadImage    = /*[[${canDownloadImage != null ? canDownloadImage : false}]]*/ false;
+    const canViewImageThumbnail = /*[[${canViewImageThumbnail != null ? canViewImageThumbnail : false}]]*/ false;
+    const canViewOcrText      = /*[[${canViewOcrText != null ? canViewOcrText : false}]]*/ false;
     const attachmentMaxBytes = /*[[${attachmentMaxBytes != null ? attachmentMaxBytes : 0}]]*/ 0;
     const attachmentMaxFiles = /*[[${attachmentMaxFiles != null ? attachmentMaxFiles : 0}]]*/ 0;
     const attachmentExtensions = /*[[${attachmentExtensions != null ? attachmentExtensions : new java.util.ArrayList()}]]*/ [];
@@ -1071,6 +1074,9 @@
             csrfHeader,
             canAttach: canAttachFile,
             canDownload: canDownloadAttachment,
+            canDownloadImage: canDownloadImage,
+            canViewThumbnail: canViewImageThumbnail,
+            canViewOcr: canViewOcrText,
             maxBytes: attachmentMaxBytes,
             maxFiles: attachmentMaxFiles,
             extensions: attachmentExtensions

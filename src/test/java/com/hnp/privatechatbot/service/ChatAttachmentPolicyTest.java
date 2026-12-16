@@ -49,7 +49,8 @@ class ChatAttachmentPolicyTest {
         user.setRoles(Set.of(dept));
         var policy = policies.resolve(user);
         assertThat(policy.canUpload()).isTrue();
-        assertThat(policy.formats()).contains(AttachmentFormat.PDF, AttachmentFormat.XLSX);
+        assertThat(policy.formats()).contains(AttachmentFormat.PDF, AttachmentFormat.XLSX,
+                AttachmentFormat.PNG, AttachmentFormat.JPEG);
         assertThat(policy.maxBytes()).isEqualTo(2_000_000);
 
         assertThat(ChatFileInspector.inspect("note.txt", new ByteArrayInputStream("سلام".getBytes(StandardCharsets.UTF_8))))
@@ -65,6 +66,36 @@ class ChatAttachmentPolicyTest {
                 .isEqualTo(AttachmentFormat.DOCX);
         assertThatThrownBy(() -> ChatFileInspector.inspect("note.docx", new ByteArrayInputStream(officeZip(true))))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void documentPermissionDoesNotGrantImages() {
+        Role files = custom(EnumSet.of(Permission.CHAT_ATTACH_FILE), EnumSet.noneOf(AttachmentFormat.class), null);
+        User documents = new User();
+        documents.setRoles(Set.of(files));
+        var documentsOnly = policies.resolve(documents);
+        assertThat(documentsOnly.formats()).contains(AttachmentFormat.PDF, AttachmentFormat.XLSX)
+                .doesNotContain(AttachmentFormat.PNG, AttachmentFormat.JPEG);
+        assertThat(documentsOnly.canAttachImage()).isFalse();
+
+        Role images = custom(EnumSet.of(
+                Permission.CHAT_ATTACH_IMAGE,
+                Permission.CHAT_DOWNLOAD_IMAGE,
+                Permission.CHAT_VIEW_IMAGE_THUMBNAIL,
+                Permission.CHAT_VIEW_OCR_TEXT,
+                Permission.CHAT_USE_IMAGE_OCR,
+                Permission.CHAT_USE_IMAGE_VISION), EnumSet.noneOf(AttachmentFormat.class), null);
+        User pictures = new User();
+        pictures.setRoles(Set.of(images));
+        var picturesOnly = policies.resolve(pictures);
+        assertThat(picturesOnly.canUpload()).isTrue();
+        assertThat(picturesOnly.formats()).containsExactlyInAnyOrder(AttachmentFormat.PNG, AttachmentFormat.JPEG);
+        assertThat(picturesOnly.canDownload()).isFalse();
+        assertThat(picturesOnly.canDownloadImage()).isTrue();
+        assertThat(picturesOnly.canViewThumbnail()).isTrue();
+        assertThat(picturesOnly.canViewOcr()).isTrue();
+        assertThat(picturesOnly.canUseOcr()).isTrue();
+        assertThat(picturesOnly.canUseVision()).isTrue();
     }
 
     private static Role custom(Set<Permission> permissions, Set<AttachmentFormat> formats, Long maxBytes) {

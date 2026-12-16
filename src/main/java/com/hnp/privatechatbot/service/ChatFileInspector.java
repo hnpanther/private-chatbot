@@ -27,7 +27,7 @@ public final class ChatFileInspector {
     public static AttachmentFormat inspect(String filename, InputStream raw) throws IOException {
         AttachmentFormat declared = AttachmentFormat.fromExtension(extension(filename));
         if (declared == null) {
-            throw new IllegalArgumentException("این پسوند مجاز نیست. فرمت‌های قابل قبول: txt، md، csv، pdf، docx، pptx، xlsx");
+            throw new IllegalArgumentException("این پسوند مجاز نیست. فرمت‌های قابل قبول: txt، md، csv، pdf، docx، pptx، xlsx، png، jpg");
         }
         BufferedInputStream in = new BufferedInputStream(raw);
         in.mark(PDF_PROBE + 8);
@@ -37,7 +37,24 @@ public final class ChatFileInspector {
             case PDF -> inspectPdf(in, head);
             case DOCX, PPTX, XLSX -> inspectOffice(in, head, declared);
             case TXT, MARKDOWN, CSV -> inspectText(in, head, declared);
+            case PNG -> inspectPng(head);
+            case JPEG -> inspectJpeg(head);
         };
+    }
+
+    private static AttachmentFormat inspectPng(byte[] head) {
+        byte[] signature = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        if (!startsWith(head, signature)) {
+            throw new IllegalArgumentException("محتوای فایل با تصویر PNG هم‌خوان نیست");
+        }
+        return AttachmentFormat.PNG;
+    }
+
+    private static AttachmentFormat inspectJpeg(byte[] head) {
+        if (head.length < 3 || (head[0] & 0xFF) != 0xFF || (head[1] & 0xFF) != 0xD8 || (head[2] & 0xFF) != 0xFF) {
+            throw new IllegalArgumentException("محتوای فایل با تصویر JPEG هم‌خوان نیست");
+        }
+        return AttachmentFormat.JPEG;
     }
 
     private static AttachmentFormat inspectPdf(InputStream in, byte[] head) throws IOException {

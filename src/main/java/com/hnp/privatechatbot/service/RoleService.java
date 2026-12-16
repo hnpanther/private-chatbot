@@ -173,27 +173,55 @@ public class RoleService {
                 || set.contains(Permission.CHAT_COPY_CODE)
                 || set.contains(Permission.CHAT_DOWNLOAD_VISUAL)
                 || set.contains(Permission.CHAT_ATTACH_FILE)
-                || set.contains(Permission.CHAT_DOWNLOAD_ATTACHMENT)) {
+                || set.contains(Permission.CHAT_DOWNLOAD_ATTACHMENT)
+                || set.contains(Permission.CHAT_ATTACH_IMAGE)
+                || set.contains(Permission.CHAT_VIEW_IMAGE_THUMBNAIL)
+                || set.contains(Permission.CHAT_DOWNLOAD_IMAGE)
+                || set.contains(Permission.CHAT_VIEW_OCR_TEXT)
+                || set.contains(Permission.CHAT_USE_IMAGE_OCR)
+                || set.contains(Permission.CHAT_USE_IMAGE_VISION)) {
             set.add(Permission.CHAT_USE);
         }
         return set;
     }
 
-    /** Stores an explicit format list only when the group is allowed to attach files. */
+    /**
+     * Stores document formats for the file permission and PNG/JPEG for the image permission.
+     * An empty submitted list means every kind that permission allows.
+     */
     private static void applyAttachmentPolicy(Role role,
                                               Set<Permission> permissions,
                                               Long maxBytes,
                                               Collection<AttachmentFormat> formats) {
         role.setAttachmentMaxBytes(maxBytes);
-        if (permissions == null || !permissions.contains(Permission.CHAT_ATTACH_FILE)) {
+        boolean files = permissions != null && permissions.contains(Permission.CHAT_ATTACH_FILE);
+        boolean images = permissions != null && permissions.contains(Permission.CHAT_ATTACH_IMAGE);
+        if (!files && !images) {
             role.setAttachmentFormats(new HashSet<>());
             return;
         }
+        Set<AttachmentFormat> chosen = new HashSet<>();
         if (formats == null || formats.isEmpty()) {
-            role.setAttachmentFormats(new HashSet<>(java.util.EnumSet.allOf(AttachmentFormat.class)));
-            return;
+            if (files) {
+                chosen.addAll(AttachmentFormat.documents());
+            }
+            if (images) {
+                chosen.add(AttachmentFormat.PNG);
+                chosen.add(AttachmentFormat.JPEG);
+            }
+        } else {
+            for (AttachmentFormat format : formats) {
+                if (format == null) {
+                    continue;
+                }
+                if (format.isImage() && images) {
+                    chosen.add(format);
+                } else if (!format.isImage() && files) {
+                    chosen.add(format);
+                }
+            }
         }
-        role.setAttachmentFormats(new HashSet<>(formats));
+        role.setAttachmentFormats(chosen);
     }
 
     /** Megabytes from the admin form. Null follows the application default and -1 uses the hard ceiling. */

@@ -37,6 +37,10 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
 
     List<ChatAttachment> findByOwnerAndIdIn(User owner, Collection<String> ids);
 
+    /** Model name stored on the chatbot that owns this file. Blank when the row is gone. */
+    @Query("select a.chatBot.llmModel from ChatAttachment a where a.id = :id")
+    Optional<String> findChatBotModel(@Param("id") String id);
+
     List<ChatAttachment> findByStateOrderByCreatedAtAsc(AttachmentState state);
 
     List<ChatAttachment> findBySession(ChatSession session);

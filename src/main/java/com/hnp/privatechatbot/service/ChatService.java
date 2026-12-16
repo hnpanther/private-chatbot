@@ -9,6 +9,7 @@ import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
 import com.hnp.privatechatbot.util.ShamsiDateUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.content.Media;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -255,8 +256,11 @@ public class ChatService {
         List<RagCitationDto> privateCitations = opened.privateCitations();
         String answer;
         List<RagCitationDto> citations;
+        List<Media> images = visionImages(user, chatBot, sessionId, attachmentIds);
         if (rag != null) {
-            answer = llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride);
+            answer = images.isEmpty()
+                    ? llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride)
+                    : llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride, images);
             citations = new java.util.ArrayList<>(rag.citations() == null ? List.of() : rag.citations());
             if (!privateCitations.isEmpty()) {
                 citations.addAll(0, privateCitations);
@@ -627,6 +631,15 @@ public class ChatService {
             return new OpenedEvidence(selection.directAnswer(), rag, selection.citations());
         }
         return new OpenedEvidence(materializeSections(chatBot, selection), rag, selection.citations());
+    }
+
+    /** Empty unless this user may send images and the chatbot model is on the vision allowlist. */
+    private List<Media> visionImages(User user, ChatBot bot, Long sessionId, List<String> attachmentIds) {
+        if (chatAttachmentService == null) {
+            return List.of();
+        }
+        List<Media> loaded = chatAttachmentService.visionMedia(user, bot, sessionId, attachmentIds);
+        return loaded == null ? List.of() : loaded;
     }
 
     /** Organizational search stays on for ordinary turns. Attachments-only never widens into it. */

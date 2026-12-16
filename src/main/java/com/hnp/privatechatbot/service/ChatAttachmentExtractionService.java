@@ -185,6 +185,9 @@ public class ChatAttachmentExtractionService {
             log.warn("Private file {} could not be read: {}", id, cause.getMessage());
             mark(id, AttachmentState.FAILED, null, "استخراج متن این فایل ممکن نشد");
             return Outcome.DONE;
+        } catch (OcrDisabled e) {
+            mark(id, AttachmentState.FAILED, null, ChatImageText.OCR_DISABLED);
+            return Outcome.DONE;
         } catch (RuntimeException e) {
             log.warn("Private file {} could not be read: {}", id, e.getMessage());
             mark(id, AttachmentState.FAILED, null, "استخراج متن این فایل ممکن نشد");
@@ -193,6 +196,9 @@ public class ChatAttachmentExtractionService {
     }
 
     private String read(Snapshot row) throws IOException, InterruptedException {
+        if (row.format() != null && row.format().isImage()) {
+            return readImage(row);
+        }
         if (row.format() == AttachmentFormat.CSV || row.format() == AttachmentFormat.XLSX) {
             try (InputStream in = storage.openStream(row.storageKey())) {
                 TabularTable.TableScan scan = TabularTable.scan(in, row.format().getExtension(), maxScanRows, maxScanRows);
@@ -229,6 +235,30 @@ public class ChatAttachmentExtractionService {
             Thread.currentThread().interrupt();
             throw new TikaClient.Unavailable("extraction interrupted", e);
         }
+    }
+
+    /**
+     * Images use the OCR lane only. A disabled OCR service fails the row.
+     * An empty region stays as a readable notice so the turn can continue.
+     */
+    private String readImage(Snapshot row) throws IOException, InterruptedException {
+        if (!tikaOcrEnabled) {
+            throw new OcrDisabled();
+        }
+        try {
+            TikaReading ocr = tikaClient.read(
+                    TikaClient.Lane.OCR, "ocr-only",
+                    () -> openUnchecked(row.storageKey()),
+                    row.sizeBytes(), row.format().getMediaType(), row.format().getExtension(), maxCharacters);
+            return limit(PersianTextNormalizer.normalize(ChatImageText.compose(ocr)));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TikaClient.Unavailable("extraction interrupted", e);
+        }
+    }
+
+    /** OCR was turned off. The worker must not leave the image queued. */
+    private static final class OcrDisabled extends RuntimeException {
     }
 
     private String pdfText(Snapshot row, String textLayer) throws IOException, InterruptedException {

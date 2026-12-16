@@ -15,6 +15,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.content.Media;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.ollama.OllamaChatModel;
 import org.springframework.ai.ollama.api.OllamaApi;
@@ -204,6 +205,19 @@ public class LlmService {
                               String userMessage,
                               RagRetrievalResult rag,
                               Boolean thinkingOverride) {
+        return chatWithRag(chatBot, history, userMessage, rag, thinkingOverride, List.of());
+    }
+
+    /**
+     * Same as {@link #chatWithRag(ChatBot, List, String, RagRetrievalResult, Boolean)}.
+     * {@code images} are attached only when the caller already checked the vision permission and the model allowlist.
+     */
+    public String chatWithRag(ChatBot chatBot,
+                              List<ChatMessage> history,
+                              String userMessage,
+                              RagRetrievalResult rag,
+                              Boolean thinkingOverride,
+                              List<Media> images) {
         log.debug("chatWithRag(): chatbotId={}, provider={}, historySize={}, ragEnabled={}",
                 chatBot.getId(), chatBot.getLlmProvider(), history.size(), chatBot.isRagEnabled());
 
@@ -218,7 +232,7 @@ public class LlmService {
         if (rag != null && rag.directAnswer() != null) return rag.directAnswer();
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
-        List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext, allowThinking);
+        List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext, allowThinking, images);
         ChatClient client = resolveChatClient(chatBot);
 
         try {
@@ -263,10 +277,23 @@ public class LlmService {
                                    String userMessage,
                                    RagRetrievalResult rag,
                                    Boolean thinkingOverride) {
+        return streamChat(chatBot, history, userMessage, rag, thinkingOverride, List.of());
+    }
+
+    /**
+     * Same as {@link #streamChat(ChatBot, List, String, RagRetrievalResult, Boolean)}.
+     * Image parts are added only for a declared vision model.
+     */
+    public Flux<String> streamChat(ChatBot chatBot,
+                                   List<ChatMessage> history,
+                                   String userMessage,
+                                   RagRetrievalResult rag,
+                                   Boolean thinkingOverride,
+                                   List<Media> images) {
         if (rag != null && rag.directAnswer() != null) return Flux.just(rag.directAnswer());
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
-        List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext, allowThinking);
+        List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext, allowThinking, images);
         ChatClient client = resolveChatClient(chatBot);
 
         log.debug("streamChat(): chatbotId={}, provider={}, allowThinking={}, ragCitations={}",
@@ -740,7 +767,8 @@ public class LlmService {
                                         List<ChatMessage> history,
                                         String userMessage,
                                         String ragContext,
-                                        boolean allowThinking) {
+                                        boolean allowThinking,
+                                        List<Media> images) {
         List<Message> messages = new ArrayList<>();
 
         List<String> systemSections = new ArrayList<>(3);
@@ -797,7 +825,11 @@ public class LlmService {
         }
         messages.addAll(sanitizedHistory);
 
-        messages.add(new UserMessage(userMessage));
+        if (images == null || images.isEmpty()) {
+            messages.add(new UserMessage(userMessage));
+        } else {
+            messages.add(UserMessage.builder().text(userMessage).media(images).build());
+        }
         return messages;
     }
 
