@@ -26,6 +26,15 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
     List<ChatAttachment> findByOwnerAndSessionAndStateInOrderByCreatedAtAsc(
             User owner, ChatSession session, Collection<AttachmentState> states);
 
+    @Query("""
+            select a from ChatAttachment a
+            where a.owner = :owner and a.session.id = :sessionId and a.state in :states
+            order by a.createdAt asc
+            """)
+    List<ChatAttachment> findReadyInSession(@Param("owner") User owner,
+                                            @Param("sessionId") Long sessionId,
+                                            @Param("states") Collection<AttachmentState> states);
+
     List<ChatAttachment> findByOwnerAndIdIn(User owner, Collection<String> ids);
 
     List<ChatAttachment> findByStateOrderByCreatedAtAsc(AttachmentState state);

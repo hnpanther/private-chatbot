@@ -7,8 +7,9 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** The model sees extracted file text. The chat bubble does not. */
+/** The model sees extracted file text. The chat bubble does not. Oversized text is refused. */
 class ChatAttachmentPromptTest {
 
     @Test
@@ -18,54 +19,51 @@ class ChatAttachmentPromptTest {
 
         String prompt = ChatAttachmentService.renderForModel(List.of(ready, failed), 20_000);
 
-        assertThat(prompt).contains("[file: people.xlsx]").contains("علی").contains("مریم");
-        assertThat(prompt).doesNotContain("broken.pdf").doesNotContain("secret");
+        assertThat(prompt).contains("untrusted evidence")
+                .contains("name=\"people.xlsx\"")
+                .contains("علی")
+                .contains("مریم");
+        assertThat(prompt).doesNotContain("broken.pdf").doesNotContain("secret").doesNotContain("[truncated]");
         assertThat(ChatService.modelMessage("چند نفر؟", prompt)).contains("User question:\nچند نفر؟");
     }
 
     @Test
-    void fitExtract_dropsNumericCellsWhenTheSheetExceedsTheWindow() {
-        String row = "فعال 4928 ابراهیم صادقی 09171688703 5379731910\n";
-        String sheet = "[file: people.xlsx]\n" + row.repeat(4_000);
-
-        String fitted = ChatAttachmentService.fitExtract(sheet, "چند آقا و چند خانم؟", 64_000);
-
-        assertThat(fitted).contains("ابراهیم صادقی").contains("Numeric cells were omitted");
-        assertThat(fitted).doesNotContain("09171688703");
-        assertThat(fitted.length()).isLessThan(sheet.length());
-    }
-
-    @Test
-    void fitExtract_keepsComputedTableCounts() {
-        String profile = """
-                آمار جدول
-                تعداد ردیف داده: 3948
-                شمارش «وضعیت»: فعال=3940؛ مرخصی پزشکی=8
-
-                فعال نام
-                """ + "x".repeat(200_000);
-
-        String fitted = ChatAttachmentService.fitExtract(profile, "چند آقا؟", 64_000);
-        assertThat(fitted).contains("تعداد ردیف داده: 3948").contains("3940");
-    }
-
-    @Test
-    void fitExtract_keepsNumbersWhenTheQuestionContainsOne() {
-        String sheet = "علی 09120000000\n".repeat(8_000);
+    void fitExtract_keepsDigitsWhenTheTextFits() {
+        String sheet = "آمار جدول\nتعداد ردیف داده: 12\n\nعلی 09120000000";
 
         String fitted = ChatAttachmentService.fitExtract(sheet, "شماره 09120000000 مال کیست؟", 64_000);
 
-        assertThat(fitted).contains("09120000000");
+        assertThat(fitted).isEqualTo(sheet);
     }
 
     @Test
-    void renderForModel_truncatesPastTheBudget() {
+    void fitExtract_refusesTextThatDoesNotFitTheWindow() {
+        String sheet = "x".repeat(130_000);
+
+        assertThatThrownBy(() -> ChatAttachmentService.fitExtract(sheet, "چند نفر؟", 64_000))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("بریده نمی‌شود");
+    }
+
+    @Test
+    void renderForModel_refusesTextPastTheDirectCap() {
         ChatAttachment ready = file("sheet.csv", AttachmentState.READY, "x".repeat(5_000));
 
-        String prompt = ChatAttachmentService.renderForModel(List.of(ready), 1_200);
+        assertThatThrownBy(() -> ChatAttachmentService.renderForModel(List.of(ready), 1_200))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("بریده نمی‌شود");
+    }
 
-        assertThat(prompt).contains("[truncated]");
-        assertThat(prompt.length()).isLessThan(1_400);
+    @Test
+    void room_usesTheSmallerOfTheWindowAndTheDirectCap() {
+        int besideQuestion = PromptBudget.room(64_000, 0, Integer.MAX_VALUE);
+        int withHistoryAndCap = PromptBudget.room(64_000, 30_000, 200_000);
+
+        assertThat(besideQuestion).isEqualTo(119_000);
+        assertThat(withHistoryAndCap).isEqualTo(89_000);
+        PromptBudget.require("x".repeat(89_000), 89_000);
+        assertThatThrownBy(() -> PromptBudget.require("x".repeat(89_001), 89_000))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static ChatAttachment file(String name, AttachmentState state, String text) {

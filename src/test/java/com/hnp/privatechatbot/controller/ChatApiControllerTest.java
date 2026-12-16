@@ -3,6 +3,7 @@ package com.hnp.privatechatbot.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hnp.privatechatbot.config.DataInitializer;
 import com.hnp.privatechatbot.dto.ChatRequest;
+import com.hnp.privatechatbot.dto.ReplyFile;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatService;
@@ -66,7 +67,7 @@ class ChatApiControllerTest {
     @WithMockUser(username = "alice")
     void sendMessage_authenticated_returns200WithAnswer() throws Exception {
         when(userService.findByUsername("alice")).thenReturn(mockUser);
-        when(chatService.sendMessage(any(), eq(1L), isNull(), eq("Hello")))
+        when(chatService.sendMessage(any(), eq(1L), isNull(), eq("Hello"), any(), any(), any(), any(), anyBoolean()))
                 .thenReturn(new ChatService.ChatResult(10L, "Hello", "Hi there!"));
 
         ChatRequest req = new ChatRequest();
@@ -86,7 +87,7 @@ class ChatApiControllerTest {
     @WithMockUser(username = "alice")
     void sendMessage_serviceThrowsSecurityException_returns403() throws Exception {
         when(userService.findByUsername("alice")).thenReturn(mockUser);
-        when(chatService.sendMessage(any(), anyLong(), any(), anyString()))
+        when(chatService.sendMessage(any(), anyLong(), any(), anyString(), any(), any(), any(), any(), anyBoolean()))
                 .thenThrow(new SecurityException("Access denied"));
 
         ChatRequest req = new ChatRequest();
@@ -104,7 +105,7 @@ class ChatApiControllerTest {
     @WithMockUser(username = "alice")
     void sendMessage_serviceThrowsRuntimeException_returns500() throws Exception {
         when(userService.findByUsername("alice")).thenReturn(mockUser);
-        when(chatService.sendMessage(any(), anyLong(), any(), anyString()))
+        when(chatService.sendMessage(any(), anyLong(), any(), anyString(), any(), any(), any(), any(), anyBoolean()))
                 .thenThrow(new RuntimeException("LLM error"));
 
         ChatRequest req = new ChatRequest();
@@ -180,6 +181,25 @@ class ChatApiControllerTest {
     @Test
     void deleteSession_unauthenticated_redirectsToLogin() throws Exception {
         mockMvc.perform(delete("/api/chat/session/100"))
+                .andExpect(status().is3xxRedirection());
+    }
+
+    @Test
+    @WithMockUser(username = "alice")
+    void exportReply_returnsTheFileChosenByTheServer() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(mockUser);
+        when(chatService.exportReply(mockUser, 8L, "pdf", null))
+                .thenReturn(new ReplyFile(new byte[] {'%', 'P', 'D', 'F'}, "reply-8.pdf", "application/pdf"));
+
+        mockMvc.perform(get("/api/chat/message/8/export").param("format", "pdf"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("reply-8.pdf")))
+                .andExpect(content().contentType("application/pdf"));
+    }
+
+    @Test
+    void exportReply_unauthenticated_redirectsToLogin() throws Exception {
+        mockMvc.perform(get("/api/chat/message/8/export").param("format", "pdf"))
                 .andExpect(status().is3xxRedirection());
     }
 }

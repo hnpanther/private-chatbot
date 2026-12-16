@@ -2,6 +2,7 @@ package com.hnp.privatechatbot.service;
 
 import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.dto.ReplyBlock;
+import com.hnp.privatechatbot.dto.ReplyFile;
 import com.hnp.privatechatbot.entity.*;
 import com.hnp.privatechatbot.repository.*;
 import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
@@ -45,10 +46,22 @@ public class ChatService {
     private DepartmentRepository departmentRepository;
     private TokenQuotaService tokenQuotaService;
     private ChatAttachmentService chatAttachmentService;
+    private AttachmentRetrievalService attachmentRetrievalService;
+    private ReplyExportService replyExportService;
 
     @Autowired(required = false)
     public void setChatAttachmentService(ChatAttachmentService chatAttachmentService) {
         this.chatAttachmentService = chatAttachmentService;
+    }
+
+    @Autowired(required = false)
+    public void setAttachmentRetrievalService(AttachmentRetrievalService attachmentRetrievalService) {
+        this.attachmentRetrievalService = attachmentRetrievalService;
+    }
+
+    @Autowired(required = false)
+    public void setReplyExportService(ReplyExportService replyExportService) {
+        this.replyExportService = replyExportService;
     }
 
     @Autowired(required = false)
@@ -191,7 +204,23 @@ public class ChatService {
                                   String userMessage,
                                   Boolean thinkingOverride,
                                   String attachmentContext) {
-        String modelMessage = modelMessage(userMessage, attachmentContext);
+        return sendMessage(user, chatbotId, sessionId, userMessage, thinkingOverride,
+                attachmentContext, null, null, false);
+    }
+
+    /**
+     * Same turn as {@link #sendMessage(User, Long, Long, String, Boolean, String)}.
+     * When the file text does not fit, private passages are retrieved instead of cutting it.
+     */
+    public ChatResult sendMessage(User user,
+                                  Long chatbotId,
+                                  Long sessionId,
+                                  String userMessage,
+                                  Boolean thinkingOverride,
+                                  String attachmentContext,
+                                  List<String> attachmentIds,
+                                  String retrievalMode,
+                                  boolean oversized) {
         log.info("sendMessage: user={}, chatbotId={}, sessionId={}, messageLength={}, attachmentChars={}",
                 user.getUsername(), chatbotId, sessionId, userMessage.length(),
                 attachmentContext == null ? 0 : attachmentContext.length());
@@ -213,17 +242,23 @@ public class ChatService {
         Boolean allowedThinkingOverride = canToggleThinking(user) ? thinkingOverride : null;
 
         long llmStart = System.currentTimeMillis();
-        LlmService.RagRetrievalResult rag = LlmService.RagRetrievalResult.withFiles(
-                llmService.retrieveRag(chatBot, history, userMessage), attachmentContext);
+        OpenedEvidence opened = openEvidence(user, chatBot, sessionId, history, userMessage,
+                attachmentContext, attachmentIds, retrievalMode, oversized);
+        String prompt = modelMessage(userMessage, opened.text());
+        LlmService.RagRetrievalResult rag = opened.rag();
+        List<RagCitationDto> privateCitations = opened.privateCitations();
         String answer;
         List<RagCitationDto> citations;
         if (rag != null) {
-            answer = llmService.chatWithRag(chatBot, history, modelMessage, rag, allowedThinkingOverride);
-            citations = rag.citations();
+            answer = llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride);
+            citations = new java.util.ArrayList<>(rag.citations() == null ? List.of() : rag.citations());
+            if (!privateCitations.isEmpty()) {
+                citations.addAll(0, privateCitations);
+            }
         } else {
             // Fallback branch when LlmService is a plain unit-test mock with only chat(...) stubbed
-            answer = llmService.chat(chatBot, history, modelMessage);
-            citations = Collections.emptyList();
+            answer = llmService.chat(chatBot, history, prompt);
+            citations = new java.util.ArrayList<>(privateCitations);
         }
         String safeAnswer = answer != null ? answer : "";
         log.info("LLM responded: chatbotId={}, sessionId={}, user={}, latencyMs={}, answerLength={}",
@@ -244,7 +279,7 @@ public class ChatService {
             if ("New conversation".equals(session.getTitle())) {
                 session.setTitle(truncate(userMessage, 60));
             }
-            persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, modelMessage, rag));
+            persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, prompt, rag));
             List<RagCitationDto> visible = visibleCitations(user, citations);
             return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
         });
@@ -401,6 +436,28 @@ public class ChatService {
                 .toList();
     }
 
+    /**
+     * Builds an Excel workbook or a Persian PDF from one saved assistant message.
+     * The caller receives bytes only. No generated file is stored, and the model is not called again.
+     */
+    @Transactional(readOnly = true)
+    public ReplyFile exportReply(User user, Long messageId, String format, Integer blockIndex) {
+        ChatMessage message = messageRepository.findOwnedByUser(messageId, user)
+                .orElseThrow(() -> new IllegalArgumentException("پاسخ پیدا نشد"));
+        if (message.getRole() != ChatMessage.Role.ASSISTANT) {
+            throw new IllegalArgumentException("فقط پاسخ ذخیره‌شده قابل دریافت است");
+        }
+        String visible = message.getDisplayContent();
+        if (visible == null || visible.isBlank() || "پاسخ نهایی از مدل دریافت نشد.".equals(visible)) {
+            throw new IllegalArgumentException("این پاسخ کامل نیست و قابل دریافت نیست");
+        }
+        if (replyExportService == null) {
+            throw new IllegalStateException("Reply export is not available");
+        }
+        String blocks = RichReply.displayBlocks(message.getSession().getChatBot(), message);
+        return replyExportService.render(message.getId(), format, blockIndex, visible, blocks);
+    }
+
     /** Exports an entire conversation session into a clean, RTL-friendly Markdown transcript. */
     @Transactional(readOnly = true)
     public String exportSessionMarkdown(Long sessionId, User user, ShamsiDateUtil shamsi) {
@@ -426,7 +483,7 @@ public class ChatService {
             md.append(roleHeader).append(time).append("\n\n");
             md.append(msg.getDisplayContent() != null ? msg.getDisplayContent() : "").append("\n\n");
 
-            List<RagCitationDto> citations = visibleCitations(user, RagCitationDto.fromJson(msg.getRagSources()));
+            List<RagCitationDto> citations = presentCitations(user, msg.getRagSources());
             if (!citations.isEmpty()) {
                 md.append("> **منابع بازیابی‌شده (RAG):** ");
                 for (int i = 0; i < citations.size(); i++) {
@@ -511,6 +568,116 @@ public class ChatService {
                     user.getUsername(), chatBot.getId(), chatBot.getDepartment().getName());
             throw new SecurityException("Access denied to chatbot: " + chatBot.getId());
         }
+    }
+
+    /** File text that fits, or private passages when it does not. The model message is built from {@code text}. */
+    public record OpenedEvidence(String text, LlmService.RagRetrievalResult rag, List<RagCitationDto> privateCitations) {}
+
+    /**
+     * Keeps a short file inline. A file that does not fit is read from the private corpus.
+     * Organizational retrieval is omitted only for attachments-only mode.
+     */
+    public OpenedEvidence openEvidence(User user, ChatBot chatBot, Long sessionId, List<ChatMessage> history,
+                                       String question, String inline, List<String> attachmentIds,
+                                       String retrievalMode, boolean oversized) {
+        boolean filesPresent = oversized
+                || (inline != null && !inline.isBlank())
+                || (attachmentIds != null && !attachmentIds.isEmpty());
+        boolean org = useOrganizationalRag(chatBot, retrievalMode, filesPresent);
+        LlmService.RagRetrievalResult rag = org
+                ? LlmService.RagRetrievalResult.withFiles(llmService.retrieveRag(chatBot, history, question), inline)
+                : LlmService.RagRetrievalResult.empty();
+        AttachmentTooLargeException tooBig = oversized
+                ? new AttachmentTooLargeException(inline == null ? 0 : inline.length(), 0)
+                : null;
+        if (tooBig == null && chatAttachmentService != null) {
+            try {
+                chatAttachmentService.requireTurnFits(inline, history, question, rag == null ? null : rag.contextText());
+            } catch (AttachmentTooLargeException ex) {
+                tooBig = ex;
+            }
+        }
+        if (tooBig == null) {
+            return new OpenedEvidence(inline, rag, List.of());
+        }
+        if (attachmentRetrievalService == null) {
+            throw tooBig;
+        }
+        var selection = attachmentRetrievalService.retrieve(user, sessionId, chatBot.getId(), attachmentIds,
+                RetrievalMode.parse(retrievalMode), question, retrievalQuery(question, history),
+                attachmentRetrievalService.room(question, history, rag == null ? null : rag.contextText()));
+        boolean orgEmpty = rag == null || rag.contextText() == null || rag.contextText().isBlank();
+        if (selection.directAnswer() != null && orgEmpty) {
+            return new OpenedEvidence("", new LlmService.RagRetrievalResult("", selection.citations(), selection.directAnswer()),
+                    List.of());
+        }
+        if (selection.directAnswer() != null) {
+            return new OpenedEvidence(selection.directAnswer(), rag, selection.citations());
+        }
+        return new OpenedEvidence(materializeSections(chatBot, selection), rag, selection.citations());
+    }
+
+    /** Organizational search stays on for ordinary turns. Attachments-only never widens into it. */
+    private static boolean useOrganizationalRag(ChatBot bot, String mode, boolean filesPresent) {
+        RetrievalMode parsed = RetrievalMode.parse(mode);
+        if (!filesPresent && parsed != RetrievalMode.COMBINED) {
+            return bot.isRagEnabled();
+        }
+        return parsed.organizational(bot.isRagEnabled());
+    }
+
+    /** The current question decides identity and summaries. A few earlier user turns add keywords. */
+    private static String retrievalQuery(String question, List<ChatMessage> history) {
+        StringBuilder query = new StringBuilder(question == null ? "" : question);
+        if (history == null) {
+            return query.toString();
+        }
+        int added = 0;
+        for (int i = history.size() - 1; i >= 0 && added < 3; i--) {
+            ChatMessage message = history.get(i);
+            if (message.getRole() == ChatMessage.Role.USER && message.getContent() != null && !message.getContent().isBlank()) {
+                query.append(' ').append(message.getContent());
+                added++;
+            }
+        }
+        return query.toString();
+    }
+
+    /** One model call per section. A failed section is named and does not discard the others. */
+    private String materializeSections(ChatBot bot, AttachmentRanking.Selection selection) {
+        if (selection.batches() == null || selection.batches().isEmpty()) {
+            return selection.evidence();
+        }
+        StringBuilder out = new StringBuilder();
+        int section = 1;
+        for (String batch : selection.batches()) {
+            try {
+                String part = llmService.chatWithRag(bot, List.of(),
+                        "Summarize only this private section in the user's language. "
+                                + "Do not add facts that are not written here.\n\n" + batch,
+                        LlmService.RagRetrievalResult.empty(), false);
+                if (part != null && !part.isBlank()) {
+                    out.append(part.strip()).append("\n\n");
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Private section {} could not be summarized", section);
+                out.append("بخش ").append(section).append(" خلاصه نشد.\n\n");
+            }
+            section++;
+        }
+        if (selection.coverage() != null && !selection.coverage().isBlank()) {
+            out.append(selection.coverage());
+        }
+        return out.toString().strip();
+    }
+
+    /** Saved citations, with private previews removed once their file is gone. */
+    public List<RagCitationDto> presentCitations(User user, String storedJson) {
+        List<RagCitationDto> stored = RagCitationDto.fromJson(storedJson);
+        if (chatAttachmentService != null) {
+            stored = chatAttachmentService.availableCitations(user, stored, false);
+        }
+        return visibleCitations(user, stored);
     }
 
     /** Enforce current privileges for every transport, including previously saved answers. */

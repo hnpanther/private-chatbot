@@ -49,6 +49,12 @@ public class ChatAttachmentExtractionService {
     private final TikaWorkQueue tikaQueue;
     private final TransactionTemplate transactions;
     private final AtomicBoolean retryScheduled = new AtomicBoolean(false);
+    private AttachmentCorpus corpus;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCorpus(AttachmentCorpus corpus) {
+        this.corpus = corpus;
+    }
 
     @Value("${app.tika.enabled:true}")
     private boolean tikaEnabled = true;
@@ -161,6 +167,9 @@ public class ChatAttachmentExtractionService {
                 return Outcome.DONE;
             }
             mark(id, AttachmentState.READY, text, null);
+            if (corpus != null) {
+                corpus.reindex(id);
+            }
             return Outcome.DONE;
         } catch (UncheckedIOException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();

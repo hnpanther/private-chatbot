@@ -18,6 +18,7 @@ import java.util.EnumSet;
  * @param semanticScore highest cosine similarity among selected chunks at this location
  * @param methods    retrieval paths for this citation, omitted for legacy replies and non-admins
  * @param documentId database ID of the {@code KnowledgeDocument} if uploaded in-app, or null for external chunks
+ * @param attachmentId private file id when the passage came from a chat attachment, otherwise null
  */
 public record RagCitationDto(
         String source,
@@ -26,7 +27,8 @@ public record RagCitationDto(
         Long documentId,
         @JsonInclude(JsonInclude.Include.NON_EMPTY) Set<Method> methods,
         @JsonInclude(JsonInclude.Include.NON_NULL) Double semanticScore,
-        @JsonInclude(JsonInclude.Include.NON_NULL) Diagnostics diagnostics
+        @JsonInclude(JsonInclude.Include.NON_NULL) Diagnostics diagnostics,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String attachmentId
 ) {
     /** Retrieval provenance describes evidence supplied to the model, not claims it generated. */
     public enum Method { SEMANTIC, KEYWORD, EXACT, METADATA }
@@ -39,12 +41,18 @@ public record RagCitationDto(
     /** Existing semantic callers do not require a query trace. */
     public RagCitationDto(String source, String location, String snippet, Long documentId,
                           Set<Method> methods, Double semanticScore) {
-        this(source, location, snippet, documentId, methods, semanticScore, null);
+        this(source, location, snippet, documentId, methods, semanticScore, null, null);
+    }
+
+    /** A passage from one private file. The id is how later views hide a deleted file. */
+    public static RagCitationDto attachment(String source, String location, String snippet, String attachmentId,
+                                            Set<Method> methods, Double semanticScore) {
+        return new RagCitationDto(source, location, snippet, null, methods, semanticScore, null, attachmentId);
     }
 
     /** Attach a single administrator-facing trace to the first citation. */
     public RagCitationDto withDiagnostics(Diagnostics trace) {
-        return new RagCitationDto(source, location, snippet, documentId, methods, semanticScore, trace);
+        return new RagCitationDto(source, location, snippet, documentId, methods, semanticScore, trace, attachmentId);
     }
 
     /** Legacy JSON has no provenance. Never infer a method for those replies. */
@@ -71,7 +79,7 @@ public record RagCitationDto(
         combined.addAll(other.methods);
         boolean higher = other.semanticScore != null && (semanticScore == null || other.semanticScore > semanticScore);
         return new RagCitationDto(source, location, higher ? other.snippet : snippet, documentId,
-                combined, higher ? other.semanticScore : semanticScore);
+                combined, higher ? other.semanticScore : semanticScore, diagnostics, attachmentId);
     }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();

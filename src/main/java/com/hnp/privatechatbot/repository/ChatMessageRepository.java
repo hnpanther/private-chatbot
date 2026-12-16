@@ -9,9 +9,23 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 /** Data access for {@link ChatMessage} entities. */
 public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
+
+    /**
+     * One message that belongs to the authenticated user.
+     * Session, owner and chatbot are loaded here because the view session is closed after the transaction.
+     */
+    @Query("""
+            SELECT m FROM ChatMessage m
+            JOIN FETCH m.session s
+            JOIN FETCH s.user
+            JOIN FETCH s.chatBot
+            WHERE m.id = :id AND s.user = :user
+            """)
+    Optional<ChatMessage> findOwnedByUser(@Param("id") Long id, @Param("user") User user);
 
     /** All messages in a session in chronological order — used when rendering the chat view. */
     List<ChatMessage> findBySessionOrderByCreatedAtAsc(ChatSession session);

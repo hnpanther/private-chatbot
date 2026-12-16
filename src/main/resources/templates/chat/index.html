@@ -265,7 +265,8 @@
                 <div th:if="${messages != null}">
                     <div th:each="msg, mStat : ${messages}"
                          th:class="${msg.role.name() == 'USER'} ? 'turn-row user' : 'turn-row ai'"
-                         th:data-msg-role="${msg.role.name()}">
+                         th:data-msg-role="${msg.role.name()}"
+                         th:data-message-id="${msg.id}">
 
                         <div th:class="${msg.role.name() == 'USER'} ? 'turn-avatar user' : 'turn-avatar ai'">
                             <i th:class="${msg.role.name() == 'USER' ? 'bi bi-person' : (selectedBot.icon ?: 'bi bi-robot')}"></i>
@@ -336,9 +337,14 @@
                                 <span id="thinkingToggleLabel"
                                       th:text="${selectedBot.thinkingEnabled ? 'استدلال عمیق: روشن' : 'پاسخ سریع (بدون استدلال)'}"></span>
                             </button>
-                            <span th:if="${canAttachFile}" style="font-size:0.72rem;color:var(--text-muted);">
-                                متن فایل همراه سؤال برای مدل فرستاده می‌شود.
-                            </span>
+                            <label th:if="${canAttachFile}" class="retrieval-mode" for="retrievalMode">
+                                <span>منبع</span>
+                                <select id="retrievalMode">
+                                    <option value="AUTO">خودکار</option>
+                                    <option value="ATTACHMENTS_ONLY">فقط پیوست‌ها</option>
+                                    <option value="COMBINED">پیوست و اسناد سازمان</option>
+                                </select>
+                            </label>
                             <span style="font-size:0.72rem;color:var(--text-muted);" class="desktop-only">
                                 <kbd class="kbd-badge">Enter</kbd> ارسال • <kbd class="kbd-badge">Shift+Enter</kbd> خط جدید
                             </span>
@@ -719,7 +725,8 @@
                     sessionId: currentSessionId,
                     message: messageText,
                     thinkingEnabled: canToggleThinking ? thinkingEnabledState : null,
-                    attachmentIds: window.PcbAttachments ? window.PcbAttachments.claimIds() : []
+                    attachmentIds: window.PcbAttachments ? window.PcbAttachments.claimIds() : [],
+                    retrievalMode: document.getElementById('retrievalMode')?.value || 'AUTO'
                 }),
                 signal: activeAbortCtrl.signal
             });
@@ -802,6 +809,40 @@
         }
     }
 
+    /** PDF for the whole saved answer, and one workbook link for each validated table. */
+    function mountReplyExports(row, blocks) {
+        if (!row || row.getAttribute('data-msg-role') !== 'ASSISTANT') return;
+        const id = row.dataset.messageId;
+        const meta = row.querySelector('.turn-meta');
+        if (!id || !meta || meta.querySelector('.reply-export')) return;
+        const pdf = document.createElement('a');
+        pdf.className = 'turn-action-btn reply-export';
+        pdf.href = '/api/chat/message/' + encodeURIComponent(id) + '/export?format=pdf';
+        pdf.title = 'دریافت PDF';
+        pdf.innerHTML = '<i class="bi bi-file-earmark-pdf"></i><span>PDF</span>';
+        meta.append(pdf);
+        (blocks || []).forEach((block, index) => {
+            if (!block || block.type !== 'table') return;
+            const link = document.createElement('a');
+            link.className = 'turn-action-btn reply-export';
+            link.href = '/api/chat/message/' + encodeURIComponent(id) + '/export?format=xlsx&block=' + index;
+            link.title = 'دریافت اکسل';
+            link.innerHTML = '<i class="bi bi-file-earmark-spreadsheet"></i><span>اکسل</span>';
+            meta.append(link);
+        });
+    }
+
+    function savedReplyBlocks(row) {
+        const raw = row.querySelector('.turn-bubble')?.getAttribute('data-blocks');
+        if (!raw || raw === 'null') return [];
+        try {
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
     function markSessionHasFile(sessionId) {
         const line = document.querySelector(`[data-session-row="${sessionId}"] .session-title-line`);
         if (!line || line.querySelector('.session-file-mark')) return;
@@ -871,6 +912,10 @@
                 setStreamingUiState(true);
             }
             if (payload.delta) onDelta(payload.delta);
+        } else if (eventName === 'done' && payload.messageId) {
+            // Export stays hidden until the answer is committed. A cancelled stream never reaches here.
+            assistantUi.row.dataset.messageId = String(payload.messageId);
+            mountReplyExports(assistantUi.row, assistantUi.blocks || []);
         } else if (eventName === 'error') {
             onError(payload.errorMessage || 'خطای ناشناخته');
         }
@@ -1007,6 +1052,9 @@
         // Hydrate server-rendered Markdown & RAG citation bars
         document.querySelectorAll('.turn-bubble[data-role="ASSISTANT"]').forEach((bubble) => {
             window.RichReply.restore(bubble);
+        });
+        document.querySelectorAll('.turn-row.ai[data-message-id]').forEach((row) => {
+            mountReplyExports(row, savedReplyBlocks(row));
         });
         document.querySelectorAll('[data-citations-json]').forEach((bar) => {
             try {

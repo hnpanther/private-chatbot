@@ -7,6 +7,7 @@ import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.service.AttachmentTooLargeException;
 import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.ChatCapacity;
 import com.hnp.privatechatbot.service.ChatStream;
@@ -53,6 +54,7 @@ import java.util.concurrent.Executors;
  *   <li>{@code PATCH /api/chat/session/{id}/pin} — Pins or unpins a conversation</li>
  *   <li>{@code GET /api/chat/sessions/search} — Searches conversation titles and message history</li>
  *   <li>{@code GET /api/chat/session/{id}/export} — Exports a conversation as a UTF-8 Markdown file</li>
+ *   <li>{@code GET /api/chat/message/{id}/export} — Downloads one saved reply as PDF or one table as XLSX</li>
  *   <li>{@code DELETE /api/chat/session/{id}} — Deletes a conversation and its messages</li>
  * </ul>
  */
@@ -111,15 +113,17 @@ public class ChatApiController {
             }
             chatAttachmentService.assertSendable(user, request.getChatbotId(), request.getSessionId(),
                     request.getAttachmentIds());
-            String files = attachmentContext(user, request.getSessionId(), request.getAttachmentIds(),
-                    request.getMessage());
-            ChatService.ChatResult result = files.isBlank()
-                    ? (request.getThinkingEnabled() == null
-                        ? chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(), request.getMessage())
-                        : chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
-                                request.getMessage(), request.getThinkingEnabled()))
-                    : chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
-                            request.getMessage(), request.getThinkingEnabled(), files);
+            String files = "";
+            boolean oversized = false;
+            try {
+                files = attachmentContext(user, request.getSessionId(), request.getAttachmentIds(),
+                        request.getMessage());
+            } catch (AttachmentTooLargeException ex) {
+                oversized = true;
+            }
+            ChatService.ChatResult result = chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
+                    request.getMessage(), request.getThinkingEnabled(), files, request.getAttachmentIds(),
+                    request.getRetrievalMode(), oversized);
             chatAttachmentService.bindToSession(user, result.sessionId(), request.getAttachmentIds());
 
             log.info("Chat response: user={}, sessionId={}, answerLength={}",
@@ -182,8 +186,16 @@ public class ChatApiController {
                 chatAttachmentService.bindToSession(user, turn.sessionId(), request.getAttachmentIds());
             }
             // Include this turn's files and files already bound to the session, including a regenerate.
-            String files = attachmentContext(user, turn.sessionId(),
-                    regenerate ? List.of() : request.getAttachmentIds(), request.getMessage());
+            String files = "";
+            boolean oversized = false;
+            try {
+                files = attachmentContext(user, turn.sessionId(),
+                        regenerate ? List.of() : request.getAttachmentIds(), request.getMessage());
+            } catch (AttachmentTooLargeException ex) {
+                oversized = true;
+            }
+            String streamFiles = files;
+            boolean streamOversized = oversized;
             if (request.getSessionId() == null && !reservation.bind(turn.sessionId())) {
                 return busyResponse();
             }
@@ -197,7 +209,9 @@ public class ChatApiController {
                     ? request.getThinkingEnabled() : null;
             streamExecutor.execute(() -> {
                 try (reservation) {
-                    writeStream(emitter, stop, user, turn, thinking, files);
+                    writeStream(emitter, stop, user, turn, thinking, streamFiles,
+                            regenerate ? List.of() : request.getAttachmentIds(),
+                            request.getRetrievalMode(), streamOversized);
                 } catch (Exception ex) {
                     log.error("Streaming turn failed for session {}", turn.sessionId(), ex);
                     sendSseEvent(emitter, "error", Map.of("errorMessage", "ذخیره یا دریافت پاسخ با خطا روبه‌رو شد."));
@@ -243,16 +257,28 @@ public class ChatApiController {
      * the stream cancels upstream even when a write fails before the next token.
      */
     private void writeStream(SseEmitter emitter, Sinks.Empty<Void> stop, User user,
-                             ChatService.PreparedTurn turn, Boolean thinking, String attachmentContext) {
+                             ChatService.PreparedTurn turn, Boolean thinking, String attachmentContext,
+                             List<String> attachmentIds, String retrievalMode, boolean oversized) {
         if (!sendSseEvent(emitter, "meta", Map.of("sessionId", turn.sessionId(),
                 "sessionTitle", turn.sessionTitle() == null ? "" : turn.sessionTitle()))) {
             return;
         }
 
-        String modelMessage = ChatService.modelMessage(turn.userMessage(), attachmentContext);
-        var rag = LlmService.RagRetrievalResult.withFiles(
-                llmService.retrieveRag(turn.chatBot(), turn.history(), turn.userMessage()), attachmentContext);
-        List<RagCitationDto> citations = rag == null ? List.of() : rag.citations();
+        ChatService.OpenedEvidence opened;
+        try {
+            opened = chatService.openEvidence(user, turn.chatBot(), turn.sessionId(), turn.history(),
+                    turn.userMessage(), attachmentContext, attachmentIds, retrievalMode, oversized);
+        } catch (IllegalArgumentException ex) {
+            sendSseEvent(emitter, "error", Map.of("errorMessage", ex.getMessage()));
+            return;
+        }
+        String modelMessage = ChatService.modelMessage(turn.userMessage(), opened.text());
+        var rag = opened.rag();
+        List<RagCitationDto> citations = new java.util.ArrayList<>(
+                rag == null || rag.citations() == null ? List.of() : rag.citations());
+        if (opened.privateCitations() != null && !opened.privateCitations().isEmpty()) {
+            citations.addAll(0, opened.privateCitations());
+        }
         var visible = ChatService.visibleCitations(user, citations);
         if (!visible.isEmpty() && !sendSseEvent(emitter, "citations", Map.of("citations", visible))) {
             return;
@@ -392,6 +418,34 @@ public class ChatApiController {
             @AuthenticationPrincipal UserDetails principal) {
         User user = userService.findByUsername(principal.getUsername());
         return ResponseEntity.ok(chatService.searchSessions(user, chatbotId, q, shamsiDateUtil));
+    }
+
+    /**
+     * Downloads one saved assistant reply. {@code format} is {@code pdf} or {@code xlsx}.
+     * {@code block} selects one validated table when a reply contains more than one.
+     */
+    @GetMapping("/message/{messageId}/export")
+    public ResponseEntity<byte[]> exportReply(@PathVariable Long messageId,
+                                              @RequestParam String format,
+                                              @RequestParam(required = false) Integer block,
+                                              @AuthenticationPrincipal UserDetails principal) {
+        User user = userService.findByUsername(principal.getUsername());
+        try {
+            var file = chatService.exportReply(user, messageId, format, block);
+            ContentDisposition disposition = ContentDisposition.attachment()
+                    .filename(file.filename(), StandardCharsets.UTF_8)
+                    .build();
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .contentType(MediaType.parseMediaType(file.mediaType()))
+                    .body(file.bytes());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest()
+                    .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     /** Exports a conversation session as a downloadable UTF-8 Markdown file. */

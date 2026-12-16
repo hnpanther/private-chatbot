@@ -82,7 +82,7 @@ public class ChatController {
             var displayBlocks = new HashMap<Long, String>();
             var displayCitations = new HashMap<Long, String>();
             for (var message : messages) {
-                var visible = ChatService.visibleCitations(user, RagCitationDto.fromJson(message.getRagSources()));
+                var visible = chatService.presentCitations(user, message.getRagSources());
                 if (!visible.isEmpty()) displayCitations.put(message.getId(), RagCitationDto.toJson(visible));
                 displayBlocks.put(message.getId(), RichReply.displayBlocks(activeSession.getChatBot(), message));
             }

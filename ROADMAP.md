@@ -12,11 +12,11 @@
 | **Phase 2** | In-App Document Upload, Disk Storage (`data/`), Apache Tika Extraction & Scoped RAG | **Completed** | Upload documents onto git-ignored `data/` disk storage, extract Persian/English text & OCR via two-lane Apache Tika 4.1, normalize/chunk/embed into pgVector, and assign each file to specific chatbots |
 | **Phase 3** | Advanced Enterprise Chat Workspace & Scoped Admin | **Completed** | Grounded RAG source citations, regenerate controls, session search/rename/pinning/Markdown export, `ROLE_DEPT_ADMIN` enforcement, and token usage analytics |
 | **Phase 4** | Complete UI/UX Overhaul (Beyond Bootstrap) | **Completed** | Replaced Bootstrap CSS/JS across all templates with a bespoke, 100% offline Persian RTL Enterprise Design System (`Ctrl+K` quick switcher, custom scrollable dialogs, GFM tables, offline syntax highlighting, `dir="auto"`) |
-| **Phase 5** | Private attachments and short-document chat | **Planned** | Upload, protect and reuse files in one conversation |
-| **Phase 6** | Session retrieval and large documents | **Planned** | Search private and organizational sources with explicit scope |
+| **Phase 5** | Private attachments and short-document chat | **5.1 and 5.2 delivered** | Upload, protect and reuse files in one conversation |
+| **Phase 6** | Session retrieval and large documents | **6.1 delivered** | Search private and organizational sources with explicit scope |
 | **Phase 7** | Verified spreadsheet analysis | **Planned** | Calculate on full datasets and preserve reproducible results |
 | **Phase 8** | Images, OCR and vision | **Planned** | Interpret scans and images through approved internal services |
-| **Phase 9** | Chat-generated files | **Planned** | Export XLSX and Persian PDF reports, then evaluate DOCX and PPTX |
+| **Phase 9** | Chat-generated files | **9.1 delivered** | Export XLSX and Persian PDF from a saved reply. Calculated reports and later formats remain planned |
 
 ---
 
@@ -148,6 +148,8 @@ Phases 5–9 are proposals. The status table distinguishes them from delivered f
 
 **Acceptance.** Upload two files before a session exists, send through both transports, refresh and ask a follow-up without re-uploading. Verify retry, cancellation, duplicate submission, mismatched type, quota exhaustion and a second user's attempted access. Ordinary text chat continues when Tika is unavailable.
 
+**Delivered.** `PromptBudget` measures one budget for every attachment on the turn. The room is the smaller of `app.chat.attachment.prompt-chars` and the context window minus the question, history and retrieved passages. The window keeps the existing reserve for system text, output and a safety margin. Text that does not fit is rejected with a clear message and is never cut down or stripped of numeric cells. Sync chat throws before the model call, so a failed first send leaves the draft retryable. Streaming emits an error after retrieval and does not call the model. File text is wrapped as untrusted evidence: it cannot change instructions, grant tools or choose a destination. The saved bubble stays the user's words. A workbook of about 190,000 characters does not fit the default 64,000-token window and is refused whole until Phase 6 can retrieve it in parts.
+
 ## Phase 6 — Session retrieval and large documents
 
 ### 6.1. Search scope and evidence
@@ -165,6 +167,8 @@ Phases 5–9 are proposals. The status table distinguishes them from delivered f
 - Return private references with attachment ID, revision, location and a minimal excerpt. Label private and organizational sources separately. Apply existing organizational citation rules and keep retrieval methods and semantic scores exclusive to `ROLE_ADMIN`. Recheck access on history, exports and downloads. Hide unavailable private previews after deletion.
 
 **Acceptance.** Two users upload identical filenames with different values. A second session owned by the same user must also remain isolated. Test exact lookup, cross-file comparisons, follow-ups, long summaries, disabled RAG, embedding failure, revoked access, and a file deleted during retrieval.
+
+**Delivered.** Passages live in `attachment_chunks`, not in `vector_store`. A file that fits the turn is still sent whole. A file that does not fit is retrieved: exact identifier matches, keyword matches, and on PostgreSQL a pgVector score that is dropped when the embedding provider fails. The similarity floor applies only to semantic hits. Search loads rows only after the owner and the allowed attachment ids are known. Attachments-only mode does not add other session files or organizational evidence. Automatic and combined modes keep organizational retrieval when the chatbot allows it, and combined mode explains the conflict when that retrieval is off. Summaries walk sections in order, at most eight model batches, and name the sections that were not summarized. Citations are labeled `پیوست:` and store the file id so a deleted file loses its preview in history, export and the audit view. The composer offers the three modes. Phase 7 is still required for verified totals over every spreadsheet row.
 
 ## Phase 7 — Verified spreadsheet analysis
 
@@ -239,6 +243,8 @@ Support two entry points. A user can select **Download Excel** on a saved table 
 Consider DOCX for editable narratives and PPTX for slide summaries only after XLSX and PDF meet the release criteria. Reuse the same authorization, report specification, snapshot, rendering queue, delivery and cleanup contracts. Evaluate each format with Persian typography and offline compatibility fixtures.
 
 **Acceptance.** Export a saved table while the model is unavailable. Reopen XLSX and PDF and compare totals. Test formula-like strings, mixed RTL/LTR labels, long tables, a failed renderer, repeated clicks, cancellation, regeneration, service restart, revoked permissions and expired download links. Never expose a partial file.
+
+**Delivered.** `GET /api/chat/message/{id}/export?format=pdf` and `format=xlsx&block={index}` render from the saved assistant message. The owner check runs in the read transaction. There is no second model call and no stored generated file, so repeated downloads are idempotent. The chat page adds the buttons to saved replies and, after a successful SSE `done` event, to the reply that just finished. A cancelled stream does not receive the buttons. Workbooks use Apache POI: one right-to-left sheet, a frozen header, an autofilter, phone numbers and long codes as text, and formula-looking strings stored as text. The workbook is reopened in memory before the bytes are returned. PDFs use PDFBox and ICU shaping with the vendored `Vazirmatn-Regular.ttf` (the OFL text already sits beside the variable face). Pages are A4, right-aligned, numbered, and capped at 40; a longer reply is refused instead of clipped. Chart and diagram source is omitted. Still planned inside later 9.1 hardening, not in this delivery: a background job, an expiry card, in-chat intent detection, and rasterized charts. Phase 9.2 and 9.3 are unchanged.
 
 ---
 

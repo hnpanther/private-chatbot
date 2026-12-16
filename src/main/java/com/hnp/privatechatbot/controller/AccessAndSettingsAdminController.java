@@ -167,7 +167,7 @@ public class AccessAndSettingsAdminController {
         if (authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
             for (ChatMessage message : inspectedMessages) {
-                var sources = RagCitationDto.fromJson(message.getRagSources());
+                var sources = attachments.availableCitations(null, RagCitationDto.fromJson(message.getRagSources()), true);
                 if (!sources.isEmpty()) evidence.put(message.getId(), sources);
             }
         }

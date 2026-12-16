@@ -1666,6 +1666,23 @@ body.workspace-body {
     box-shadow: 0 0 0 3px var(--brand-soft);
 }
 
+.retrieval-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--text-muted);
+    font-size: 0.74rem;
+}
+
+.retrieval-mode select {
+    border: 1px solid var(--border-default);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border-radius: 99px;
+    padding: 0.12rem 0.55rem;
+    font: inherit;
+}
+
 .composer-toolbar {
     display: flex;
     flex-wrap: wrap;

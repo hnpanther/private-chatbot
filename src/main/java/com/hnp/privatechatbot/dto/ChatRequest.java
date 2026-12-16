@@ -30,4 +30,10 @@ public class ChatRequest {
 
     /** Private file ids claimed by this turn. Empty for an ordinary text message. */
     private List<String> attachmentIds;
+
+    /**
+     * {@code AUTO}, {@code ATTACHMENTS_ONLY} or {@code COMBINED}.
+     * Blank keeps the automatic mode.
+     */
+    private String retrievalMode;
 }
