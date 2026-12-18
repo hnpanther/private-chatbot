@@ -34,6 +34,16 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
             """)
     List<KnowledgeDocument> findVisibleForDepartments(@Param("departments") Collection<Department> departments);
 
+    /** Documents assigned to any of the specified chatbots (for delegated per-chatbot RAG managers). */
+    @Query("""
+            SELECT DISTINCT kd FROM KnowledgeDocument kd
+            JOIN kd.assignedChatBots cb
+            WHERE kd.globalScope = false
+              AND cb.id IN :chatbotIds
+            ORDER BY kd.createdAt DESC
+            """)
+    List<KnowledgeDocument> findVisibleForChatBotIds(@Param("chatbotIds") Collection<Long> chatbotIds);
+
     /** Documents awaiting background processing on application startup recovery. */
     List<KnowledgeDocument> findByStatusInOrderByCreatedAtAsc(Collection<KnowledgeDocument.Status> statuses);
 

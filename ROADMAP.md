@@ -17,6 +17,7 @@
 | **Phase 7** | Verified spreadsheet analysis | **7.1 delivered** | Calculate on full datasets and preserve reproducible results. DuckDB remains unevaluated |
 | **Phase 8** | Images, OCR and vision | **Delivered** | Interpret scans and images through approved internal services |
 | **Phase 9** | Chat-generated files | **9.1 and 9.2 delivered** | Export a saved reply, and build a workbook and PDF from one stored calculation. Later formats remain planned |
+| **Phase 10** | Scoped Chatbot Group Delegation & RAG Answer Quality (R0 + R1) | **Delivered** | Delegate per-chatbot RAG, safe operational settings, and chat audit to specific groups; golden RAG evaluation runner, SQL-scoped vector search, structured clause/IMS chunking, context headers, neighbor expansion, and strict grounding |
 
 ---
 

@@ -50,13 +50,13 @@
                     <span>محیط گفتگو</span>
                 </a>
                 <a class="topbar-link" th:href="@{/admin}"
-                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS')"
+                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')"
                    data-cmd-nav data-cmd-label="داشبورد مدیریت" data-cmd-sub="آمار سامانه و مصرف توکن" data-cmd-icon="bi bi-grid-1x2">
                     <i class="bi bi-sliders2"></i>
                     <span>پنل مدیریت</span>
                 </a>
                 <a class="topbar-link" th:href="@{/admin/documents}"
-                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS')"
+                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS','BOT_GRANT_MANAGE_RAG')"
                    data-cmd-nav data-cmd-label="پایگاه دانش و اسناد RAG" data-cmd-sub="بارگذاری فایل و استخراج با Apache Tika" data-cmd-icon="bi bi-file-earmark-richtext">
                     <i class="bi bi-database-up"></i>
                     <span>پایگاه دانش</span>
@@ -98,7 +98,7 @@
                         <span>محیط گفتگوها</span>
                     </a>
                     <a class="pcb-dropdown-item" th:href="@{/admin}"
-                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS')">
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')">
                         <i class="bi bi-grid-1x2"></i>
                         <span>پنل مدیریت</span>
                     </a>
@@ -143,7 +143,7 @@
     </a>
 
     <a th:href="@{/admin/documents}"
-       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS')"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS','BOT_GRANT_MANAGE_RAG')"
        th:classappend="${activeTab == 'documents'} ? 'active' : ''"
        class="admin-nav-item">
         <i class="bi bi-file-earmark-richtext"></i>
@@ -151,7 +151,7 @@
     </a>
 
     <a th:href="@{/admin/chatbots}"
-       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS')"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','BOT_GRANT_EDIT_SETTINGS')"
        th:classappend="${activeTab == 'chatbots'} ? 'active' : ''"
        class="admin-nav-item">
         <i class="bi bi-robot"></i>
@@ -191,7 +191,7 @@
     </a>
 
     <a th:href="@{/admin/chats}"
-       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_AUDIT_CHATS')"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_AUDIT_CHATS','BOT_GRANT_AUDIT_CHATS')"
        th:classappend="${activeTab == 'chats'} ? 'active' : ''"
        class="admin-nav-item">
         <i class="bi bi-eye"></i>

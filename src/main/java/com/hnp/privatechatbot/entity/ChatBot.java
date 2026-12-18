@@ -116,4 +116,20 @@ public class ChatBot {
      */
     @Column(name = "llm_max_tokens")
     private Integer llmMaxTokens;
+
+    /** Optional per-chatbot sampling temperature ({@code 0.0 .. 2.0}); {@code null} keeps model/server default. */
+    @Column(name = "llm_temperature")
+    private Double llmTemperature;
+
+    /** Optional per-chatbot nucleus sampling {@code top_p} ({@code 0.0 .. 1.0}); {@code null} keeps default. */
+    @Column(name = "llm_top_p")
+    private Double llmTopP;
+
+    /** Optional OpenAI-compatible/vLLM {@code frequency_penalty} ({@code -2.0 .. 2.0}); {@code null} keeps default. */
+    @Column(name = "llm_frequency_penalty")
+    private Double llmFrequencyPenalty;
+
+    /** Optional OpenAI-compatible/vLLM {@code presence_penalty} ({@code -2.0 .. 2.0}); {@code null} keeps default. */
+    @Column(name = "llm_presence_penalty")
+    private Double llmPresencePenalty;
 }

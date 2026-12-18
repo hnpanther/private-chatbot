@@ -50,12 +50,22 @@ public class DocumentAdminController {
         if (fullAdmin) {
             bots = adminService.getAllChatBots();
         } else {
-            var direct = actor != null && actor.getDepartments() != null
-                    ? actor.getDepartments()
-                    : Collections.<com.hnp.privatechatbot.entity.Department>emptySet();
-            var expanded = adminService.expandDepartmentsWithDescendants(direct);
-            bots = adminService.getChatBotsForDepartments(
-                    expanded != null && !expanded.isEmpty() ? expanded : direct);
+            List<ChatBot> fromService = documentService.listAuthorizedRagChatBots(actor, false);
+            boolean deptDocManager = actor == null
+                    || actor.hasRole("ROLE_DEPT_ADMIN")
+                    || actor.hasPermission(com.hnp.privatechatbot.entity.Permission.DEPT_MANAGE_DOCUMENTS);
+            if (fromService != null && !fromService.isEmpty()) {
+                bots = fromService;
+            } else if (deptDocManager) {
+                var direct = actor != null && actor.getDepartments() != null
+                        ? actor.getDepartments()
+                        : Collections.<com.hnp.privatechatbot.entity.Department>emptySet();
+                var expanded = adminService.expandDepartmentsWithDescendants(direct);
+                bots = adminService.getChatBotsForDepartments(
+                        expanded != null && !expanded.isEmpty() ? expanded : direct);
+            } else {
+                bots = Collections.emptyList();
+            }
         }
 
         long indexedCount = docs.stream()
@@ -216,6 +226,16 @@ public class DocumentAdminController {
         if (!canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
         int count = catalog.rebuild(true);
         redirect.addFlashAttribute("success", "تعداد شناسنامه‌های افزوده‌شده به صف " + count);
+        return "redirect:/admin/documents";
+    }
+
+    /** Queues all authorized native documents for low-priority structured re-chunking and re-embedding (Phase R1.2). */
+    @PostMapping("/reindex-all")
+    public String reindexAllDocuments(Authentication authentication, RedirectAttributes ra) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        int count = documentService.triggerReindexAll(actor, fullAdmin);
+        ra.addFlashAttribute("success", "تعداد " + count + " سند با اولویت پس‌زمینه برای چانک‌بندی ساختاریافته و امبدینگ مجدد در صف قرار گرفت.");
         return "redirect:/admin/documents";
     }
 

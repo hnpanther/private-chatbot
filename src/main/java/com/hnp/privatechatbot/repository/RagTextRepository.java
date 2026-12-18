@@ -69,6 +69,57 @@ public class RagTextRepository {
         return execute(sql, String.join(" | ", words), ids, limit, UnaryOperator.identity());
     }
 
+    /**
+     * Loads adjacent chunks by {@code document_id} and 0-based {@code chunk_index} values for
+     * same-section neighbor expansion (Phase R1.4).
+     */
+    @Transactional(readOnly = true)
+    public List<Document> findChunksByIndices(long documentId, java.util.Collection<Integer> chunkIndices) {
+        if (chunkIndices == null || chunkIndices.isEmpty()) return List.of();
+        List<Integer> sortedIndices = chunkIndices.stream()
+                .filter(java.util.Objects::nonNull)
+                .filter(idx -> idx >= 0)
+                .distinct()
+                .sorted()
+                .toList();
+        if (sortedIndices.isEmpty()) return List.of();
+
+        String placeholders = String.join(",", java.util.Collections.nCopies(sortedIndices.size(), "?"));
+        String sql = """
+                SELECT id, content, metadata FROM vector_store
+                WHERE metadata->>'document_id' = ?
+                  AND (metadata->>'chunk_index') ~ '^[0-9]+$'
+                  AND (metadata->>'chunk_index')::int IN (""" + placeholders + ") ORDER BY (metadata->>'chunk_index')::int";
+
+        return jdbc.query(connection -> {
+            var ps = connection.prepareStatement(sql);
+            ps.setQueryTimeout(5);
+            ps.setString(1, Long.toString(documentId));
+            for (int i = 0; i < sortedIndices.size(); i++) {
+                ps.setInt(2 + i, sortedIndices.get(i));
+            }
+            return ps;
+        }, rs -> {
+            List<Document> out = new ArrayList<>();
+            while (rs.next()) {
+                String text = rs.getString("content");
+                if (text == null || text.isBlank()) continue;
+                String raw = rs.getString("metadata");
+                try {
+                    Map<String, Object> metadata = raw == null ? Map.of() : JSON.readValue(raw, new TypeReference<>() {});
+                    out.add(Document.builder()
+                            .id(rs.getString("id"))
+                            .text(text)
+                            .metadata(metadata != null ? metadata : Map.of())
+                            .build());
+                } catch (JsonProcessingException e) {
+                    throw new SQLException("Invalid vector metadata", e);
+                }
+            }
+            return out;
+        });
+    }
+
     /** Bind text and identifiers separately from SQL and close the cursor at the result budget. */
     private List<Document> execute(String sql, String query, List<Long> ids, int limit,
                                    UnaryOperator<Document> authorizedPassage) {

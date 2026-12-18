@@ -73,6 +73,24 @@ public class DocumentJobRepository {
                 """,enrich ? "ENRICH" : "CATALOG",id) == 1;
     }
 
+    /**
+     * Queues a native document for low-priority background re-chunking and re-embedding (Phase R1.2 "Re-index all")
+     * without interrupting active/paused jobs or removing the currently published vectors until swap completion.
+     */
+    @Transactional
+    public boolean queueLowPriorityReindex(long id) {
+        lockDocument(id);
+        var states = db.queryForList("SELECT state FROM document_jobs WHERE document_id=? FOR UPDATE", String.class, id);
+        if (!states.isEmpty() && Set.of("RUNNING", "QUEUED", "PAUSED").contains(states.getFirst())) {
+            return false;
+        }
+        db.update("DELETE FROM document_jobs WHERE document_id=?", id);
+        return db.update("""
+                INSERT INTO document_jobs(document_id, kind, state, stage, priority)
+                VALUES (?, 'INDEX', 'QUEUED', 'WAITING', 0)
+                """, id) == 1;
+    }
+
     /** Complete the fenced attempt within the same transaction as the published data. */
     public void complete(Ticket ticket) {
         if (db.update("""

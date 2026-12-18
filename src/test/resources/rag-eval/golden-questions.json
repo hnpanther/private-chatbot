@@ -1,0 +1,380 @@
+[
+  {
+    "id": "Q-01",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "مبلغ تضمین شرکت در مناقصه TE-1403-101 چقدر است؟",
+    "expectedDocumentIds": [101],
+    "expectedPages": [2],
+    "referenceAnswer": "مبلغ تضمین شرکت در مناقصه TE-1403-101 معادل ۵۰۰٬۰۰۰٬۰۰۰ ریال به صورت ضمانت‌نامه بانکی یا سپرده نقدی است."
+  },
+  {
+    "id": "Q-02",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "آخرین مهلت تحویل پاکات مناقصه TE-1403-101 چه تاریخی است؟",
+    "expectedDocumentIds": [101],
+    "expectedPages": [1],
+    "referenceAnswer": "آخرین مهلت تحویل پاکات تا ساعت ۱۴:۰۰ روز ۱۴۰۳/۰۹/۲۵ است."
+  },
+  {
+    "id": "Q-03",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "کارفرمای مناقصه TE-1403-101 کدام واحد یا شرکت است؟",
+    "expectedDocumentIds": [101],
+    "expectedPages": [1],
+    "referenceAnswer": "کارفرمای مناقصه شرکت مجتمع صنعتی فولاد است."
+  },
+  {
+    "id": "Q-04",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "مدت اجرای پیمان در مناقصه TE-1403-102 چند ماه تعیین شده است؟",
+    "expectedDocumentIds": [102],
+    "expectedPages": [3],
+    "referenceAnswer": "مدت اجرای پیمان ۱۲ ماه شمسی از تاریخ ابلاغ قرارداد است."
+  },
+  {
+    "id": "Q-05",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "برآورد اولیه مناقصه TE-1403-102 چقدر اعلام شده است؟",
+    "expectedDocumentIds": [102],
+    "expectedPages": [1],
+    "referenceAnswer": "برآورد اولیه مناقصه ۴۸٬۰۰۰٬۰۰۰٬۰۰۰ ریال است."
+  },
+  {
+    "id": "Q-06",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "محل گشایش پاکات مناقصه TE-1403-103 کجاست؟",
+    "expectedDocumentIds": [103],
+    "expectedPages": [2],
+    "referenceAnswer": "سالن جلسات کمیسیون معاملات واقع در ساختمان مرکزی طبقه سوم."
+  },
+  {
+    "id": "Q-07",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "درصد پیش‌پرداخت در پیش‌نویس قرارداد مناقصه TE-1403-103 چقدر است؟",
+    "expectedDocumentIds": [103],
+    "expectedPages": [6],
+    "referenceAnswer": "پیش‌پرداخت معادل ۲۰ درصد مبلغ کل پیمان در قبال ضمانت‌نامه بانکی معتبر است."
+  },
+  {
+    "id": "Q-08",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "دوره تضمین حسن انجام کار (دوره تحویل موقت تا قطعی) در مناقصه TE-1403-104 چند ماه است؟",
+    "expectedDocumentIds": [104],
+    "expectedPages": [8],
+    "referenceAnswer": "دوره تضمین ۱۲ ماه پس از تنظیم صورت‌جلسه تحویل موقت است."
+  },
+  {
+    "id": "Q-09",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "کسور حسن انجام کار در هر صورت‌وضعیت مناقصه TE-1403-104 چند درصد است؟",
+    "expectedDocumentIds": [104],
+    "expectedPages": [7],
+    "referenceAnswer": "از هر پرداخت معادل ۱۰ درصد به عنوان سپرده حسن انجام کار کسر می‌گردد."
+  },
+  {
+    "id": "Q-10",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "حداقل امتیاز فنی لازم برای بازگشایی پاکت ج در مناقصه TE-1403-105 چند است؟",
+    "expectedDocumentIds": [105],
+    "expectedPages": [4],
+    "referenceAnswer": "حداقل امتیاز فنی قابل قبول ۷۰ از ۱۰۰ امتیاز است."
+  },
+  {
+    "id": "Q-11",
+    "category": "REQUIREMENT_LIST",
+    "chatbotId": 1,
+    "question": "مدارک لازم برای پاکت الف و ب در مناقصه TE-1403-101 چیست؟",
+    "expectedDocumentIds": [101],
+    "expectedPages": [3, 4],
+    "referenceAnswer": "۱. اصل ضمانت‌نامه شرکت در مناقصه در پاکت الف؛ ۲. گواهی صلاحیت پیمانکاری؛ ۳. اسناد فنی امضاشده و رزومه در پاکت ب."
+  },
+  {
+    "id": "Q-12",
+    "category": "REQUIREMENT_LIST",
+    "chatbotId": 1,
+    "question": "معیارهای ارزیابی کیفی پیمانکاران در مناقصه TE-1403-102 کدام‌اند؟",
+    "expectedDocumentIds": [102],
+    "expectedPages": [4, 5],
+    "referenceAnswer": "۱. تجربه و سابقه کار مشابه (۳۵ امتیاز)؛ ۲. توان مالی و گردش حساب (۲۵ امتیاز)؛ ۳. تجهیزات و ماشین‌آلات (۲۰ امتیاز)؛ ۴. کادر فنی کلیدی (۲۰ امتیاز)."
+  },
+  {
+    "id": "Q-13",
+    "category": "REQUIREMENT_LIST",
+    "chatbotId": 1,
+    "question": "شرایط اختصاصی ایمنی و HSE پیمانکار در مناقصه TE-1403-103 چیست؟",
+    "expectedDocumentIds": [103],
+    "expectedPages": [9, 10],
+    "referenceAnswer": "معرفی کارشناس مقیم HSE، تأمین تجهیزات حفاظت فردی استاندارد، اخذ مجوز کار گرم/سرد روزانه و بیمه مسئولیت مدنی کارکنان."
+  },
+  {
+    "id": "Q-14",
+    "category": "REQUIREMENT_LIST",
+    "chatbotId": 1,
+    "question": "موارد فسخ قرارداد از سوی کارفرما در مناقصه TE-1403-104 چیست؟",
+    "expectedDocumentIds": [104],
+    "expectedPages": [11],
+    "referenceAnswer": "تأخیر بیش از یک‌چهارم مدت پیمان، واگذاری پیمان به غیر بدون مجوز کتبی، ورشکستگی یا انحلال شرکت پیمانکار و تعطیلی کارگاه بیش از ۱۵ روز."
+  },
+  {
+    "id": "Q-15",
+    "category": "REQUIREMENT_LIST",
+    "chatbotId": 1,
+    "question": "اسناد و مدارک مورد نیاز جهت تسویه‌حساب نهایی در مناقصه TE-1403-105 را فهرست کن.",
+    "expectedDocumentIds": [105],
+    "expectedPages": [12],
+    "referenceAnswer": "۱. مفاصاحساب سازمان تأمین اجتماعی؛ ۲. صورت‌جلسه تحویل قطعی؛ ۳. تأییدیه عدم بدهی مالیاتی؛ ۴. صورت‌وضعیت قطعی تأییدشده دستگاه نظارت."
+  },
+  {
+    "id": "Q-16",
+    "category": "REQUIREMENT_LIST",
+    "chatbotId": 1,
+    "question": "مشخصات فنی الزامی تجهیزات ابزاردقیق در پیوست فنی مناقصه TE-1403-101 چیست؟",
+    "expectedDocumentIds": [101],
+    "expectedPages": [7, 8],
+    "referenceAnswer": "درجه حفاظت حداقل IP67، خروجی ۴ تا ۲۰ میلی‌آمپر با پروتکل HART، گواهی ضدانفجار ATEX و کالیبراسیون معتبر کارخانه‌ای."
+  },
+  {
+    "id": "Q-17",
+    "category": "REQUIREMENT_LIST",
+    "chatbotId": 1,
+    "question": "تعهدات کارفرما در مناقصه TE-1403-102 شامل چه مواردی است؟",
+    "expectedDocumentIds": [102],
+    "expectedPages": [6],
+    "referenceAnswer": "تحویل زمین و محل کارگاه بدون معارض، تأمین انشعاب برق و آب موقت در ورودی کارگاه و پرداخت صورت‌وضعیت‌ها ظرف ۲۰ روز کاری."
+  },
+  {
+    "id": "Q-18",
+    "category": "WHOLE_DOCUMENT_SUMMARY",
+    "chatbotId": 1,
+    "question": "خلاصه کامل شرایط مناقصه TE-1403-101 را بده.",
+    "expectedDocumentIds": [101],
+    "expectedPages": [1, 2],
+    "referenceAnswer": "موضوع خرید و نصب تجهیزات ابزاردقیق، کارفرما مجتمع صنعتی فولاد، تضمین ۵۰۰ میلیون ریال، مهلت ۱۴۰۳/۰۹/۲۵ و ارزیابی دو مرحله‌ای فنی-مالی."
+  },
+  {
+    "id": "Q-19",
+    "category": "WHOLE_DOCUMENT_SUMMARY",
+    "chatbotId": 1,
+    "question": "خلاصه مناقصه TE-1403-102 به همراه مبلغ برآورد و مدت پیمان چیست؟",
+    "expectedDocumentIds": [102],
+    "expectedPages": [1, 3],
+    "referenceAnswer": "تعمیر اساسی خطوط انتقال آب صنعتی با برآورد ۴۸ میلیارد ریال، مدت ۱۲ ماه و حداقل امتیاز کیفی ۶۵."
+  },
+  {
+    "id": "Q-20",
+    "category": "WHOLE_DOCUMENT_SUMMARY",
+    "chatbotId": 1,
+    "question": "یک نمای کلی از تعهدات مالی و زمان‌بندی مناقصه TE-1403-103 ارائه کن.",
+    "expectedDocumentIds": [103],
+    "expectedPages": [1, 6],
+    "referenceAnswer": "شامل ۲۰ درصد پیش‌پرداخت، پرداخت ماهانه بر اساس پیشرفت فیزیکی تأییدشده، ۱۰ درصد کسور حسن انجام کار و مدت اجرای ۹ ماه."
+  },
+  {
+    "id": "Q-21",
+    "category": "WHOLE_DOCUMENT_SUMMARY",
+    "chatbotId": 1,
+    "question": "چکیده روش اجرایی کنترل مدارک و مستندات QP-01 را بگو.",
+    "expectedDocumentIds": [201],
+    "expectedPages": [1, 2],
+    "referenceAnswer": "تعیین نحوه تهیه، بررسی، تصویب، توزیع، بازنگری و ابطال مدارک سیستم مدیریت یکپارچه و کنترل نسخه‌های منسوخ."
+  },
+  {
+    "id": "Q-22",
+    "category": "WHOLE_DOCUMENT_SUMMARY",
+    "chatbotId": 2,
+    "question": "خلاصه روش اجرایی ممیزی داخلی QP-02 چیست؟",
+    "expectedDocumentIds": [202],
+    "expectedPages": [1, 2],
+    "referenceAnswer": "برنامه‌ریزی سالانه ممیزی داخلی، انتخاب تیم ممیزان مستقل، ثبت عدم انطباق‌ها و پیگیری اقدامات اصلاحی تا بستن پرونده."
+  },
+  {
+    "id": "Q-23",
+    "category": "CROSS_DOCUMENT_FILTER",
+    "chatbotId": 1,
+    "question": "چه مناقصه‌هایی در پایگاه دانش ثبت شده‌اند و موضوع هر کدام چیست؟",
+    "expectedDocumentIds": [101, 102, 103, 104, 105],
+    "expectedPages": [],
+    "referenceAnswer": "فهرست مناقصه‌های TE-1403-101 تا TE-1403-105 به همراه موضوع ثبت‌شده هر مناقصه."
+  },
+  {
+    "id": "Q-24",
+    "category": "CROSS_DOCUMENT_FILTER",
+    "chatbotId": 1,
+    "question": "تعداد کل اسناد مناقصه در دسترس این چت‌بات چند مورد است؟",
+    "expectedDocumentIds": [101, 102, 103, 104, 105],
+    "expectedPages": [],
+    "referenceAnswer": "۵ مناقصه در دسترس چت‌بات مناقصات قرار دارد."
+  },
+  {
+    "id": "Q-25",
+    "category": "CROSS_DOCUMENT_FILTER",
+    "chatbotId": 2,
+    "question": "فهرست همه دستورالعمل‌ها و روش‌های اجرایی IMS موجود را نشان بده.",
+    "expectedDocumentIds": [201, 202, 203, 204, 205],
+    "expectedPages": [],
+    "referenceAnswer": "فهرست روش‌های اجرایی QP-01 تا QP-05 به همراه عنوان هر مدرک."
+  },
+  {
+    "id": "Q-26",
+    "category": "COMPARISON",
+    "chatbotId": 1,
+    "question": "تفاوت مبلغ تضمین و مدت اجرای مناقصه TE-1403-101 و TE-1403-102 چیست؟",
+    "expectedDocumentIds": [101, 102],
+    "expectedPages": [2, 3],
+    "referenceAnswer": "در TE-1403-101 مبلغ تضمین ۵۰۰ میلیون ریال و مدت ۶ ماه است؛ در TE-1403-102 مبلغ تضمین ۲٫۴ میلیارد ریال و مدت ۱۲ ماه است."
+  },
+  {
+    "id": "Q-27",
+    "category": "COMPARISON",
+    "chatbotId": 1,
+    "question": "شرایط پیش‌پرداخت و کسور حسن انجام کار را بین مناقصه TE-1403-103 و TE-1403-104 مقایسه کن.",
+    "expectedDocumentIds": [103, 104],
+    "expectedPages": [6, 7],
+    "referenceAnswer": "مناقصه ۱۰۳ دارای ۲۰٪ پیش‌پرداخت است اما در مناقصه ۱۰۴ پیش‌پرداخت ۱۵٪ بوده و کسور حسن انجام کار در هر دو ۱۰٪ است."
+  },
+  {
+    "id": "Q-28",
+    "category": "COMPARISON",
+    "chatbotId": 1,
+    "question": "مقایسه موضوع مناقصه TE-1403-101 و TE-1403-105 چیست؟",
+    "expectedDocumentIds": [101, 105],
+    "expectedPages": [1],
+    "referenceAnswer": "مناقصه ۱۰۱ مربوط به خرید و نصب ابزاردقیق و مناقصه ۱۰۵ مربوط به تأمین و راه‌اندازی دیزل‌ژنراتور اضطراری است."
+  },
+  {
+    "id": "Q-29",
+    "category": "COMPARISON",
+    "chatbotId": 1,
+    "question": "حداقل امتیاز فنی و نوع تضمین قابل قبول در مناقصه TE-1403-102 و TE-1403-105 چه تفاوتی دارد؟",
+    "expectedDocumentIds": [102, 105],
+    "expectedPages": [2, 4],
+    "referenceAnswer": "حد نصاب فنی در مناقصه ۱۰۲ عدد ۶۵ و در مناقصه ۱۰۵ عدد ۷۰ است."
+  },
+  {
+    "id": "Q-30",
+    "category": "COMPARISON",
+    "chatbotId": 2,
+    "question": "تفاوت مسئولیت نماینده مدیریت در روش اجرایی QP-01 و QP-02 چیست؟",
+    "expectedDocumentIds": [201, 202],
+    "expectedPages": [2, 3],
+    "referenceAnswer": "در QP-01 تصویب نهایی فهرست مادر مدارک و در QP-02 تصویب برنامه سالانه ممیزی داخلی و انتخاب سرممیز بر عهده نماینده مدیریت است."
+  },
+  {
+    "id": "Q-31",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "طبق روش اجرایی کنترل مدارک QP-01 مسئول بازنگری و تصویب روش‌های اجرایی کیست؟",
+    "expectedDocumentIds": [201],
+    "expectedPages": [2],
+    "referenceAnswer": "تأیید توسط مدیر واحد ذی‌ربط و تصویب نهایی توسط نماینده مدیریت در سیستم مدیریت یکپارچه انجام می‌شود."
+  },
+  {
+    "id": "Q-32",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "در روش اجرایی QP-01 با نسخه‌های منسوخ‌شده مدارک چه برخوردی می‌شود؟",
+    "expectedDocumentIds": [201],
+    "expectedPages": [4],
+    "referenceAnswer": "نسخه‌های کاغذی جمع‌آوری و امحا می‌شوند و تنها یک نسخه با مهر «منسوخ - جهت اطلاع» در آرشیو تضمین کیفیت نگهداری می‌گردد."
+  },
+  {
+    "id": "Q-33",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "سوابق و فرم‌های مرتبط با روش اجرایی کنترل مدارک QP-01 کدام‌اند؟",
+    "expectedDocumentIds": [201],
+    "expectedPages": [5],
+    "referenceAnswer": "۱. فرم فهرست مادر مدارک درون‌سازمانی؛ ۲. فرم درخواست ایجاد یا تغییر مدرک؛ ۳. فرم رسید توزیع مدارک."
+  },
+  {
+    "id": "Q-34",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "طبق روش اجرایی ممیزی داخلی QP-02 حداقل فاصله زمانی ممیزی هر واحد چقدر است؟",
+    "expectedDocumentIds": [202],
+    "expectedPages": [3],
+    "referenceAnswer": "هر فرآیند و واحد سازمانی حداقل یک‌بار در سال و فرآیندهای بحرانی هر شش ماه یک‌بار ممیزی می‌شوند."
+  },
+  {
+    "id": "Q-35",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "در روش اجرایی اقدام اصلاحی و پیشگیرانه QP-03 مهلت ریشه‌یابی عدم انطباق عمده چند روز است؟",
+    "expectedDocumentIds": [203],
+    "expectedPages": [3],
+    "referenceAnswer": "حداکثر ۷ روز کاری از تاریخ ثبت گزارش عدم انطباق جهت تحلیل ریشه‌ای و پیشنهاد اقدام اصلاحی."
+  },
+  {
+    "id": "Q-36",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "روش‌های تحلیل ریشه‌ای مجاز در روش اجرایی QP-03 کدام‌اند؟",
+    "expectedDocumentIds": [203],
+    "expectedPages": [4],
+    "referenceAnswer": "تکنیک ۵ چرا (5 Whys)، نمودار استخوان ماهی (ایشیکاوا) و تحلیل درخت خطا برای حوادث بحرانی."
+  },
+  {
+    "id": "Q-37",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "طبق روش اجرایی ارزیابی تأمین‌کنندگان QP-04 حد نصاب امتیاز تأمین‌کننده گرید A چند است؟",
+    "expectedDocumentIds": [204],
+    "expectedPages": [3],
+    "referenceAnswer": "تأمین‌کنندگان با امتیاز ۸۵ تا ۱۰۰ در گرید A، امتیاز ۷۰ تا ۸۴ در گرید B و زیر ۷۰ مشروط یا حذف می‌گردند."
+  },
+  {
+    "id": "Q-38",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "بازه زمانی بازنگری دوره‌ای تأمین‌کنندگان در فهرست مجاز طبق QP-04 چقدر است؟",
+    "expectedDocumentIds": [204],
+    "expectedPages": [4],
+    "referenceAnswer": "ارزیابی عملکرد تأمین‌کنندگان فعال به صورت سالانه در پایان هر سال مالی انجام می‌شود."
+  },
+  {
+    "id": "Q-39",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "طبق دستورالعمل مدیریت تغییر و مجوز کار HSE-05 چه فعالیت‌هایی نیاز به پرمیت کار گرم دارند؟",
+    "expectedDocumentIds": [205],
+    "expectedPages": [2],
+    "referenceAnswer": "جوشکاری، برشکاری با هواگاز یا سنگ فرز، لحیم‌کاری و هرگونه عملیات تولیدکننده جرقه یا شعله باز در محوطه عملیاتی."
+  },
+  {
+    "id": "Q-40",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "مدت اعتبار مجوز کار گرم روزانه در دستورالعمل HSE-05 چند ساعت است؟",
+    "expectedDocumentIds": [205],
+    "expectedPages": [3],
+    "referenceAnswer": "حداکثر یک شیفت کاری (۸ ساعت) بوده و برای ادامه کار در شیفت بعد نیازمند بازرسی مجدد و تمدید کتبی است."
+  },
+  {
+    "id": "Q-41",
+    "category": "IMS_PROCEDURE",
+    "chatbotId": 2,
+    "question": "چه کسی مجاز به تعلیق فوری عملیات ناایمن طبق دستورالعمل HSE-05 است؟",
+    "expectedDocumentIds": [205],
+    "expectedPages": [2],
+    "referenceAnswer": "افسر کشیک HSE، سرپرست محوطه عملیاتی و هر یک از کارکنان در صورت مشاهده خطر قریب‌الوقوع جانی."
+  },
+  {
+    "id": "Q-42",
+    "category": "SINGLE_FACT",
+    "chatbotId": 1,
+    "question": "در مناقصه TE-9999-999 که وجود ندارد مبلغ تضمین چقدر است؟",
+    "expectedDocumentIds": [],
+    "expectedPages": [],
+    "referenceAnswer": "برای شماره مناقصه درخواستی سندی در دسترس پیدا نشد (تست خودداری از حدس زدن)."
+  }
+]

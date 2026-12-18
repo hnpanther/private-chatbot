@@ -38,15 +38,26 @@
                     ذخیره فایل‌ها در پوشه محلی <code class="mono">data/</code>، استخراج متن با Apache Tika 4.1 (شامل OCR فارسی) و اختصاص دقیق هر سند به چت‌بات‌های مرتبط
                 </p>
             </div>
-            <form th:if="${catalogEntries != null}" th:action="@{/admin/documents/catalog/rebuild}" method="post">
-                <button class="pcb-btn" title="اسناد تأییدشده تغییر نمی‌کنند و امبدینگ تکرار نمی‌شود">
-                    <i class="bi bi-arrow-clockwise"></i> بازسازی شناسنامه‌ها
+            <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
+                <form th:if="${documents != null and !documents.isEmpty()}"
+                      th:action="@{/admin/documents/reindex-all}" method="post" style="margin:0;"
+                      onsubmit="return confirm('آیا همه اسناد مجاز با اولویت پس‌زمینه در صف چانک‌بندی و امبدینگ مجدد قرار بگیرند؟ اسناد فعلی تا پایان پردازش قابل جستجو باقی می‌مانند.')">
+                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                    <button class="pcb-btn" type="submit" title="چانک‌بندی ساختاریافته و امبدینگ مجدد با اولویت پایین بدون قطع جستجوی فعلی">
+                        <i class="bi bi-layers"></i> بازسازی همه اسناد (Re-index All)
+                    </button>
+                </form>
+                <form th:if="${catalogEntries != null}" th:action="@{/admin/documents/catalog/rebuild}" method="post" style="margin:0;">
+                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                    <button class="pcb-btn" title="اسناد تأییدشده تغییر نمی‌کنند و امبدینگ تکرار نمی‌شود">
+                        <i class="bi bi-arrow-clockwise"></i> بازسازی شناسنامه‌ها
+                    </button>
+                </form>
+                <button class="pcb-btn pcb-btn-primary" type="button" onclick="openUploadDialog()">
+                    <i class="bi bi-cloud-arrow-up"></i>
+                    <span>بارگذاری سند جدید</span>
                 </button>
-            </form>
-            <button class="pcb-btn pcb-btn-primary" type="button" onclick="openUploadDialog()">
-                <i class="bi bi-cloud-arrow-up"></i>
-                <span>بارگذاری سند جدید</span>
-            </button>
+            </div>
         </div>
 
         <!-- Status Summary Tiles -->

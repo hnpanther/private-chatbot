@@ -46,6 +46,7 @@ public class ChatService {
 
     private DepartmentRepository departmentRepository;
     private TokenQuotaService tokenQuotaService;
+    private ChatbotDelegationService chatbotDelegationService;
     private ChatAttachmentService chatAttachmentService;
     private AttachmentRetrievalService attachmentRetrievalService;
     private ReplyExportService replyExportService;
@@ -79,6 +80,11 @@ public class ChatService {
     @Autowired(required = false)
     public void setTokenQuotaService(TokenQuotaService tokenQuotaService) {
         this.tokenQuotaService = tokenQuotaService;
+    }
+
+    @Autowired(required = false)
+    public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
+        this.chatbotDelegationService = chatbotDelegationService;
     }
 
     @Value("${app.chat.history-limit:20}")
@@ -128,10 +134,22 @@ public class ChatService {
             return chatBotRepository.findByActiveTrueOrderByDepartmentNameAsc();
         }
         Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
-        if (effectiveDepartments.isEmpty()) {
-            return Collections.emptyList();
+        List<ChatBot> deptBots = effectiveDepartments.isEmpty()
+                ? Collections.emptyList()
+                : chatBotRepository.findByDepartmentsAndActiveTrue(effectiveDepartments);
+        if (chatbotDelegationService == null) {
+            return deptBots;
         }
-        return chatBotRepository.findByDepartmentsAndActiveTrue(effectiveDepartments);
+        List<ChatBot> delegatedActive = chatbotDelegationService.allDelegatedChatbots(user).stream()
+                .filter(ChatBot::isActive)
+                .toList();
+        if (delegatedActive.isEmpty()) {
+            return deptBots;
+        }
+        java.util.Map<Long, ChatBot> merged = new java.util.LinkedHashMap<>();
+        for (ChatBot b : deptBots) merged.put(b.getId(), b);
+        for (ChatBot b : delegatedActive) merged.putIfAbsent(b.getId(), b);
+        return new java.util.ArrayList<>(merged.values());
     }
 
     /** Sessions for a specific user + chatbot combination, pinned first then newest activity. */
@@ -573,6 +591,10 @@ public class ChatService {
         Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
         boolean hasAccess = effectiveDepartments.stream()
                 .anyMatch(d -> d.getId().equals(chatBot.getDepartment().getId()));
+        if (!hasAccess && chatbotDelegationService != null) {
+            hasAccess = chatbotDelegationService.allDelegatedChatbots(user).stream()
+                    .anyMatch(b -> b.getId().equals(chatBot.getId()));
+        }
         if (!hasAccess) {
             log.warn("Access denied: user={} tried to access chatbot={} (department={})",
                     user.getUsername(), chatBot.getId(), chatBot.getDepartment().getName());

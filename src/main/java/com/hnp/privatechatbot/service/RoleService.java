@@ -37,6 +37,13 @@ public class RoleService {
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
 
+    private ChatbotDelegationService chatbotDelegationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
+        this.chatbotDelegationService = chatbotDelegationService;
+    }
+
     @Transactional(readOnly = true)
     public List<Role> findAll() {
         return roleRepository.findAll();
@@ -70,6 +77,9 @@ public class RoleService {
                 ? new HashSet<>() : new HashSet<>(source.getAttachmentFormats()));
 
         Role saved = roleRepository.save(copy);
+        if (chatbotDelegationService != null) {
+            chatbotDelegationService.cloneGrants(sourceRoleId, saved);
+        }
         log.info("Cloned group id={} ('{}') -> new custom group id={} ('{}', code={})",
                 sourceRoleId, source.getName(), saved.getId(), saved.getDisplayName(), saved.getName());
         return saved;
@@ -155,6 +165,9 @@ public class RoleService {
             if (user.getRoles() != null && user.getRoles().removeIf(r -> r.getId().equals(roleId))) {
                 userRepository.save(user);
             }
+        }
+        if (chatbotDelegationService != null) {
+            chatbotDelegationService.replaceRoleGrants(role, java.util.Collections.emptyList());
         }
         roleRepository.delete(role);
         log.info("Deleted custom group id={}, code={}", roleId, role.getName());

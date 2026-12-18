@@ -27,7 +27,8 @@
                 </h1>
                 <p class="page-subtitle">پیکربندی دستیارهای واحدها، دستورالعمل سیستمی، کلید فعال‌سازی RAG، حالت استدلال و اتصال به Ollama یا vLLM</p>
             </div>
-            <button class="pcb-btn pcb-btn-primary" type="button" onclick="openNewBotModal()">
+            <button th:if="${canCreateOrDeleteBots == null or canCreateOrDeleteBots}"
+                    class="pcb-btn pcb-btn-primary" type="button" onclick="openNewBotModal()">
                 <i class="bi bi-plus-lg"></i>
                 <span>ساخت چت‌بات جدید</span>
             </button>
@@ -141,7 +142,12 @@
                                             th:data-llmbaseurl="${b.llmBaseUrl}"
                                             th:data-llmmodel="${b.llmModel}"
                                             th:data-llmmaxtokens="${b.llmMaxTokens}"
+                                            th:data-llmtemperature="${b.llmTemperature}"
+                                            th:data-llmtopp="${b.llmTopP}"
+                                            th:data-llmfreqpenalty="${b.llmFrequencyPenalty}"
+                                            th:data-llmprespenalty="${b.llmPresencePenalty}"
                                             th:data-active="${b.active}"
+                                            th:data-restricted="${restrictedSettingsBotIds != null and restrictedSettingsBotIds.contains(b.id)}"
                                             onclick="editBot(this)">
                                         <i class="bi bi-pencil-square"></i>
                                     </button>
@@ -152,7 +158,8 @@
                                             <i th:class="${b.active} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
                                         </button>
                                     </form>
-                                    <form th:action="@{/admin/chatbots/{id}/delete(id=${b.id})}" method="post"
+                                    <form th:if="${restrictedSettingsBotIds == null or !restrictedSettingsBotIds.contains(b.id)}"
+                                          th:action="@{/admin/chatbots/{id}/delete(id=${b.id})}" method="post"
                                           style="margin:0;"
                                           onsubmit="return confirm('آیا از حذف این چت‌بات و تمام جلسات گفتگوی آن اطمینان دارید؟')">
                                         <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
@@ -187,7 +194,13 @@
                 <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
             </div>
             <div class="pcb-dialog-body">
-                <div class="form-grid-2">
+                <div id="delegatedBotNotice" class="pcb-alert pcb-alert-info" style="display:none;">
+                    <div class="pcb-alert-content">
+                        <i class="bi bi-shield-check"></i>
+                        <span>دسترسی مدیریت واگذارشده: می‌توانید دستورالعمل سیستمی، توضیح، آیکون و کلیدهای عملیاتی (RAG، استدلال، نمودار/جدول) این چت‌بات را ویرایش کنید. تغییر زیرساخت LLM و واحد سازمانی مخصوص مدیر کل است.</span>
+                    </div>
+                </div>
+                <div class="form-grid-2" id="botStructuralRow">
                     <div class="pcb-field">
                         <label class="pcb-label" for="botName">نام چت‌بات *</label>
                         <input type="text" class="pcb-input" name="name" id="botName"
@@ -213,7 +226,7 @@
                                    placeholder="bi bi-robot" oninput="updateBotIconPreview(this.value)">
                         </div>
                     </div>
-                    <div class="pcb-field">
+                    <div class="pcb-field" id="botRagKeyGroup">
                         <label class="pcb-label" for="botRagKey">تگ فیلتر RAG (اختیاری)</label>
                         <input type="text" class="pcb-input mono" dir="ltr" name="ragFilterKey" id="botRagKey"
                                placeholder="hr,contract (خالی = اسناد اختصاصی و عمومی)">
@@ -233,7 +246,7 @@
                 </div>
 
                 <!-- Per-Chatbot LLM Provider Selection -->
-                <div class="pcb-field" style="padding-top:0.5rem;border-top:1px solid var(--border-subtle);">
+                <div class="pcb-field" id="llmProviderGroup" style="padding-top:0.5rem;border-top:1px solid var(--border-subtle);">
                     <label class="pcb-label" for="llmProviderSelect">
                         <i class="bi bi-cpu" style="color:var(--brand);"></i>
                         <span>تنظیمات سرویس هوش مصنوعی (LLM Provider)</span>
@@ -265,11 +278,47 @@
                                    placeholder="qwen3.5:4b  یا  gaunernst/gemma-3-4b-it-int4-awq">
                         </div>
                     </div>
-                    <div class="pcb-field" style="margin-top:0.75rem;margin-bottom:0;">
+                </div>
+
+                <!-- Per-Chatbot LLM Sampling & Output Tuning Parameters (works for GLOBAL, OpenAI-Compatible, and Ollama) -->
+                <div id="llmSamplingGroup" style="padding:0.9rem 0.95rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-subtle);margin-bottom:0.95rem;">
+                    <div style="font-size:0.78rem;font-weight:700;color:var(--text-muted);margin-bottom:0.55rem;">
+                        <i class="bi bi-sliders"></i>
+                        <span>پارامترهای تولید پاسخ مدل زبانی (اختیاری — خالی = پیش‌فرض مدل/سرور)</span>
+                    </div>
+                    <div class="form-grid-2">
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="botLlmTemperature">دما (Temperature: 0 تا 2)</label>
+                            <input type="number" min="0" max="2" step="0.05" class="pcb-input mono" dir="ltr"
+                                   name="llmTemperature" id="botLlmTemperature"
+                                   placeholder="مثلاً 0.2 برای RAG دقیق یا 0.7 متعادل">
+                        </div>
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="botLlmTopP">نمونه‌برداری هسته‌ای (Top-P: 0 تا 1)</label>
+                            <input type="number" min="0" max="1" step="0.05" class="pcb-input mono" dir="ltr"
+                                   name="llmTopP" id="botLlmTopP"
+                                   placeholder="مثلاً 0.9 یا 0.95">
+                        </div>
+                    </div>
+                    <div class="form-grid-2" id="llmPenaltyFields">
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="botLlmFreqPenalty">جریمه تکرار (Frequency Penalty: -2 تا 2)</label>
+                            <input type="number" min="-2" max="2" step="0.1" class="pcb-input mono" dir="ltr"
+                                   name="llmFrequencyPenalty" id="botLlmFreqPenalty"
+                                   placeholder="مثلاً 0.1 برای جلوگیری از تکرار">
+                        </div>
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="botLlmPresPenalty">جریمه حضور (Presence Penalty: -2 تا 2)</label>
+                            <input type="number" min="-2" max="2" step="0.1" class="pcb-input mono" dir="ltr"
+                                   name="llmPresencePenalty" id="botLlmPresPenalty"
+                                   placeholder="مثلاً 0.0">
+                        </div>
+                    </div>
+                    <div class="pcb-field" style="margin-bottom:0;">
                         <label class="pcb-label" for="botLlmMaxTokens">حداکثر توکن خروجی پاسخ (Max Tokens — اختیاری)</label>
                         <input type="number" min="1" step="1" class="pcb-input mono" dir="ltr" name="llmMaxTokens" id="botLlmMaxTokens"
                                placeholder="خالی = خودکار بر اساس ظرفیت مدل (پیشنهادی برای vLLM)">
-                        <span class="pcb-hint">اگر خالی بماند، سرور vLLM/Ollama به صورت خودکار از کل فضای باقی‌مانده پنجره مدل (<code>max_model_len</code>) استفاده می‌کند و خطای سقف توکن رخ نمی‌دهد.</span>
+                        <span class="pcb-hint">اگر خالی بماند، سرور vLLM/Ollama به صورت خودکار از کل فضای باقی‌مانده پنجره مدل (<code>max_model_len</code>) استفاده می‌کند.</span>
                     </div>
                 </div>
 
@@ -329,12 +378,16 @@
     }
 
     function toggleLlmFields(select) {
-        const customFields = document.getElementById('llmCustomFields');
-        const apiKeyGroup  = document.getElementById('llmApiKeyGroup');
+        const customFields  = document.getElementById('llmCustomFields');
+        const apiKeyGroup   = document.getElementById('llmApiKeyGroup');
+        const penaltyFields = document.getElementById('llmPenaltyFields');
         const isGlobal = select.value === 'GLOBAL';
         const isOllama = select.value === 'OLLAMA';
         customFields.style.display = isGlobal ? 'none' : 'block';
         apiKeyGroup.style.display = isOllama ? 'none' : 'block';
+        if (penaltyFields) {
+            penaltyFields.style.display = isOllama ? 'none' : '';
+        }
     }
 
     function resetModal() {
@@ -350,14 +403,31 @@
         document.getElementById('botLlmApiKey').value = '';
         document.getElementById('botLlmModel').value = '';
         document.getElementById('botLlmMaxTokens').value = '';
+        document.getElementById('botLlmTemperature').value = '';
+        document.getElementById('botLlmTopP').value = '';
+        document.getElementById('botLlmFreqPenalty').value = '';
+        document.getElementById('botLlmPresPenalty').value = '';
         document.getElementById('botRagEnabled').checked = true;
         document.getElementById('botThinkingEnabled').checked = true;
         document.getElementById('botDiagramsEnabled').checked = true;
         document.getElementById('botTablesEnabled').checked = true;
         document.getElementById('botChartsEnabled').checked = true;
         document.getElementById('botActive').checked = true;
+        setDelegatedMode(false);
         updateBotIconPreview('');
         toggleLlmFields(document.getElementById('llmProviderSelect'));
+    }
+
+    function setDelegatedMode(restricted) {
+        document.getElementById('delegatedBotNotice').style.display = restricted ? 'flex' : 'none';
+        document.getElementById('botName').readOnly = restricted;
+        document.getElementById('botDeptId').disabled = restricted;
+        document.getElementById('botRagKeyGroup').style.display = restricted ? 'none' : '';
+        document.getElementById('llmProviderGroup').style.display = restricted ? 'none' : '';
+        document.getElementById('llmSamplingGroup').style.display = restricted ? 'none' : '';
+        if (restricted) {
+            document.getElementById('llmCustomFields').style.display = 'none';
+        }
     }
 
     function openNewBotModal() {
@@ -377,6 +447,10 @@
         document.getElementById('botLlmBaseUrl').value      = btn.dataset.llmbaseurl || '';
         document.getElementById('botLlmModel').value        = btn.dataset.llmmodel || '';
         document.getElementById('botLlmMaxTokens').value    = btn.dataset.llmmaxtokens || '';
+        document.getElementById('botLlmTemperature').value  = btn.dataset.llmtemperature || '';
+        document.getElementById('botLlmTopP').value         = btn.dataset.llmtopp || '';
+        document.getElementById('botLlmFreqPenalty').value  = btn.dataset.llmfreqpenalty || '';
+        document.getElementById('botLlmPresPenalty').value  = btn.dataset.llmprespenalty || '';
         document.getElementById('botRagEnabled').checked    = btn.dataset.ragenabled !== 'false';
         document.getElementById('botThinkingEnabled').checked = btn.dataset.thinkingenabled !== 'false';
         document.getElementById('botDiagramsEnabled').checked = btn.dataset.diagrams !== 'false';
@@ -390,6 +464,7 @@
         const llmSelect = document.getElementById('llmProviderSelect');
         llmSelect.value = btn.dataset.llmprovider || 'GLOBAL';
         toggleLlmFields(llmSelect);
+        setDelegatedMode(btn.dataset.restricted === 'true');
 
         document.getElementById('botLlmApiKey').placeholder = 'خالی بگذارید تا کلید فعلی حفظ شود';
         document.getElementById('botModalTitle').textContent = 'ویرایش چت‌بات';

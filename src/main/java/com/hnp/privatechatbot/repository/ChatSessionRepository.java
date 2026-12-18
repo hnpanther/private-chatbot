@@ -41,6 +41,18 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, Long> 
             """)
     List<ChatSession> findRecentForAudit(Pageable pageable);
 
+    /** Recent conversations scoped strictly to a set of delegated chatbots for per-chatbot auditors. */
+    @Query("""
+            select s from ChatSession s
+            join fetch s.user
+            join fetch s.chatBot b
+            join fetch b.department
+            where b.id in :chatbotIds
+            order by s.updatedAt desc
+            """)
+    List<ChatSession> findRecentForAuditByChatBotIds(@Param("chatbotIds") java.util.Collection<Long> chatbotIds,
+                                                     Pageable pageable);
+
     /** One conversation for the audit transcript, with the same associations loaded. */
     @Query("""
             select s from ChatSession s

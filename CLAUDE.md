@@ -101,19 +101,13 @@ spring.autoconfigure.exclude=org.springframework.ai.model.ollama.autoconfigure.O
 ```
 `AppConfig.chatClient()` explicitly takes `OpenAiChatModel` (not `ChatModel`) to avoid ambiguity.
 
-### RAG — Two-Mode Retrieval
-`LlmService.retrieveRagContext()` works in two modes:
-
-**Mode 1 — `ragFilterKey` is blank:** no filter, search all docs with exact `topK`.
-
-**Mode 2 — `ragFilterKey` is set (e.g. `"hr,safety"`):** fetch `topK × 5` candidates without a
-pgVector filter (pgVector cannot do overlap/substring matching on JSON values), then post-filter in Java:
-- Docs with **no `chatbot_id` key** in metadata → always included (shared docs)
-- Docs where `chatbot_id` value shares at least one tag with the filter → included
-
-`chatbot_id` in pgVector metadata supports **both formats**:
-- String: `{"chatbot_id": "hr,safety,finance"}`
-- JSON array: `{"chatbot_id": ["hr", "safety", "finance"]}` — Spring AI deserializes this as a `List`, handled correctly
+### RAG — Scoped Retrieval, Structured Chunking, Context Headers & Neighbor Expansion
+- **SQL Scope Pushdown (`ScopedVectorSearch`, Phase R1.1):** On PostgreSQL, `ScopedVectorSearch` embeds the query once and pushes `GLOBAL` / `SCOPED` (`assigned_chatbot_ids` and `chatbot_id` tag overlap) predicates directly into the `vector_store` SQL `WHERE` clause before `ORDER BY embedding <=> ?::vector LIMIT ?`, preventing chunks assigned to other chatbots from crowding out semantic hits. `LlmService.isDocumentVisibleToChatBot` remains in place as defense in depth.
+- **Structure-Aware Chunking (`StructureDetector` + `SmartTextChunker.chunkSections`, Phase R1.2):** Prose documents default to `app.rag.chunking=STRUCTURED` (`app.rag.chunk-size=1800`, `app.rag.chunk-max-size=2600`, `app.rag.chunk-overlap=200`), keeping Persian/Latin clauses, chapters, and standard IMS procedure sections intact while recording `section_path` breadcrumbs and page ranges (`page` .. `page_end`). Set `RAG_CHUNKING=FIXED` for fixed-window slicing. Administrators can queue low-priority background re-chunking across existing files via `POST /admin/documents/reindex-all`.
+- **Contextual Chunk Headers (Phase R1.3):** Non-tabular chunks prepend a one-line `[<type> <number> | <subject> | <section_path>]` header extracted before embedding and store it in `metadata.context_header` so citation previews strip it cleanly. Spreadsheet chunks remain untouched.
+- **Same-Section Neighbor Expansion (Phase R1.4):** After merging lexical and semantic hits, `LlmService` loads adjacent chunks (`chunk_index +/- app.rag.neighbor-window`, default `1`, indexed by Flyway `V2`) sharing the same `document_id` and non-empty `section_path`, bounded by `PromptBudget.room(...)`.
+- **Strict Grounding Rules (Phase R1.5):** Evidence instructions require inline `[source | location]` citations, single-sentence abstention when evidence is absent, numbered checklists for requirements/steps, verbatim amounts/dates, and strict separation of figures across distinct documents unless a comparison was requested.
+- **Offline Evaluation Runner (`RagEvaluationRunnerTest`, Phase R0.1):** Golden question fixtures live in `src/test/resources/rag-eval/golden-questions.json`; run against a live corpus with `-Drag.eval=true` to emit CSV and Markdown `Recall@K` / `MRR` reports under `target/rag-eval/`.
 
 ### Document catalog
 
@@ -241,6 +235,12 @@ src/test/java/com/hnp/privatechatbot/
 | `OLLAMA_MODEL`         | `llama3`                                         | Default Ollama model |
 | `CHAT_HISTORY_LIMIT`   | `20`                                             | Max prior messages sent as LLM context per request |
 | `RAG_TOP_K`            | `5`                                              | Maximum authorized passages after merging search results |
+| `RAG_SIMILARITY_THRESHOLD` | `0.60`                                       | Minimum cosine similarity floor for semantic pgVector hits |
+| `RAG_CHUNKING`         | `STRUCTURED`                                     | Prose chunking strategy: `STRUCTURED` (clause/heading-aware) or `FIXED` |
+| `RAG_CHUNK_SIZE`       | `1800`                                           | Target characters per chunk |
+| `RAG_CHUNK_MAX_SIZE`   | `2600`                                           | Maximum characters kept in one intact structural section before splitting |
+| `RAG_CHUNK_OVERLAP`    | `200`                                            | Character overlap when splitting oversized sections |
+| `RAG_NEIGHBOR_WINDOW`  | `1`                                              | Adjacent chunks (`chunk_index +/- N`) expanded within the same `section_path` (`0` disables) |
 | `LOG_PATH`             | `ProdLogs`                                       | Directory for app.log and daily archives |
 | `SERVER_PORT`          | `8081`                                           | HTTP server port |
 | `AUTH_MAX_FAILED_ATTEMPTS` | `5`                                          | Consecutive wrong passwords per username before temporary lockout |
@@ -272,6 +272,9 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | `ROLE_USER`       | `CHAT_USE` only — pure chat with assigned department chatbots; no RAG citations, no Deep Reasoning toggle, no file or image upload, no admin routes |
 
 - **Cloneable & Custom Groups (`/admin/roles`, `RoleService`):** Built-in or custom `Role` entities can be cloned or created from scratch with any subset of `Permission` values. `UserService` projects granted permissions as `PERM_<NAME>` Spring Security authorities, and `User.hasPermission(Permission)` checks effective permissions across assigned roles.
+- **Per-Chatbot Delegated Group Ownership (`ChatbotRoleGrant`, `ChatbotDelegationService`, Flyway `V2`):** Administrators can bind any group to specific chatbots with three independent capabilities: `canManageRag` (`BOT_GRANT_MANAGE_RAG` — upload, assign/detach, re-index, and delete RAG files exclusively for those chatbots), `canEditSettings` (`BOT_GRANT_EDIT_SETTINGS` — edit safe operational fields such as `systemPrompt`, `description`, `icon`, and feature toggles while keeping department, name, `ragFilterKey`, LLM provider/URL/key/model/sampling parameters, creation, and deletion locked), and `canAuditChats` (`BOT_GRANT_AUDIT_CHATS` — view `/admin/chats` filtered strictly to those chatbots). Cloning a group clones its per-chatbot grants.
+- **Per-Chatbot LLM Sampling Parameters (`ChatBot` + `LlmService`):** Each chatbot optionally configures `llmTemperature` (`0..2`), `llmTopP` (`0..1`), `llmFrequencyPenalty` (`-2..2`), `llmPresencePenalty` (`-2..2`), and `llmMaxTokens` across `GLOBAL`, `OPENAI_COMPATIBLE`, and `OLLAMA` backends; leaving any field blank preserves the model/server default.
+- **Unified Flyway Migrations (`classpath:db/migration`):** All schema changes live in one unified migration location (no separate `common` / `postgresql` directories): `V1__relational_schema.sql` is the production baseline and `V2__PlatformSchema.java` consolidates all post-V1 relational and PostgreSQL/pgVector schema objects.
 - **3-Tier Token Quotas (`TokenQuotaService`):** Enforces daily and monthly `inputTokens + outputTokens` limits before sync/streaming turns (`QuotaExceededException` -> HTTP `429`), resolving `User override (-1 = unlimited) -> max(Group limits) -> Global AppSetting (/admin/settings)`.
 - **Chat Auditing (`/admin/chats`):** Users with `ROLE_ADMIN` or `ADMIN_AUDIT_CHATS` can inspect user sessions and full conversation transcripts read-only.
 - **External pgVector & File Ingestion API (`/api/v1/external`, `ApiKeyAuthenticationFilter`):** Authenticates `pck_<24-hex-keyId>_<secret>` tokens (SHA-256 hashed in `api_keys`, managed at `/admin/api-keys`). `ExternalVectorIngestionService` + `PgVectorJdbcChunkStore` store optional raw files in `./data`, validate vector dimensions against `PGVECTOR_DIMENSIONS`, batch-upsert pre-computed `float[]` embeddings directly into `vector_store`, return `documentId`, and delete both `vector_store` rows and `data/` files via `DELETE /api/v1/external/documents/{id}`.
@@ -330,6 +333,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
 | POST   | /admin/documents/{id}/job       | Pause, resume or change an authorized job priority |
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing |
+| POST   | /admin/documents/reindex-all    | Queue all authorized native documents for low-priority background re-chunking and re-embedding |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
 | GET    | /admin/users                    | User list (`ROLE_ADMIN` only) |
 | POST   | /admin/users/create             | Create user (`ROLE_ADMIN` only) |

@@ -87,10 +87,11 @@ public class CatalogRetrieval {
                 var doc = hit.doc();
                 var entry = hit.entry();
                 String content = CatalogExtractor.repairHeader(entry.filename(), doc.getText());
+                String cleanBody = CatalogExtractor.repairHeader(entry.filename(), CatalogExtractor.stripContextHeader(doc)).strip();
                 String location = CatalogExtractor.location(doc);
                 passages.add("[" + number + " | " + location + "]\n" + content);
                 citations.add(new RagCitationDto(entry.filename(), location,
-                        content.substring(0, Math.min(220, content.length())), entry.id(), hit.methods(), hit.score()));
+                        cleanBody.substring(0, Math.min(220, cleanBody.length())), entry.id(), hit.methods(), hit.score()));
             }
         }
         String count = groups.size() + " " + CatalogExtractor.TYPES.getOrDefault(query.type(), "سند") + " در " + files + " فایل";

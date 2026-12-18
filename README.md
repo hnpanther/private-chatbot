@@ -122,10 +122,10 @@ flowchart TD
 
 #### Database migrations
 
-On startup Flyway applies the SQL in `src/main/resources/db/migration/common` and, on PostgreSQL, `db/migration/postgresql`. Hibernate then validates the entity mappings. Use a new versioned migration for subsequent schema changes. H2 tests run the same relational migration.
+On startup Flyway applies migrations from the single unified location `classpath:db/migration` (`V1__relational_schema.sql` as the baseline and `V2__PlatformSchema.java` for all subsequent relational and PostgreSQL/pgVector objects). Hibernate then validates the entity mappings. Use a new versioned migration (`V3+`) for future schema changes. H2 tests run the same unified location and skip PostgreSQL-only vector DDL automatically.
 
 - **New database:** Use the PostgreSQL image with pgvector installed. The migration account needs permission to create tables and indexes. A database administrator can preinstall the `vector` extension if the application account cannot install it.
-- **Existing Hibernate-managed database:** Back up the database and compare its relational tables, constraints and identity columns with `common/V1__relational_schema.sql`. Resolve differences first. For a database that matches V1, set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for the first startup only. This records V1 as the baseline. V2 adopts the existing vector table and index, checks the embedding width and preserves its rows. Remove the override after this startup. An empty database should use the defaults.
+- **Existing Hibernate-managed database:** Back up the database and compare its relational tables, constraints and identity columns with `db/migration/V1__relational_schema.sql`. Resolve differences first. For a database that matches V1, set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for the first startup only. This records V1 as the baseline. V2 adopts any existing `vector_store` table and index, checks the embedding width, preserves its rows, and adds all post-V1 platform tables and columns. Remove the override after this startup. An empty database should use the defaults.
 - **Embedding width:** Set `PGVECTOR_DIMENSIONS` before the first migration. Changing the width of an existing store requires a separate migration and re-embedding its documents.
 
 ### 4. Log in
@@ -161,8 +161,11 @@ Default credentials (change immediately in production):
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
 | `RAG_SIMILARITY_THRESHOLD` | `0.60` | Minimum cosine similarity for semantic results only. Calibrate on representative questions and documents for each embedding model. |
 | `RAG_TOP_K`             | `5`                                              | Maximum number of authorized passages after merging retrieval results |
-| `RAG_CHUNK_SIZE`        | `700`                                            | Target maximum characters per extracted RAG text chunk |
-| `RAG_CHUNK_OVERLAP`     | `100`                                            | Character overlap carried between consecutive chunks |
+| `RAG_CHUNKING`          | `STRUCTURED`                                     | Prose chunking strategy: `STRUCTURED` (clause and IMS heading aware) or `FIXED` |
+| `RAG_CHUNK_SIZE`        | `1800`                                           | Target characters per extracted RAG text chunk |
+| `RAG_CHUNK_MAX_SIZE`    | `2600`                                           | Maximum characters kept intact in a single structural clause/section |
+| `RAG_CHUNK_OVERLAP`     | `200`                                            | Character overlap carried when splitting oversized sections |
+| `RAG_NEIGHBOR_WINDOW`   | `1`                                              | Adjacent chunks (`chunk_index +/- N`) expanded within the same `section_path` (`0` disables) |
 | `APP_DATA_DIR`          | `./data`                                         | Local git-ignored disk directory storing uploaded RAG documents |
 | `UPLOAD_MAX_FILE_SIZE`  | `50MB`                                           | Maximum size per uploaded document |
 | `TIKA_ENABLED`          | `true`                                           | Enable Apache Tika 4.1 extraction for PDFs, Office documents, and images |
@@ -280,7 +283,11 @@ On startup, three protected system groups are automatically seeded and synchroni
 
 - **Clone & Customize:** Any of the 3 default groups (or any existing custom group) can be **cloned in one click** at **`/admin/roles`** into a new group (e.g., `ROLE_SENIOR_ANALYST` cloned from `ROLE_USER` with `CHAT_VIEW_CITATIONS` and `CHAT_THINKING_TOGGLE` enabled, without granting admin panel access).
 - **Create from Scratch:** Administrators create a custom group from any subset of `Permission`. The matrix on `/admin/roles` is the current list: chat (`CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`), images (`CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`), department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`) and administration (`ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`, `ADMIN_MANAGE_ATTACHMENTS`). File formats and image formats are chosen separately. An empty format list means every kind allowed by the checked upload permission.
-- **Chat Monitoring & Audit (`/admin/chats`):** Administrators (and any custom group granted `ADMIN_AUDIT_CHATS`) can review and inspect user conversation transcripts and per-message token metrics at **`/admin/chats`**.
+- **Per-Chatbot Delegated Group Ownership (`/admin/roles`):** Without granting full admin or department-wide roles, administrators can bind any group to **specific individual chatbots** (for example, granting a "Tender Managers" group ownership of the "Tender Chatbot") with three independent capabilities per chatbot:
+  1. **Manage Chatbot RAG Files:** Upload, assign/detach, re-index, and delete RAG documents scoped to that chatbot at `/admin/documents` (shared documents also attached to other chatbots cannot be deleted by a single-bot manager).
+  2. **Edit Operational Chatbot Settings:** Update the chatbot's `systemPrompt`, `description`, `icon`, and feature switches (`ragEnabled`, `thinkingEnabled`, charts/tables/diagrams, active toggle) at `/admin/chatbots`, while chatbot creation, deletion, department ownership, `ragFilterKey`, and LLM endpoint/provider/key remain locked.
+  3. **Audit Chatbot Conversations:** View user conversations and transcripts exclusively for that chatbot at `/admin/chats`.
+- **Chat Monitoring & Audit (`/admin/chats`):** Administrators (and any custom group granted global `ADMIN_AUDIT_CHATS` or per-chatbot audit access) can review and inspect user conversation transcripts and per-message token metrics at **`/admin/chats`**.
 
 ### 3. Hierarchical 3-Tier Token Quotas (`User → Group → Global`)
 

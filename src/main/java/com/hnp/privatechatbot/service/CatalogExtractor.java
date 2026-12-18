@@ -69,7 +69,8 @@ final class CatalogExtractor {
         String subject = "", location = "";
         int confidence = 0;
         for (Document chunk : cover) {
-            String text = repairHeader(filename, chunk.getText());
+            String rawText = stripContextHeader(chunk);
+            String text = repairHeader(filename, rawText);
             String folded = RagLookup.fold(text);
             String place = location(chunk);
             if (type.equals("OTHER") && text.contains("مناقصه") && !tenderNumber(text).isEmpty()) type = "TENDER";
@@ -102,7 +103,7 @@ final class CatalogExtractor {
         }
         var fields = new LinkedHashMap<String,String>();
         for (Document chunk : cover) {
-            var match = FIELD.matcher(chunk.getText());
+            var match = FIELD.matcher(stripContextHeader(chunk));
             while (match.find()) fields.putIfAbsent(match.group(1), match.group(2).strip());
         }
         if (revision.isEmpty()) {
@@ -134,6 +135,25 @@ final class CatalogExtractor {
             if (folded.contains(TYPES.get(type))) return type;
         }
         return "OTHER";
+    }
+
+    /** Strips any prepended contextual embedding header stored in {@code metadata.context_header}. */
+    static String stripContextHeader(Document doc) {
+        if (doc == null || doc.getText() == null) {
+            return "";
+        }
+        String text = doc.getText();
+        Map<String, Object> meta = doc.getMetadata();
+        if (meta != null) {
+            Object headerObj = meta.get("context_header");
+            if (headerObj != null) {
+                String header = headerObj.toString();
+                if (!header.isEmpty() && text.startsWith(header)) {
+                    text = text.substring(header.length()).stripLeading();
+                }
+            }
+        }
+        return text;
     }
 
     /** Preserve page or chunk provenance for generated catalog citations. */

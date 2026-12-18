@@ -333,22 +333,22 @@ be answered by passage retrieval at all.
 
 ## Suggested Order and Effort
 
-| Order | Task | Effort | Expected impact |
-|---|---|---|---|
-| 1 | R0.1 Golden set + runner | S | Enables everything else |
-| 2 | R1.1 Scoped vector query | S | Fixes silent recall loss with several bots |
-| 3 | R1.2 Structured chunking | M | High |
-| 4 | R1.3 Contextual header | S | High |
-| 5 | R1.4 Neighbor expansion | S | Medium–High |
-| 6 | R1.5 Grounding instructions | S | Medium |
-| 7 | R2.1 Reranker | M | High |
-| 8 | R2.2 Calibration | S | Medium |
-| 9 | R3.1 Whole-document answers | M | High for summary/checklist questions |
-| 10 | R5.1–R5.2 IMS revision + codes | M | High for IMS |
-| 11 | R2.3 Query rewriting, R2.4 synonyms | M | Medium |
-| 12 | R3.2 Precomputed summaries | M | Medium–High |
-| 13 | R4.1–R4.2 Structured facts | L | Enables cross-document questions |
-| 14 | R6 Extraction quality | L | Depends on source files |
+| Order | Task | Effort | Expected impact | Status |
+|---|---|---|---|---|
+| 1 | R0.1 Golden set + runner | S | Enables everything else | **Delivered** (`golden-questions.json` + `RagEvaluationRunnerTest`) |
+| 2 | R1.1 Scoped vector query | S | Fixes silent recall loss with several bots | **Delivered** (`ScopedVectorSearch`) |
+| 3 | R1.2 Structured chunking | M | High | **Delivered** (`StructureDetector`, `chunkSections`, `POST /admin/documents/reindex-all`) |
+| 4 | R1.3 Contextual header | S | High | **Delivered** (`context_header` + snippet stripping) |
+| 5 | R1.4 Neighbor expansion | S | Medium-High | **Delivered** (Flyway `V18` index + `PromptBudget`-bounded same-section expansion) |
+| 6 | R1.5 Grounding instructions | S | Medium | **Delivered** (`LlmService` checklist, verbatim quote, and inline citation rules) |
+| 7 | R2.1 Reranker | M | High | Planned |
+| 8 | R2.2 Calibration | S | Medium | Planned |
+| 9 | R3.1 Whole-document answers | M | High for summary/checklist questions | Planned |
+| 10 | R5.1-R5.2 IMS revision + codes | M | High for IMS | Planned |
+| 11 | R2.3 Query rewriting, R2.4 synonyms | M | Medium | Planned |
+| 12 | R3.2 Precomputed summaries | M | Medium-High | Planned |
+| 13 | R4.1-R4.2 Structured facts | L | Enables cross-document questions | Planned |
+| 14 | R6 Extraction quality | L | Depends on source files | Planned |
 
 S = up to 2 days, M = 3–7 days, L = more than a week (single developer estimate).
 

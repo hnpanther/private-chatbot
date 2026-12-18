@@ -85,6 +85,14 @@
                                           class="pcb-badge pcb-badge-neutral"
                                           th:text="${p.titleFa}"></span>
                                 </div>
+                                <!-- Per-chatbot delegated grants summary badges -->
+                                <div th:if="${grantsByRole != null and grantsByRole.containsKey(r.id) and !grantsByRole.get(r.id).isEmpty()}"
+                                     style="display:flex;flex-wrap:wrap;gap:0.25rem;margin-top:0.35rem;">
+                                    <span th:each="g : ${grantsByRole.get(r.id)}"
+                                          class="pcb-badge pcb-badge-brand"
+                                          style="font-size:0.7rem;"
+                                          th:text="${g.chatBot.name + ' (' + (g.canManageRag ? 'RAG ' : '') + (g.canEditSettings ? 'تنظیمات ' : '') + (g.canAuditChats ? 'گفتگوها' : '') + ')'}"></span>
+                                </div>
                             </td>
                             <td>
                                 <span th:if="${r.name == 'ROLE_ADMIN'}" class="pcb-badge pcb-badge-success">نامحدود</span>
@@ -123,6 +131,7 @@
                                             th:data-attachmb="${r.attachmentMaxBytes == null ? '' : (r.attachmentMaxBytes < 0 ? -1 : r.attachmentMaxBytes / 1048576)}"
                                             th:data-formats="${r.attachmentFormats != null ? r.attachmentFormats.![name()] : ''}"
                                             th:data-perms="${r.effectivePermissions.![name()]}"
+                                            th:data-botgrants="${grantTokensByRole != null ? grantTokensByRole.get(r.id) : ''}"
                                             onclick="openEditRoleDialog(this)">
                                         <i class="bi bi-pencil-square"></i>
                                     </button>
@@ -274,6 +283,43 @@
                         </label>
                     </div>
                 </div>
+
+                <!-- Per-Chatbot Delegated Operational Ownership Matrix -->
+                <div id="chatbotDelegationSection"
+                     th:if="${allChatbots != null and !allChatbots.isEmpty()}"
+                     style="margin-top:0.95rem;padding-top:0.85rem;border-top:1px solid var(--border-subtle);">
+                    <label class="pcb-label">
+                        <i class="bi bi-robot" style="color:var(--brand);"></i>
+                        <span>واگذاری مدیریت اختصاصی چت‌بات‌های مشخص به این گروه (اختیاری)</span>
+                    </label>
+                    <p style="margin:0 0 0.65rem;font-size:0.74rem;color:var(--text-muted);">
+                        بدون نیاز به اعطای دسترسی کل واحد یا ادمین، می‌توانید به این گروه اجازه دهید فایل‌های RAG یک چت‌بات مشخص (مثلاً چت‌بات مناقصات) را کم‌وزیاد کند، تنظیمات عملیاتی آن را ویرایش کند یا گفتگوهای کاربران با همان چت‌بات را ببیند.
+                    </p>
+                    <div style="display:grid;gap:0.5rem;">
+                        <div th:each="bot : ${allChatbots}"
+                             style="padding:0.65rem 0.8rem;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--bg-subtle);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.6rem;">
+                            <div>
+                                <div style="font-weight:700;font-size:0.83rem;" th:text="${bot.name}"></div>
+                                <div style="font-size:0.72rem;color:var(--text-muted);"
+                                     th:text="${bot.department != null ? bot.department.fullHierarchyName : ''}"></div>
+                            </div>
+                            <div style="display:flex;flex-wrap:wrap;gap:0.85rem;font-size:0.78rem;">
+                                <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                                    <input type="checkbox" name="grantRagBotIds" th:value="${bot.id}" class="bot-grant-rag">
+                                    <span>مدیریت فایل‌های RAG</span>
+                                </label>
+                                <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                                    <input type="checkbox" name="grantSettingsBotIds" th:value="${bot.id}" class="bot-grant-settings">
+                                    <span>تنظیمات پایه چت‌بات</span>
+                                </label>
+                                <label style="display:inline-flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                                    <input type="checkbox" name="grantAuditBotIds" th:value="${bot.id}" class="bot-grant-audit">
+                                    <span>مشاهده گفتگوهای چت‌بات</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
             <div class="pcb-dialog-footer">
                 <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
@@ -313,6 +359,8 @@
             cb.onchange = syncAttachmentPolicy;
         });
         document.querySelectorAll('.role-format-check').forEach(cb => { cb.checked = false; });
+        applyBotGrantChecks('');
+        setBotGrantSectionVisible(true);
         syncAttachmentPolicy();
         document.getElementById('roleModalTitle').textContent = 'ساخت گروه سفارشی جدید';
         window.PcbUI.openDialog('editRoleModal');
@@ -344,6 +392,8 @@
             cb.checked = formats.length === 0 ? granted : formats.includes(cb.value);
         });
         syncAttachmentPolicy();
+        applyBotGrantChecks(d.botgrants || '');
+        setBotGrantSectionVisible(d.name !== 'ROLE_ADMIN');
         document.getElementById('permissionsMatrixSection').style.opacity = isSystem ? '0.55' : '1';
         document.getElementById('permissionsMatrixSection').style.pointerEvents = isSystem ? 'none' : 'auto';
 
@@ -351,6 +401,35 @@
             ? 'تنظیم سهمیه توکن گروه پیش‌فرض: ' + (d.displayname || '')
             : 'ویرایش گروه سفارشی: ' + (d.displayname || '');
         window.PcbUI.openDialog('editRoleModal');
+    }
+
+    // Parse compact "botId:RSA;..." dataset string and apply per-chatbot checkboxes
+    function applyBotGrantChecks(encoded) {
+        const map = {};
+        if (encoded) {
+            encoded.split(';').filter(Boolean).forEach(part => {
+                const idx = part.indexOf(':');
+                if (idx > 0) {
+                    map[part.substring(0, idx)] = part.substring(idx + 1);
+                }
+            });
+        }
+        document.querySelectorAll('.bot-grant-rag').forEach(cb => {
+            cb.checked = !!(map[cb.value] && map[cb.value].includes('R'));
+        });
+        document.querySelectorAll('.bot-grant-settings').forEach(cb => {
+            cb.checked = !!(map[cb.value] && map[cb.value].includes('S'));
+        });
+        document.querySelectorAll('.bot-grant-audit').forEach(cb => {
+            cb.checked = !!(map[cb.value] && map[cb.value].includes('A'));
+        });
+    }
+
+    function setBotGrantSectionVisible(visible) {
+        const sec = document.getElementById('chatbotDelegationSection');
+        if (sec) {
+            sec.style.display = visible ? '' : 'none';
+        }
     }
 
     function syncAttachmentPolicy() {

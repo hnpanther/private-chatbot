@@ -46,6 +46,13 @@ public class UserService implements UserDetailsService {
     private final DepartmentRepository departmentRepository;
     private final PasswordEncoder passwordEncoder;
 
+    private ChatbotDelegationService chatbotDelegationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
+        this.chatbotDelegationService = chatbotDelegationService;
+    }
+
     /**
      * Local-password half of authentication called by {@code DaoAuthenticationProvider}.
      *
@@ -89,6 +96,11 @@ public class UserService implements UserDetailsService {
                 for (var perm : role.getPermissions()) {
                     authorities.add(new SimpleGrantedAuthority(perm.authority()));
                 }
+            }
+        }
+        if (chatbotDelegationService != null) {
+            for (String botAuth : chatbotDelegationService.resolveGrantedAuthorities(user)) {
+                authorities.add(new SimpleGrantedAuthority(botAuth));
             }
         }
 

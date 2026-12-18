@@ -41,6 +41,12 @@ public class AdminService {
 
     private KnowledgeDocumentRepository knowledgeDocumentRepository;
     private KnowledgeDocumentService knowledgeDocumentService;
+    private ChatbotDelegationService chatbotDelegationService;
+
+    @Autowired(required = false)
+    public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
+        this.chatbotDelegationService = chatbotDelegationService;
+    }
 
     @Autowired(required = false)
     public void setKnowledgeDocumentRepository(KnowledgeDocumentRepository knowledgeDocumentRepository) {
@@ -159,6 +165,9 @@ public class AdminService {
         log.info("Deleting chatbot: id={}", id);
         llmService.evictCache(id);
         chatBotRepository.findById(id).ifPresent(chatBot -> {
+            if (chatbotDelegationService != null) {
+                chatbotDelegationService.deleteGrantsForChatBot(id);
+            }
             if (knowledgeDocumentService != null) {
                 knowledgeDocumentService.detachChatBotFromDocuments(chatBot);
             }

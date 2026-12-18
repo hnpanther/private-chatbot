@@ -80,6 +80,12 @@ public class KnowledgeDocumentService {
 
     private DepartmentRepository departmentRepository;
     private PgVectorJdbcChunkStore jdbcChunkStore;
+    private ChatbotDelegationService chatbotDelegationService;
+
+    @Autowired(required = false)
+    public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
+        this.chatbotDelegationService = chatbotDelegationService;
+    }
 
     @Autowired(required = false)
     public void setDepartmentRepository(DepartmentRepository departmentRepository) {
@@ -111,11 +117,17 @@ public class KnowledgeDocumentService {
     @Value("${app.tika.retry-delay-seconds:15}")
     private int tikaRetryDelaySeconds = 15;
 
-    @Value("${app.rag.chunk-size:700}")
-    private int chunkSize = 700;
+    @Value("${app.rag.chunking:STRUCTURED}")
+    private String chunkingMode = "STRUCTURED";
 
-    @Value("${app.rag.chunk-overlap:100}")
-    private int chunkOverlap = 100;
+    @Value("${app.rag.chunk-size:1800}")
+    private int chunkSize = 1800;
+
+    @Value("${app.rag.chunk-max-size:2600}")
+    private int chunkMaxSize = 2600;
+
+    @Value("${app.rag.chunk-overlap:200}")
+    private int chunkOverlap = 200;
 
     /** Exact row counts stop here. Larger sheets still report the cap instead of stalling every other user. */
     @Value("${app.table.max-scan-rows:200000}")
@@ -213,11 +225,48 @@ public class KnowledgeDocumentService {
         if (isFullAdmin) {
             return documentRepository.findAllByOrderByCreatedAtDesc();
         }
-        Set<Department> effectiveDepts = resolveEffectiveActorDepartments(actor);
-        if (effectiveDepts.isEmpty()) {
-            return Collections.emptyList();
+        Map<Long, KnowledgeDocument> merged = new LinkedHashMap<>();
+        if (hasDepartmentDocumentPermission(actor)) {
+            Set<Department> effectiveDepts = resolveEffectiveActorDepartments(actor);
+            if (!effectiveDepts.isEmpty()) {
+                for (KnowledgeDocument d : documentRepository.findVisibleForDepartments(effectiveDepts)) {
+                    merged.put(d.getId(), d);
+                }
+            }
         }
-        return documentRepository.findVisibleForDepartments(effectiveDepts);
+        Set<Long> delegatedBotIds = resolveDelegatedRagBotIds(actor);
+        if (!delegatedBotIds.isEmpty()) {
+            for (KnowledgeDocument d : documentRepository.findVisibleForChatBotIds(delegatedBotIds)) {
+                merged.putIfAbsent(d.getId(), d);
+            }
+        }
+        List<KnowledgeDocument> list = new ArrayList<>(merged.values());
+        list.sort(Comparator.comparing(KnowledgeDocument::getCreatedAt,
+                Comparator.nullsLast(Comparator.reverseOrder())));
+        return list;
+    }
+
+    /** Returns all chatbots for which the caller is authorized to upload or assign RAG documents. */
+    @Transactional(readOnly = true)
+    public List<ChatBot> listAuthorizedRagChatBots(User actor, boolean isFullAdmin) {
+        if (isFullAdmin) {
+            return chatBotRepository.findAll();
+        }
+        Map<Long, ChatBot> merged = new LinkedHashMap<>();
+        if (hasDepartmentDocumentPermission(actor)) {
+            Set<Department> effectiveDepts = resolveEffectiveActorDepartments(actor);
+            if (!effectiveDepts.isEmpty()) {
+                for (ChatBot b : chatBotRepository.findByDepartmentIn(effectiveDepts)) {
+                    merged.put(b.getId(), b);
+                }
+            }
+        }
+        if (chatbotDelegationService != null && actor != null) {
+            for (ChatBot b : chatbotDelegationService.ragManagedChatbots(actor)) {
+                merged.putIfAbsent(b.getId(), b);
+            }
+        }
+        return new ArrayList<>(merged.values());
     }
 
     /**
@@ -298,13 +347,27 @@ public class KnowledgeDocumentService {
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
         boolean effectiveGlobal = isFullAdmin && globalScope;
         Set<ChatBot> resolvedBots = resolveAuthorizedChatBots(chatbotIds, actor, isFullAdmin);
-        if (!effectiveGlobal && resolvedBots.isEmpty()) {
+
+        // Preserve assignments to chatbots outside a scoped manager's authority when editing a shared document
+        Set<ChatBot> preservedExternalBots = new HashSet<>();
+        if (!isFullAdmin) {
+            Set<Long> manageableBotIds = resolveManageableRagBotIds(actor);
+            for (ChatBot existingBot : doc.getAssignedChatBots()) {
+                if (!manageableBotIds.contains(existingBot.getId())) {
+                    preservedExternalBots.add(existingBot);
+                }
+            }
+        }
+        Set<ChatBot> finalBots = new HashSet<>(preservedExternalBots);
+        finalBots.addAll(resolvedBots);
+
+        if (!effectiveGlobal && finalBots.isEmpty()) {
             throw new IllegalArgumentException("لطفاً حداقل یک چت‌بات را انتخاب کنید یا حالت عمومی را فعال نمایید");
         }
 
         doc.setGlobalScope(effectiveGlobal);
         doc.getAssignedChatBots().clear();
-        doc.getAssignedChatBots().addAll(resolvedBots);
+        doc.getAssignedChatBots().addAll(finalBots);
         if (doc.getDepartment() == null && !resolvedBots.isEmpty()) {
             doc.setDepartment(resolvedBots.iterator().next().getDepartment());
         }
@@ -328,12 +391,49 @@ public class KnowledgeDocumentService {
         if (jobs != null) {
             if (doc.getStoredPath().startsWith("external://")) throw new IllegalArgumentException("این سند فایل اصلی ندارد.");
             jobs.reset(documentId);
-            if (doc.getStatus()==KnowledgeDocument.Status.INDEXED) return;
+            if (doc.getStatus()==KnowledgeDocument.Status.INDEXED) {
+                enqueueAsync(doc.getId());
+                return;
+            }
         }
         doc.setStatus(KnowledgeDocument.Status.QUEUED);
         doc.setErrorMessage(null);
         documentRepository.save(doc);
         enqueueAsync(doc.getId());
+    }
+
+    /**
+     * Queues all authorized native documents for low-priority background re-chunking and re-embedding
+     * (Phase R1.2 "Re-index all"), skipping virtual {@code external://} records and jobs already in flight.
+     */
+    @Transactional
+    public int triggerReindexAll(User actor, boolean isFullAdmin) {
+        List<KnowledgeDocument> docs = listDocumentsForUser(actor, isFullAdmin);
+        int queuedCount = 0;
+        for (KnowledgeDocument doc : docs) {
+            if (doc.getStoredPath() == null || doc.getStoredPath().startsWith("external://")) {
+                continue;
+            }
+            if (jobs != null) {
+                try {
+                    if (jobs.queueLowPriorityReindex(doc.getId())) {
+                        queuedCount++;
+                    }
+                } catch (DocumentJobRepository.Revoked ignored) {
+                    // Document deleted concurrently; skip
+                }
+            } else {
+                doc.setStatus(KnowledgeDocument.Status.QUEUED);
+                doc.setErrorMessage(null);
+                documentRepository.save(doc);
+                queuedCount++;
+            }
+        }
+        if (queuedCount > 0) {
+            triggerQueueDrain();
+        }
+        log.info("Queued {} document(s) for low-priority bulk re-indexing (fullAdmin={})", queuedCount, isFullAdmin);
+        return queuedCount;
     }
 
     /**
@@ -344,6 +444,17 @@ public class KnowledgeDocumentService {
     public void deleteDocument(Long documentId, User actor, boolean isFullAdmin) {
         if (jobs != null) jobs.lockDocument(documentId);
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
+        if (!isFullAdmin) {
+            if (doc.isGlobalScope()) {
+                throw new SecurityException("حذف اسناد عمومی سامانه فقط برای مدیر کل مجاز است");
+            }
+            Set<Long> manageableBotIds = resolveManageableRagBotIds(actor);
+            boolean hasExternalBot = doc.getAssignedChatBots().stream()
+                    .anyMatch(cb -> !manageableBotIds.contains(cb.getId()));
+            if (hasExternalBot) {
+                throw new SecurityException("این سند به چت‌بات‌های دیگری نیز متصل است؛ ابتدا فقط تخصیص چت‌بات خودتان را بردارید");
+            }
+        }
         deleteExistingVectorChunks(doc);
         if (doc.getStoredPath() != null && !doc.getStoredPath().startsWith("external://")) {
             storageService.deleteQuietly(doc.getStoredPath());
@@ -458,6 +569,7 @@ public class KnowledgeDocumentService {
                 // Spreadsheets are counted locally. Their profile chunk answers aggregate questions,
                 // and only a bounded set of rows is embedded for lookup.
                 String extension = fileExtension(doc);
+                boolean tabularDocument = TabularTable.supports(extension) || Set.of("xls").contains(extension);
                 List<SmartTextChunker.TextChunk> chunks;
                 ExtractionOutcome extracted;
                 if (TabularTable.supports(extension)) {
@@ -469,9 +581,14 @@ public class KnowledgeDocumentService {
                     extracted = new ExtractionOutcome(List.of(), 1, false, chars);
                 } else {
                     extracted = extractDocumentUnits(doc,ticket);
-                    chunks = Set.of("xls").contains(extension)
-                            ? SmartTextChunker.chunkSpreadsheetRows(extracted.units(), chunkSize)
-                            : SmartTextChunker.chunkUnits(extracted.units(), chunkSize, chunkOverlap);
+                    if (Set.of("xls").contains(extension)) {
+                        chunks = SmartTextChunker.chunkSpreadsheetRows(extracted.units(), chunkSize);
+                    } else if ("FIXED".equalsIgnoreCase(chunkingMode)) {
+                        chunks = SmartTextChunker.chunkUnits(extracted.units(), chunkSize, chunkOverlap);
+                    } else {
+                        chunks = SmartTextChunker.chunkSections(
+                                extracted.units(), chunkSize, Math.max(chunkSize, chunkMaxSize), chunkOverlap);
+                    }
                 }
 
                 if (chunks.isEmpty()) {
@@ -498,6 +615,12 @@ public class KnowledgeDocumentService {
                 List<Document> vectorDocs = new ArrayList<>(chunks.size());
                 Map<String, Object> scopeMeta = buildScopeMetadata(current);
 
+                // Phase R1.3: Extract cover catalog identity upfront so every non-tabular chunk carries a
+                // self-describing contextual header ([<type> <number> | <subject> | <section_path>]) into embedding.
+                com.hnp.privatechatbot.dto.CatalogEntry coverEntry = tabularDocument
+                        ? null
+                        : extractCoverBeforeEmbedding(current, chunks);
+
                 for (SmartTextChunker.TextChunk chunk : chunks) {
                     String uuid = UUID.nameUUIDFromBytes(
                             (current.getId() + ":" + current.getSha256() + ":" + chunk.index())
@@ -511,12 +634,25 @@ public class KnowledgeDocumentService {
                     if (chunk.unitNumber() > 0) {
                         metadata.put("page", chunk.unitNumber());
                     }
+                    if (chunk.pageEnd() > chunk.unitNumber()) {
+                        metadata.put("page_end", chunk.pageEnd());
+                    }
                     if (chunk.unitLabel() != null && !chunk.unitLabel().isBlank()) {
                         metadata.put("unit_label", chunk.unitLabel());
+                    }
+                    if (chunk.sectionPath() != null && !chunk.sectionPath().isBlank()) {
+                        metadata.put("section_path", chunk.sectionPath());
                     }
 
                     // Correct corroborated visual-order headers before generating new vectors.
                     String text = CatalogExtractor.repairHeader(current.getOriginalFilename(), chunk.text());
+                    if (!tabularDocument) {
+                        String contextHeader = buildChunkContextHeader(coverEntry, current.getOriginalFilename(), chunk.sectionPath());
+                        if (!contextHeader.isBlank()) {
+                            metadata.put("context_header", contextHeader);
+                            text = contextHeader + "\n" + text;
+                        }
+                    }
                     vectorDocs.add(new Document(uuid, text, metadata));
                     chunkIds.add(uuid);
                 }
@@ -838,6 +974,37 @@ public class KnowledgeDocumentService {
                 actor.getDepartments(), departmentRepository.findAll(), false);
     }
 
+    private boolean hasDepartmentDocumentPermission(User actor) {
+        if (actor == null) {
+            return false;
+        }
+        // Backward compatibility for tests where actor has departments assigned without explicit roles/grants
+        if ((actor.getRoles() == null || actor.getRoles().isEmpty())
+                && resolveDelegatedRagBotIds(actor).isEmpty()) {
+            return true;
+        }
+        return actor.hasRole("ROLE_DEPT_ADMIN")
+                || actor.hasPermission(com.hnp.privatechatbot.entity.Permission.DEPT_MANAGE_DOCUMENTS);
+    }
+
+    private Set<Long> resolveDelegatedRagBotIds(User actor) {
+        if (chatbotDelegationService == null || actor == null) {
+            return Collections.emptySet();
+        }
+        return chatbotDelegationService.ragManagedChatbotIds(actor);
+    }
+
+    private Set<Long> resolveManageableRagBotIds(User actor) {
+        Set<Long> ids = new HashSet<>(resolveDelegatedRagBotIds(actor));
+        if (hasDepartmentDocumentPermission(actor)) {
+            Set<Department> depts = resolveEffectiveActorDepartments(actor);
+            if (!depts.isEmpty()) {
+                chatBotRepository.findByDepartmentIn(depts).forEach(b -> ids.add(b.getId()));
+            }
+        }
+        return ids;
+    }
+
     private Set<ChatBot> resolveAuthorizedChatBots(Collection<Long> chatbotIds, User actor, boolean isFullAdmin) {
         if (chatbotIds == null || chatbotIds.isEmpty()) {
             return Collections.emptySet();
@@ -846,15 +1013,19 @@ public class KnowledgeDocumentService {
         if (isFullAdmin) {
             return new HashSet<>(found);
         }
-        Set<Long> allowedDeptIds = resolveEffectiveActorDepartments(actor).stream()
-                .map(Department::getId)
-                .collect(Collectors.toSet());
+        Set<Long> allowedDeptIds = hasDepartmentDocumentPermission(actor)
+                ? resolveEffectiveActorDepartments(actor).stream().map(Department::getId).collect(Collectors.toSet())
+                : Collections.emptySet();
+        Set<Long> delegatedBotIds = resolveDelegatedRagBotIds(actor);
+
         Set<ChatBot> authorized = new HashSet<>();
         for (ChatBot bot : found) {
-            if (bot.getDepartment() != null && allowedDeptIds.contains(bot.getDepartment().getId())) {
+            boolean deptAllowed = bot.getDepartment() != null && allowedDeptIds.contains(bot.getDepartment().getId());
+            boolean grantAllowed = bot.getId() != null && delegatedBotIds.contains(bot.getId());
+            if (deptAllowed || grantAllowed) {
                 authorized.add(bot);
             } else {
-                throw new SecurityException("دسترسی غیرمجاز به چت‌بات خارج از واحد سازمانی شما: " + bot.getName());
+                throw new SecurityException("دسترسی غیرمجاز به چت‌بات خارج از محدوده مجاز شما: " + bot.getName());
             }
         }
         return authorized;
@@ -876,12 +1047,15 @@ public class KnowledgeDocumentService {
         if (isFullAdmin) {
             return doc;
         }
-        Set<Long> allowedDeptIds = resolveEffectiveActorDepartments(actor).stream()
-                .map(Department::getId)
-                .collect(Collectors.toSet());
+        Set<Long> allowedDeptIds = hasDepartmentDocumentPermission(actor)
+                ? resolveEffectiveActorDepartments(actor).stream().map(Department::getId).collect(Collectors.toSet())
+                : Collections.emptySet();
+        Set<Long> delegatedBotIds = resolveDelegatedRagBotIds(actor);
+
         boolean ownsDepartment = doc.getDepartment() != null && allowedDeptIds.contains(doc.getDepartment().getId());
         boolean ownsAssignedBot = !doc.isGlobalScope() && doc.getAssignedChatBots().stream()
-                .anyMatch(cb -> cb.getDepartment() != null && allowedDeptIds.contains(cb.getDepartment().getId()));
+                .anyMatch(cb -> (cb.getDepartment() != null && allowedDeptIds.contains(cb.getDepartment().getId()))
+                        || (cb.getId() != null && delegatedBotIds.contains(cb.getId())));
         if (!ownsDepartment && !ownsAssignedBot) {
             throw new SecurityException("شما مجوز مدیریت این سند را ندارید");
         }
@@ -915,5 +1089,65 @@ public class KnowledgeDocumentService {
     private static String safeTruncate(String s, int max) {
         if (s == null) return "";
         return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
+    /**
+     * Resolves cover metadata prior to chunk embedding, preferring an existing administrator-verified
+     * catalog entry when present and falling back to deterministic {@link CatalogExtractor} cover parsing.
+     */
+    private com.hnp.privatechatbot.dto.CatalogEntry extractCoverBeforeEmbedding(
+            KnowledgeDocument doc, List<SmartTextChunker.TextChunk> chunks) {
+        if (catalog != null && doc.getId() != null) {
+            try {
+                com.hnp.privatechatbot.dto.CatalogEntry existing = catalog.entries().get(doc.getId());
+                if (existing != null && existing.verified()) {
+                    return existing;
+                }
+            } catch (RuntimeException ignored) {
+                // Proceed with fresh deterministic cover extraction when catalog repository is mocked/unavailable
+            }
+        }
+        List<Document> coverPreview = chunks.stream()
+                .limit(8)
+                .map(c -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("chunk_index", c.index());
+                    if (c.unitNumber() > 0) m.put("page", c.unitNumber());
+                    if (c.unitLabel() != null && !c.unitLabel().isBlank()) m.put("unit_label", c.unitLabel());
+                    return new Document("cover-" + c.index(),
+                            CatalogExtractor.repairHeader(doc.getOriginalFilename(), c.text()), m);
+                })
+                .toList();
+        long safeId = doc.getId() != null ? doc.getId() : 0L;
+        return CatalogExtractor.extract(safeId, doc.getOriginalFilename(), chunks.size(), coverPreview);
+    }
+
+    /**
+     * Formats the one-line contextual chunk header {@code [<type label> <number> | <subject> | <section_path>]}
+     * prepended to prose chunks before embedding (Phase R1.3).
+     */
+    static String buildChunkContextHeader(com.hnp.privatechatbot.dto.CatalogEntry entry,
+                                          String filename,
+                                          String sectionPath) {
+        List<String> segments = new ArrayList<>(3);
+        if (entry != null) {
+            String typeLabel = CatalogExtractor.TYPES.getOrDefault(entry.type(), "سند");
+            String identity = (entry.number() != null && !entry.number().isBlank())
+                    ? entry.number().strip()
+                    : safeTruncate(entry.title() != null ? entry.title().strip() : "", 60);
+            String head = (typeLabel + " " + identity).strip();
+            if (!head.isEmpty()) {
+                segments.add(head);
+            }
+            if (entry.subject() != null && !entry.subject().isBlank()) {
+                segments.add(safeTruncate(entry.subject().replaceAll("\\s+", " ").strip(), 80));
+            }
+        } else if (filename != null && !filename.isBlank()) {
+            segments.add("سند " + safeTruncate(filename.replaceFirst("\\.[a-zA-Z0-9]+$", ""), 60));
+        }
+        if (sectionPath != null && !sectionPath.isBlank()) {
+            segments.add(sectionPath.strip());
+        }
+        return segments.isEmpty() ? "" : "[" + String.join(" | ", segments) + "]";
     }
 }

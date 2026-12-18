@@ -2,18 +2,25 @@ package com.hnp.privatechatbot.controller;
 
 import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.AttachmentFormat;
+import com.hnp.privatechatbot.entity.ChatbotRoleGrant;
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.Role;
+import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.repository.ChatMessageRepository;
 import com.hnp.privatechatbot.repository.ChatSessionRepository;
+import com.hnp.privatechatbot.service.AdminService;
 import com.hnp.privatechatbot.service.AppSettingService;
 import com.hnp.privatechatbot.service.ChatAttachmentService;
+import com.hnp.privatechatbot.service.ChatbotDelegationService;
 import com.hnp.privatechatbot.service.RoleService;
+import com.hnp.privatechatbot.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -49,6 +56,15 @@ public class AccessAndSettingsAdminController {
     private final ChatMessageRepository messageRepository;
     private final ChatAttachmentService attachments;
 
+    @Autowired(required = false)
+    private ChatbotDelegationService chatbotDelegationService;
+
+    @Autowired(required = false)
+    private AdminService adminService;
+
+    @Autowired(required = false)
+    private UserService userService;
+
     // ── Groups / Roles Management (/admin/roles) ──────────────────────────────
 
     @GetMapping("/roles")
@@ -60,10 +76,32 @@ public class AccessAndSettingsAdminController {
                         LinkedHashMap::new,
                         Collectors.toList()
                 ));
+
+        Map<Long, List<ChatbotRoleGrant>> grantsByRole = chatbotDelegationService != null
+                ? chatbotDelegationService.grantsByRole()
+                : Collections.emptyMap();
+
+        // Compact per-role CSV encoding ("botId:R|S|A;...") for Thymeleaf th:data-botgrants binding
+        Map<Long, String> grantTokensByRole = new LinkedHashMap<>();
+        for (Role r : roles) {
+            List<ChatbotRoleGrant> list = grantsByRole.getOrDefault(r.getId(), Collections.emptyList());
+            String encoded = list.stream()
+                    .filter(ChatbotRoleGrant::hasAnyCapability)
+                    .map(g -> g.getChatBot().getId() + ":"
+                            + (g.isCanManageRag() ? "R" : "")
+                            + (g.isCanEditSettings() ? "S" : "")
+                            + (g.isCanAuditChats() ? "A" : ""))
+                    .collect(Collectors.joining(";"));
+            grantTokensByRole.put(r.getId(), encoded);
+        }
+
         model.addAttribute("roles", roles);
         model.addAttribute("groupedPermissions", groupedPermissions);
         model.addAttribute("allPermissions", Permission.values());
         model.addAttribute("attachmentFormats", AttachmentFormat.values());
+        model.addAttribute("allChatbots", adminService != null ? adminService.getAllChatBots() : Collections.emptyList());
+        model.addAttribute("grantsByRole", grantsByRole);
+        model.addAttribute("grantTokensByRole", grantTokensByRole);
         return "admin/roles";
     }
 
@@ -93,9 +131,12 @@ public class AccessAndSettingsAdminController {
                            @RequestParam(required = false) Long monthlyTokenLimit,
                            @RequestParam(required = false) Long attachmentMaxMegabytes,
                            @RequestParam(required = false) List<AttachmentFormat> attachmentFormats,
+                           @RequestParam(required = false) List<Long> grantRagBotIds,
+                           @RequestParam(required = false) List<Long> grantSettingsBotIds,
+                           @RequestParam(required = false) List<Long> grantAuditBotIds,
                            RedirectAttributes ra) {
         try {
-            roleService.saveRole(
+            Role saved = roleService.saveRole(
                     id,
                     displayName,
                     customCode,
@@ -106,7 +147,12 @@ public class AccessAndSettingsAdminController {
                     attachmentMaxMegabytes,
                     attachmentFormats != null ? attachmentFormats : Collections.emptyList()
             );
-            ra.addFlashAttribute("success", "تنظیمات و مجوزهای گروه با موفقیت ذخیره شد.");
+            if (chatbotDelegationService != null && saved != null) {
+                chatbotDelegationService.replaceRoleGrants(
+                        saved,
+                        buildGrantSpecs(grantRagBotIds, grantSettingsBotIds, grantAuditBotIds));
+            }
+            ra.addFlashAttribute("success", "تنظیمات، مجوزها و دسترسی‌های اختصاصی چت‌بات گروه با موفقیت ذخیره شد.");
         } catch (Exception e) {
             log.warn("Failed saving role id={}: {}", id, e.getMessage());
             ra.addFlashAttribute("error", e.getMessage());
@@ -149,19 +195,41 @@ public class AccessAndSettingsAdminController {
 
     @GetMapping("/chats")
     public String auditChatsPage(@RequestParam(required = false) Long sessionId, Model model, Authentication authentication) {
-        List<ChatSession> recentSessions = sessionRepository.findRecentForAudit(PageRequest.of(0, 100));
+        boolean globalAudit = hasGlobalChatAuditAuthority(authentication);
+        java.util.Set<Long> scopedBotIds = Collections.emptySet();
+
+        List<ChatSession> recentSessions;
+        if (globalAudit) {
+            recentSessions = sessionRepository.findRecentForAudit(PageRequest.of(0, 100));
+        } else {
+            User actor = (userService != null && authentication != null && authentication.getName() != null)
+                    ? userService.findByUsername(authentication.getName())
+                    : null;
+            scopedBotIds = (chatbotDelegationService != null && actor != null)
+                    ? chatbotDelegationService.chatAuditableChatbotIds(actor)
+                    : Collections.emptySet();
+            if (scopedBotIds.isEmpty()) {
+                throw new AccessDeniedException("شما مجوز نظارت بر مکالمات این بخش را ندارید");
+            }
+            recentSessions = sessionRepository.findRecentForAuditByChatBotIds(scopedBotIds, PageRequest.of(0, 100));
+        }
 
         ChatSession inspectedSession = null;
         List<ChatMessage> inspectedMessages = Collections.emptyList();
         if (sessionId != null) {
             inspectedSession = sessionRepository.findForAuditById(sessionId).orElse(null);
             if (inspectedSession != null) {
+                if (!globalAudit && (inspectedSession.getChatBot() == null
+                        || !scopedBotIds.contains(inspectedSession.getChatBot().getId()))) {
+                    throw new AccessDeniedException("شما مجوز مشاهده گفتگوهای این چت‌بات را ندارید");
+                }
                 inspectedMessages = messageRepository.findBySessionOrderByCreatedAtAsc(inspectedSession);
             }
         }
 
         model.addAttribute("sessions", recentSessions);
         model.addAttribute("inspectedSession", inspectedSession);
+        model.addAttribute("scopedChatAudit", !globalAudit);
         // Audit access alone does not grant the administrator's retrieval diagnostics.
         Map<Long, List<RagCitationDto>> evidence = new LinkedHashMap<>();
         if (authentication != null && authentication.getAuthorities().stream()
@@ -213,5 +281,33 @@ public class AccessAndSettingsAdminController {
             ra.addAttribute("page", page);
         }
         return "redirect:/admin/attachments";
+    }
+
+    private static boolean hasGlobalChatAuditAuthority(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority())
+                        || "PERM_ADMIN_AUDIT_CHATS".equals(a.getAuthority()));
+    }
+
+    private static List<ChatbotDelegationService.GrantSpec> buildGrantSpecs(List<Long> ragBotIds,
+                                                                            List<Long> settingsBotIds,
+                                                                            List<Long> auditBotIds) {
+        java.util.Set<Long> rag = ragBotIds != null ? new java.util.HashSet<>(ragBotIds) : Collections.emptySet();
+        java.util.Set<Long> settings = settingsBotIds != null ? new java.util.HashSet<>(settingsBotIds) : Collections.emptySet();
+        java.util.Set<Long> audit = auditBotIds != null ? new java.util.HashSet<>(auditBotIds) : Collections.emptySet();
+
+        java.util.Set<Long> union = new java.util.LinkedHashSet<>();
+        union.addAll(rag);
+        union.addAll(settings);
+        union.addAll(audit);
+
+        List<ChatbotDelegationService.GrantSpec> specs = new java.util.ArrayList<>(union.size());
+        for (Long botId : union) {
+            if (botId != null) {
+                specs.add(new ChatbotDelegationService.GrantSpec(
+                        botId, rag.contains(botId), settings.contains(botId), audit.contains(botId)));
+            }
+        }
+        return specs;
     }
 }

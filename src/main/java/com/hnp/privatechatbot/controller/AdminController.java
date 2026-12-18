@@ -47,6 +47,9 @@ public class AdminController {
     private final RoleRepository roleRepository;
     private final LoginAttempts loginAttempts;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.ChatbotDelegationService chatbotDelegationService;
+
     /** Renders the admin overview dashboard with system-wide counters and token usage metrics. */
     @GetMapping
     public String dashboard(Model model) {
@@ -184,28 +187,95 @@ public class AdminController {
     @GetMapping("/chatbots")
     public String chatbots(Authentication authentication, Model model) {
         log.debug("GET /admin/chatbots");
-        if (isFullAdmin(authentication)) {
-            model.addAttribute("chatbots", adminService.getAllChatBots());
-            model.addAttribute("departments", adminService.getAllDepartments());
+        boolean fullAdmin = isFullAdmin(authentication);
+        boolean deptBotAdmin = hasDeptBotManageAuthority(authentication);
+        boolean canCreateOrDelete = fullAdmin || deptBotAdmin;
+
+        List<ChatBot> visibleBots;
+        List<Department> visibleDepts;
+        Set<Long> restrictedSettingsBotIds = new java.util.HashSet<>();
+
+        if (fullAdmin) {
+            visibleBots = adminService.getAllChatBots();
+            visibleDepts = adminService.getAllDepartments();
         } else {
-            Set<Department> allowedDepts = resolveActorDepartments(authentication);
-            model.addAttribute("chatbots", adminService.getChatBotsForDepartments(allowedDepts));
-            model.addAttribute("departments", new ArrayList<>(allowedDepts));
+            java.util.Map<Long, ChatBot> botMap = new java.util.LinkedHashMap<>();
+            java.util.Map<Long, Department> deptMap = new java.util.LinkedHashMap<>();
+            Set<Long> fullDeptBotIds = new java.util.HashSet<>();
+
+            if (deptBotAdmin) {
+                Set<Department> allowedDepts = resolveActorDepartments(authentication);
+                for (Department d : allowedDepts) deptMap.put(d.getId(), d);
+                for (ChatBot b : adminService.getChatBotsForDepartments(allowedDepts)) {
+                    botMap.put(b.getId(), b);
+                    fullDeptBotIds.add(b.getId());
+                }
+            }
+            if (chatbotDelegationService != null && authentication != null && authentication.getName() != null) {
+                User actor = userService.findByUsername(authentication.getName());
+                for (ChatBot b : chatbotDelegationService.settingsEditableChatbots(actor)) {
+                    botMap.putIfAbsent(b.getId(), b);
+                    if (b.getDepartment() != null) {
+                        deptMap.putIfAbsent(b.getDepartment().getId(), b.getDepartment());
+                    }
+                    if (!fullDeptBotIds.contains(b.getId())) {
+                        restrictedSettingsBotIds.add(b.getId());
+                    }
+                }
+            }
+            visibleBots = new ArrayList<>(botMap.values());
+            visibleDepts = new ArrayList<>(deptMap.values());
         }
+
+        model.addAttribute("chatbots", visibleBots);
+        model.addAttribute("departments", visibleDepts);
+        model.addAttribute("canCreateOrDeleteBots", canCreateOrDelete);
+        model.addAttribute("restrictedSettingsBotIds", restrictedSettingsBotIds);
         model.addAttribute("newBot", new ChatBot());
         return "admin/chatbots";
     }
 
-    /** Creates or updates a chatbot within the caller's authorized departments and evicts its cached LLM client. */
+    /** Creates or updates a chatbot within the caller's authorized departments or delegated bot grants. */
     @PostMapping("/chatbots/save")
     public String saveChatBot(@ModelAttribute ChatBot chatBot,
-                              @RequestParam Long departmentId,
+                              @RequestParam(required = false) Long departmentId,
                               Authentication authentication,
                               RedirectAttributes ra) {
         log.info("POST /admin/chatbots/save: id={}, name={}, departmentId={}, provider={}",
                 chatBot.getId(), chatBot.getName(), departmentId, chatBot.getLlmProvider());
         try {
             boolean fullAdmin = isFullAdmin(authentication);
+            boolean deptBotAdmin = hasDeptBotManageAuthority(authentication);
+
+            // Check whether this edit is covered by a delegated per-chatbot operational settings grant
+            if (!fullAdmin && chatBot.getId() != null && isDelegatedOnlySettingsEdit(chatBot.getId(), authentication, deptBotAdmin)) {
+                ChatBot existing = adminService.getChatBotById(chatBot.getId())
+                        .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatBot.getId()));
+                // Apply ONLY safe operational settings; keep name, department, ragFilterKey, and LLM infra locked
+                existing.setDescription(chatBot.getDescription());
+                existing.setSystemPrompt(chatBot.getSystemPrompt());
+                if (chatBot.getIcon() != null && !chatBot.getIcon().isBlank()) {
+                    existing.setIcon(chatBot.getIcon());
+                }
+                existing.setRagEnabled(chatBot.isRagEnabled());
+                existing.setThinkingEnabled(chatBot.isThinkingEnabled());
+                existing.setChartsEnabled(chatBot.isChartsEnabled());
+                existing.setTablesEnabled(chatBot.isTablesEnabled());
+                existing.setDiagramsEnabled(chatBot.isDiagramsEnabled());
+                existing.setActive(chatBot.isActive());
+
+                adminService.saveChatBot(existing);
+                ra.addFlashAttribute("success", "تنظیمات عملیاتی چت‌بات با موفقیت ذخیره شد");
+                return "redirect:/admin/chatbots";
+            }
+
+            if (!fullAdmin && !deptBotAdmin) {
+                throw new AccessDeniedException("شما مجوز ساخت یا تغییر ساختار چت‌بات را ندارید");
+            }
+            if (departmentId == null) {
+                throw new IllegalArgumentException("انتخاب واحد سازمانی الزامی است");
+            }
+
             List<Department> candidateDepts = fullAdmin
                     ? adminService.getAllDepartments()
                     : new ArrayList<>(resolveActorDepartments(authentication));
@@ -219,6 +289,7 @@ public class AdminController {
                 verifyDeptAdminOwnsChatBot(chatBot.getId(), candidateDepts);
             }
 
+            validateLlmTuningParameters(chatBot);
             chatBot.setDepartment(dept);
 
             // Retain previously stored API key when editing if the password input was left blank
@@ -246,8 +317,15 @@ public class AdminController {
                                 Authentication authentication,
                                 RedirectAttributes ra) {
         log.info("POST /admin/chatbots/{}/toggle", id);
-        if (!isFullAdmin(authentication)) {
-            verifyDeptAdminOwnsChatBot(id, resolveActorDepartments(authentication));
+        boolean fullAdmin = isFullAdmin(authentication);
+        if (!fullAdmin) {
+            boolean deptBotAdmin = hasDeptBotManageAuthority(authentication);
+            if (!isDelegatedOnlySettingsEdit(id, authentication, deptBotAdmin)) {
+                if (!deptBotAdmin) {
+                    throw new AccessDeniedException("شما مجوز تغییر وضعیت این چت‌بات را ندارید");
+                }
+                verifyDeptAdminOwnsChatBot(id, resolveActorDepartments(authentication));
+            }
         }
         adminService.toggleChatBotActive(id);
         ra.addFlashAttribute("success", "وضعیت فعال‌سازی چت‌بات تغییر کرد");
@@ -261,6 +339,9 @@ public class AdminController {
                                 RedirectAttributes ra) {
         log.info("POST /admin/chatbots/{}/delete", id);
         if (!isFullAdmin(authentication)) {
+            if (!hasDeptBotManageAuthority(authentication)) {
+                throw new AccessDeniedException("شما مجوز حذف چت‌بات را ندارید");
+            }
             verifyDeptAdminOwnsChatBot(id, resolveActorDepartments(authentication));
         }
         try {
@@ -281,6 +362,27 @@ public class AdminController {
                         || "PERM_ADMIN_ALL_DEPARTMENTS".equals(a.getAuthority()));
     }
 
+    private boolean hasDeptBotManageAuthority(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_DEPT_ADMIN".equals(a.getAuthority())
+                        || "PERM_DEPT_MANAGE_CHATBOTS".equals(a.getAuthority()));
+    }
+
+    private boolean isDelegatedOnlySettingsEdit(Long chatbotId, Authentication auth, boolean deptBotAdmin) {
+        if (chatbotId == null || chatbotDelegationService == null || auth == null || auth.getName() == null) {
+            return false;
+        }
+        if (deptBotAdmin) {
+            Set<Long> deptIds = resolveActorDepartments(auth).stream().map(Department::getId).collect(Collectors.toSet());
+            java.util.Optional<ChatBot> opt = adminService.getChatBotById(chatbotId);
+            if (opt.isPresent() && opt.get().getDepartment() != null && deptIds.contains(opt.get().getDepartment().getId())) {
+                return false; // Covered by full department admin privilege
+            }
+        }
+        User actor = userService.findByUsername(auth.getName());
+        return actor != null && chatbotDelegationService.settingsEditableChatbotIds(actor).contains(chatbotId);
+    }
+
     private Set<Department> resolveActorDepartments(Authentication auth) {
         if (auth == null || auth.getName() == null) {
             return Collections.emptySet();
@@ -299,6 +401,33 @@ public class AdminController {
                 .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
         if (existing.getDepartment() == null || !allowedIds.contains(existing.getDepartment().getId())) {
             throw new AccessDeniedException("شما مجوز مدیریت چت‌بات خارج از واحد سازمانی خود را ندارید");
+        }
+    }
+
+    /** Validates optional per-chatbot LLM sampling parameters before saving. */
+    private static void validateLlmTuningParameters(ChatBot chatBot) {
+        if (chatBot.getLlmMaxTokens() != null && chatBot.getLlmMaxTokens() <= 0) {
+            chatBot.setLlmMaxTokens(null);
+        }
+        if (chatBot.getLlmTemperature() != null
+                && (!Double.isFinite(chatBot.getLlmTemperature())
+                    || chatBot.getLlmTemperature() < 0.0 || chatBot.getLlmTemperature() > 2.0)) {
+            throw new IllegalArgumentException("مقدار Temperature باید بین 0 تا 2 باشد");
+        }
+        if (chatBot.getLlmTopP() != null
+                && (!Double.isFinite(chatBot.getLlmTopP())
+                    || chatBot.getLlmTopP() < 0.0 || chatBot.getLlmTopP() > 1.0)) {
+            throw new IllegalArgumentException("مقدار Top-P باید بین 0 تا 1 باشد");
+        }
+        if (chatBot.getLlmFrequencyPenalty() != null
+                && (!Double.isFinite(chatBot.getLlmFrequencyPenalty())
+                    || chatBot.getLlmFrequencyPenalty() < -2.0 || chatBot.getLlmFrequencyPenalty() > 2.0)) {
+            throw new IllegalArgumentException("مقدار Frequency Penalty باید بین -2 تا 2 باشد");
+        }
+        if (chatBot.getLlmPresencePenalty() != null
+                && (!Double.isFinite(chatBot.getLlmPresencePenalty())
+                    || chatBot.getLlmPresencePenalty() < -2.0 || chatBot.getLlmPresencePenalty() > 2.0)) {
+            throw new IllegalArgumentException("مقدار Presence Penalty باید بین -2 تا 2 باشد");
         }
     }
 }

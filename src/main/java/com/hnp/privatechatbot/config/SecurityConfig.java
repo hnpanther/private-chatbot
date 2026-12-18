@@ -120,19 +120,25 @@ public class SecurityConfig {
                 .requestMatchers("/admin/settings/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_SETTINGS")
                 .requestMatchers("/admin/chats/**").hasAnyAuthority(
-                        "ROLE_ADMIN", "PERM_ADMIN_AUDIT_CHATS")
+                        "ROLE_ADMIN", "PERM_ADMIN_AUDIT_CHATS",
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS)
                 .requestMatchers("/admin/attachments/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_ATTACHMENTS")
                 .requestMatchers("/admin/chatbots/**").hasAnyAuthority(
-                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_CHATBOTS")
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_CHATBOTS",
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS)
                 .requestMatchers("/admin/documents/**").hasAnyAuthority(
-                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_DOCUMENTS")
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_DOCUMENTS",
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG)
                 .requestMatchers("/admin", "/admin/").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN",
                         "PERM_DEPT_MANAGE_CHATBOTS", "PERM_DEPT_MANAGE_DOCUMENTS",
                         "PERM_ADMIN_MANAGE_USERS", "PERM_ADMIN_MANAGE_DEPARTMENTS",
                         "PERM_ADMIN_MANAGE_API_KEYS", "PERM_ADMIN_MANAGE_SETTINGS",
-                        "PERM_ADMIN_AUDIT_CHATS", "PERM_ADMIN_MANAGE_ATTACHMENTS")
+                        "PERM_ADMIN_AUDIT_CHATS", "PERM_ADMIN_MANAGE_ATTACHMENTS",
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG,
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS,
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS)
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
