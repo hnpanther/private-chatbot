@@ -18,6 +18,8 @@
 | **Phase 8** | Images, OCR and vision | **Delivered** | Interpret scans and images through approved internal services |
 | **Phase 9** | Chat-generated files | **9.1 and 9.2 delivered** | Export a saved reply, and build a workbook and PDF from one stored calculation. Later formats remain planned |
 | **Phase 10** | Scoped Chatbot Group Delegation & RAG Answer Quality (R0 + R1) | **Delivered** | Delegate per-chatbot RAG, safe operational settings, and chat audit to specific groups; golden RAG evaluation runner, SQL-scoped vector search, structured clause/IMS chunking, context headers, neighbor expansion, and strict grounding |
+| **Phase 11** | Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5) | **Planned** | Local cross-encoder reranker, LLM query rewriting & domain synonyms, whole-document/map-reduce answers, IMS revision lifecycle (`VALID`/`SUPERSEDED`), and cross-document structured facts (`document_facts`) |
+| **Phase 12** | Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities) | **Planned** | Slash-command prompt library, thumbs-up/down quality feedback & triage, conversation branching/forking, side-by-side artifact preview, personal folders & read-only sharing, custom user instructions, temporary chats, model comparison, and offline MCP/tool calling |
 
 ---
 
@@ -414,3 +416,43 @@ This backlog extends the earlier file phases. Track each item separately behind 
 - Expose owner-checked operations under the existing chat API for feedback, source previews, comparisons, report creation, folder moves, templates, sharing and continuation. Keep reviewer operations under the admin API. Validate caller and source grants in the service before returning an object, count or generated artifact.
 - Release A and B to a pilot department, connect approved feedback to the evaluation suite, then release C on saved answers before permitting multi-source reports. D and F can proceed independently. E depends on centralized access checks, retention policy and audit logging.
 - Measure feedback resolution time, citation-open success, report completion, continuation failures and denied share attempts. Keep payloads out of operational metrics. Roll back each flag independently while retaining existing records and download revocations.
+
+---
+
+## Phase 11 — Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5)
+
+Detailed technical design and acceptance gates live in [`RAG_IMPROVEMENT_PLAN.md`](./RAG_IMPROVEMENT_PLAN.md). Following the completed R0/R1 baseline, the next RAG milestones are:
+
+### 11.1. Phase R2 — Ranking Quality
+- **Local Cross-Encoder Reranker (`R2.1`):** Deploy an offline multilingual reranker (e.g., `BAAI/bge-reranker-v2-m3` via vLLM or TEI under `deploy/docker/tools/reranker/`) behind `RerankClient` with graceful fallback when unavailable. Rerank combined lexical + semantic candidates before neighbor expansion.
+- **Threshold & Model Calibration (`R2.2`):** Calibrate similarity thresholds and `topK` against the R0 golden question set (`-Drag.eval=true`).
+- **Query Rewriting & Domain Synonyms (`R2.3`–`R2.4`):** Add short, low-latency LLM query rewriting for colloquial/follow-up questions and an admin-editable domain synonym table (`rag_synonyms`) expanding full-text queries.
+
+### 11.2. Phase R3 — Document-Level Answers
+- **Whole-Document & Map-Reduce Path (`R3.1`):** When a single document is identified for summary or checklist questions, load all chunks within `PromptBudget` or run ordered map-reduce synthesis with SSE progress events.
+- **Precomputed Document & Section Summaries (`R3.2`):** Generate structured summaries asynchronously after indexing and store them as `metadata.kind = "SUMMARY"` vectors and unverified catalog summaries.
+
+### 11.3. Phase R5 — IMS Revision & Identifier Rules
+- **Revision Lifecycle (`R5.1`):** Track `VALID`, `SUPERSEDED`, and `DRAFT` states on `knowledge_documents` so newer revisions automatically supersede older ones in default retrieval unless historical lookup is explicitly requested.
+- **Multi-Segment IMS Codes & Types (`R5.2`):** Support multi-segment identifiers (e.g., `IMS-PR-005`, `HSE-WI-12`, `FR-QA-03-R2`) and dedicated types (`WORK_INSTRUCTION`, `FORM`, `MANUAL`).
+
+### 11.4. Phase R4 — Structured Facts for Cross-Document Questions
+- **Typed Document Facts (`R4.1`–`R4.2`):** Persist verified structured facts (`document_facts` with verbatim quotes, locations, normalized numbers, and Gregorian/Shamsi dates) and route filter/rank questions (e.g., upcoming deadlines, largest guarantees, employer filters) through a whitelisted query builder with per-row citations.
+
+---
+
+## Phase 12 — Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities)
+
+All capabilities below must remain **100% offline / air-gapped**, respect existing RBAC and per-chatbot delegation rules, and render cleanly in Persian RTL:
+
+| Priority | Capability | Description & Enterprise Value |
+|---|---|---|
+| **High** | **Slash-Command Prompt Library (`/prompts`)** | Users type `/` in the composer to insert reusable organizational prompt templates with typed placeholders (e.g., tender summary, document checklist, formal letter, contract comparison). Managed by admins, delegated bot managers, or as personal templates. |
+| **High** | **Message Quality Feedback (Thumbs Up/Down + Reason)** | Per-message rating with structured reason tags (wrong answer, wrong source, missing detail, stale document, formatting) and optional note. Surfaces in a scoped admin/bot-manager quality dashboard and feeds directly into the R0 RAG evaluation fixture set. |
+| **High** | **Offline MCP & Internal Tool Calling** | Controlled, permission-scoped Model Context Protocol (MCP) and typed internal tool connectors allowing chatbots to query approved internal services (ERP, office automation, ticketing, inventory, file management) with explicit user approval for write actions. |
+| **Medium** | **Conversation Branching & Edit/Fork Tree** | Preserve previous turns when editing a user message or regenerating a response, allowing `< 1 / N >` branch navigation and forking a new session from any turn without losing history. |
+| **Medium** | **Side-by-Side Artifact Preview Panel** | Dedicated split-pane viewer for large Markdown tables, Mermaid diagrams, code blocks, and authorized document page previews alongside the chat thread, with quick copy and export actions. |
+| **Medium** | **Personal Folders & Controlled Read-Only Sharing** | Organize conversations into private user folders and generate permission-checked, expiring read-only links to share useful threads with authorized colleagues in the same department. |
+| **Medium** | **User Custom Instructions / Memory** | Allow each user to define persistent personal preferences (tone, role context, preferred output structure) appended safely under system and security boundaries. |
+| **Optional** | **Temporary (Incognito) Chat Mode** | Ephemeral chat sessions that are not persisted to conversation history tables for quick or sensitive ad-hoc queries (still subject to token quotas and access policies). |
+| **Optional** | **Side-by-Side Model Comparison** | Send one prompt concurrently to two authorized local models (e.g., Qwen vs. Gemma) to compare answer quality, grounding, and latency during model selection and evaluation. |
