@@ -76,7 +76,7 @@ class ChatAndAuthControllerTest {
         mockMvc.perform(get("/login").param("error", "true").param("logout", "true"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("auth/login"))
-                .andExpect(model().attributeExists("errorMsg", "logoutMsg"));
+                .andExpect(model().attributeExists("errorMsg", "logoutMsg", "brandTitle", "brandSubtitle"));
     }
 
     @Test

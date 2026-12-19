@@ -25,6 +25,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.util.Arrays;
@@ -177,6 +178,7 @@ public class AccessAndSettingsAdminController {
     public String settingsPage(Model model) {
         model.addAttribute("globalDailyLimit", appSettingService.getGlobalDailyTokenLimit());
         model.addAttribute("globalMonthlyLimit", appSettingService.getGlobalMonthlyTokenLimit());
+        model.addAttribute("brand", appSettingService.brand());
         return "admin/settings";
     }
 
@@ -188,6 +190,28 @@ public class AccessAndSettingsAdminController {
         String actor = authentication != null ? authentication.getName() : "admin";
         appSettingService.updateGlobalTokenLimits(globalDailyLimit, globalMonthlyLimit, actor);
         ra.addFlashAttribute("success", "تنظیمات محدودیت توکن سراسری با موفقیت ذخیره شد.");
+        return "redirect:/admin/settings";
+    }
+
+    /** Stores the product name, tagline, and optional login mark. */
+    @PostMapping("/settings/brand")
+    public String saveBrand(@RequestParam(required = false) String brandTitle,
+                            @RequestParam(required = false) String brandSubtitle,
+                            @RequestParam(required = false) MultipartFile logo,
+                            @RequestParam(defaultValue = "false") boolean removeLogo,
+                            Authentication authentication,
+                            RedirectAttributes ra) {
+        String actor = authentication != null ? authentication.getName() : "admin";
+        try {
+            byte[] bytes = logo != null && !logo.isEmpty() ? logo.getBytes() : null;
+            appSettingService.updateBrand(brandTitle, brandSubtitle, bytes, removeLogo, actor);
+            ra.addFlashAttribute("success", "نام، زیرعنوان و لوگوی سامانه ذخیره شد.");
+        } catch (IllegalArgumentException ex) {
+            ra.addFlashAttribute("error", ex.getMessage());
+        } catch (Exception ex) {
+            log.warn("Brand settings could not be saved: {}", ex.getClass().getSimpleName());
+            ra.addFlashAttribute("error", "ذخیرهٔ لوگو ممکن نشد");
+        }
         return "redirect:/admin/settings";
     }
 

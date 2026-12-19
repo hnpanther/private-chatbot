@@ -24,7 +24,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -50,7 +50,7 @@ class ChatAttachmentAdminTest {
 
     @Test
     void listingKeepsTheConversationAndStillShowsAnUnsentDraft() {
-        when(attachmentRepository.searchForAdmin(isNull(), any(Pageable.class)))
+        when(attachmentRepository.searchForAdmin(eq(""), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(boundFile(), draftFile())));
         when(attachmentRepository.count()).thenReturn(2L);
         when(attachmentRepository.sumAllBytes()).thenReturn(3000L);

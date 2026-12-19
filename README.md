@@ -276,7 +276,7 @@ On startup, three protected system groups are automatically seeded and synchroni
 | System Group | Display Label | Default Capabilities |
 |---|---|---|
 | `ROLE_ADMIN` | System Administrator | Unrestricted access across all departments, chatbots, RAG documents, users, groups, API keys, global settings, and chat monitoring/audit. |
-| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy. Chat tools: `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`. Image tools: `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`. Department tools: `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`. No `ADMIN_MANAGE_ATTACHMENTS`. |
+| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy. Chat tools: `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`. Image tools: `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`. Department tools: `DEPT_MANAGE_CHATBOTS` only activates or deactivates chatbots in the department tree, and `DEPT_MANAGE_DOCUMENTS` manages department documents. Creating, editing and deleting a chatbot stay with `ROLE_ADMIN`. No `ADMIN_MANAGE_ATTACHMENTS`. |
 | `ROLE_USER` | Regular User | **Pure chat only (`CHAT_USE`)** — chat with chatbots of their assigned department(s), without citation pills, the Deep Reasoning toggle, file or image upload, or admin menus. |
 
 ### 2. Cloning Built-in Groups & Creating Custom Groups (`/admin/roles`)
@@ -1209,7 +1209,8 @@ private-chatbot/
 | GET    | /admin/documents/status         | Live JSON status polling for sequential Tika/embedding queue |
 | POST   | /admin/documents/upload         | Upload files to `data/` and enqueue RAG extraction |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG scope |
-| POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction & embedding |
+| POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
+| POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
 | GET    | /admin/users                    | User management & per-user token quota overrides |
 | POST   | /admin/users/create             | Create a user |
@@ -1223,16 +1224,18 @@ private-chatbot/
 | POST   | /admin/api-keys/create          | Generate a new API key (raw token displayed once) |
 | POST   | /admin/api-keys/{id}/toggle     | Enable or disable an API key |
 | POST   | /admin/api-keys/{id}/delete     | Permanently revoke an API key |
-| GET    | /admin/settings                 | Global default daily & monthly token quota settings |
+| GET    | /admin/settings                 | Global token quotas plus the product name, tagline, and login mark |
 | POST   | /admin/settings/save            | Update global token quota settings at runtime |
+| POST   | /admin/settings/brand           | Update the product name, tagline, and login mark |
+| GET    | /brand/logo                     | Public PNG of the administrator-chosen login mark |
 | GET    | /admin/chats                    | Conversation audit & message monitoring across users (`ADMIN_AUDIT_CHATS`) |
 | GET    | /admin/departments              | Hierarchical department management |
 | POST   | /admin/departments/save         | Create or update a department & optional parent |
 | POST   | /admin/departments/{id}/delete  | Delete a leaf department |
-| GET    | /admin/chatbots                 | Chatbot management |
-| POST   | /admin/chatbots/save            | Create or update a chatbot (`ragEnabled`, `thinkingEnabled`, LLM config) |
-| POST   | /admin/chatbots/{id}/toggle     | Enable/disable a chatbot |
-| POST   | /admin/chatbots/{id}/delete     | Delete a chatbot |
+| GET    | /admin/chatbots                 | Chatbot list. A department manager can open it for chatbots in their department tree |
+| POST   | /admin/chatbots/save            | Create or update a chatbot (`ROLE_ADMIN`). A delegated settings grant may save operational fields only |
+| POST   | /admin/chatbots/{id}/toggle     | Enable/disable a chatbot. A department manager may toggle only a chatbot in their department tree |
+| POST   | /admin/chatbots/{id}/delete     | Delete a chatbot (`ROLE_ADMIN` only) |
 
 ## Logging
 

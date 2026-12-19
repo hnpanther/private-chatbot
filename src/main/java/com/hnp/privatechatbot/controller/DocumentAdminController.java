@@ -183,6 +183,9 @@ public class DocumentAdminController {
     public String reindexDocument(@PathVariable Long id,
                                   Authentication authentication,
                                   RedirectAttributes ra) {
+        if (!isFullAdmin(authentication)) {
+            throw new AccessDeniedException("بازسازی و امبدینگ مجدد فقط برای مدیر کل مجاز است");
+        }
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
         try {
@@ -232,6 +235,9 @@ public class DocumentAdminController {
     /** Queues all authorized native documents for low-priority structured re-chunking and re-embedding (Phase R1.2). */
     @PostMapping("/reindex-all")
     public String reindexAllDocuments(Authentication authentication, RedirectAttributes ra) {
+        if (!isFullAdmin(authentication)) {
+            throw new AccessDeniedException("بازسازی و امبدینگ مجدد فقط برای مدیر کل مجاز است");
+        }
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
         int count = documentService.triggerReindexAll(actor, fullAdmin);

@@ -30,6 +30,10 @@
             </div>
         </div>
 
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
         <div th:if="${success}" class="pcb-alert pcb-alert-success">
             <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
             <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
@@ -66,6 +70,43 @@
                     <button type="submit" class="pcb-btn pcb-btn-primary">
                         <i class="bi bi-check2-circle"></i>
                         <span>ذخیره تنظیمات سراسری</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <div class="pcb-card" style="max-width:680px;padding:1.4rem;margin-top:1rem;">
+            <h2 style="margin:0 0 0.4rem 0;font-size:1rem;font-weight:700;">نام و لوگوی سامانه</h2>
+            <p style="margin:0 0 1.2rem 0;font-size:0.82rem;color:var(--text-muted);">
+                این نام در نوار بالا و صفحهٔ ورود دیده می‌شود. لوگو همان تصویر صفحهٔ ورود و آیکون مرورگر است. فرمت PNG یا JPEG، حداکثر یک مگابایت.
+            </p>
+            <form th:action="@{/admin/settings/brand}" method="post" enctype="multipart/form-data">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="brandTitle">عنوان اصلی</label>
+                        <input type="text" class="pcb-input" id="brandTitle" name="brandTitle" maxlength="80"
+                               th:value="${brand != null ? brand.title : 'دستیار هوشمند سازمانی'}">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="brandSubtitle">زیرعنوان</label>
+                        <input type="text" class="pcb-input" id="brandSubtitle" name="brandSubtitle" maxlength="140"
+                               th:value="${brand != null ? brand.subtitle : 'فضای کار و دانش سازمان'}">
+                    </div>
+                </div>
+                <div class="pcb-field" style="margin-top:0.8rem;">
+                    <label class="pcb-label" for="brandLogoFile">لوگوی ورود</label>
+                    <input type="file" class="pcb-input" id="brandLogoFile" name="logo" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
+                    <span class="pcb-hint" th:if="${brand != null and brand.logo}">لوگوی فعلی ذخیره شده است. انتخاب فایل جدید آن را جایگزین می‌کند.</span>
+                </div>
+                <label class="chatbot-check-card" style="margin-top:0.6rem;" th:if="${brand != null and brand.logo}">
+                    <input type="checkbox" name="removeLogo" value="true">
+                    <span>حذف لوگو و بازگشت به آیکون پیش‌فرض</span>
+                </label>
+                <div style="margin-top:0.8rem;display:flex;justify-content:flex-end;">
+                    <button type="submit" class="pcb-btn pcb-btn-primary">
+                        <i class="bi bi-image"></i>
+                        <span>ذخیره نام و لوگو</span>
                     </button>
                 </div>
             </form>

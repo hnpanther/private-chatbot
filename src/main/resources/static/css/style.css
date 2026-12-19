@@ -188,6 +188,14 @@ button, input, select, textarea {
     text-decoration: none;
 }
 
+.brand-logo img,
+.signin-mark img,
+.directory-mark img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
 .brand-logo {
     width: 36px;
     height: 36px;
@@ -1799,7 +1807,7 @@ body.workspace-body {
     background-image: radial-gradient(circle, #ffffff1a 1px, transparent 1px);
     background-size: 15px 15px;
 }
-.signin-mark { font-size: 2.2rem; }
+.signin-mark { display: inline-flex; width: 4.2rem; height: 4.2rem; align-items: center; justify-content: center; font-size: 2.2rem; }
 .signin-art { display: flex; align-items: center; justify-content: center; height: 7rem; direction: ltr; }
 .signin-art i { font-size: 6rem; color: #87cfab; transform: rotate(-10deg); }
 .signin-art i + i { margin-left: -.2em; transform: translateY(28%) rotate(9deg); color: #f1d899; }
@@ -1923,7 +1931,7 @@ body.workspace-body {
 }
 .directory-heading h1 { font-size: clamp(1.7rem, 4vw, 3rem); font-weight: 850; }
 .directory-heading p { margin: 0; color: #d7eee3; }
-.directory-mark { display: block; margin-bottom: 1rem; font-size: 2rem; color: #b7e5be; }
+.directory-mark { display: inline-flex; width: 2.4rem; height: 2.4rem; align-items: center; justify-content: center; margin-bottom: 1rem; font-size: 2rem; color: #b7e5be; }
 .directory-view .ws-panel-header {
     display: flex; justify-content: space-between; align-items: center; gap: .75rem;
     flex-wrap: wrap; padding: 1.6rem 0 .75rem; border: 0;

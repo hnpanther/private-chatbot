@@ -7,7 +7,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ورود به سامانه | دستیار هوشمند سازمانی</title>
+    <title th:text="'ورود به سامانه | ' + (${brandTitle} ?: 'دستیار هوشمند سازمانی')">ورود به سامانه | دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
     <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
 </head>
@@ -23,10 +23,16 @@
     </div>
 
     <main class="signin-layout">
-        <section class="signin-brand" aria-label="دستیار هوشمند سازمانی">
-            <i class="bi bi-intersect signin-mark" aria-hidden="true"></i>
+        <section class="signin-brand" th:attr="aria-label=${brandTitle != null ? brandTitle : 'دستیار هوشمند سازمانی'}">
+            <span class="signin-mark" aria-hidden="true">
+                <img th:if="${brandLogo}" th:src="@{/brand/logo}" alt="">
+                <i th:unless="${brandLogo}" class="bi bi-intersect"></i>
+            </span>
             <div class="signin-art" aria-hidden="true"><i class="bi bi-chat-square-text"></i><i class="bi bi-chat-square-dots"></i></div>
-            <div><h2>دستیار هوشمند سازمانی</h2><p>گفتگو با دستیارهای تخصصی و دسترسی به دانش واحد شما</p></div>
+            <div>
+                <h2 th:text="${brandTitle != null ? brandTitle : 'دستیار هوشمند سازمانی'}">دستیار هوشمند سازمانی</h2>
+                <p>گفتگو با دستیارهای تخصصی و دسترسی به دانش واحد شما</p>
+            </div>
         </section>
         <section class="login-box">
             <h1>ورود به فضای کار</h1>

@@ -11,7 +11,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title th:text="${selectedBot != null ? selectedBot.name + ' | دستیار هوشمند سازمانی' : 'دستیار هوشمند سازمانی'}">دستیار هوشمند سازمانی</title>
+    <title th:text="${selectedBot != null ? selectedBot.name + ' | ' + (brandTitle != null ? brandTitle : 'دستیار هوشمند سازمانی') : (brandTitle != null ? brandTitle : 'دستیار هوشمند سازمانی')}">دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
     <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
     <!-- All interactive reply assets ship in the application archive. -->
@@ -30,7 +30,10 @@
     <!-- ==================== Panel 1: Chatbots Directory ==================== -->
     <aside id="chatbotSidebar" class="ws-bots-panel" th:role="${selectedBot == null ? 'main' : 'complementary'}">
         <header th:if="${selectedBot == null}" class="directory-heading">
-            <span class="directory-mark" aria-hidden="true"><i class="bi bi-intersect"></i></span>
+            <span class="directory-mark" aria-hidden="true">
+                <img th:if="${brandLogo}" th:src="@{/brand/logo}" alt="">
+                <i th:unless="${brandLogo}" class="bi bi-intersect"></i>
+            </span>
             <h1>فضای گفتگوی سازمان</h1>
             <p>برای شروع گفتگو، دستیار واحد خود را انتخاب کنید.</p>
         </header>

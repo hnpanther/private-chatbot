@@ -387,12 +387,13 @@ public class ChatAttachmentService {
             q = q.substring(0, 80);
         }
         int safePage = Math.max(page, 0);
+        // Pass the empty string, not null. PostgreSQL types a null bind as bytea and lower() then fails.
         Page<ChatAttachment> result = attachmentRepository.searchForAdmin(
-                q.isEmpty() ? null : q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
+                q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
         if (result.getTotalPages() > 0 && safePage >= result.getTotalPages()) {
             safePage = result.getTotalPages() - 1;
             result = attachmentRepository.searchForAdmin(
-                    q.isEmpty() ? null : q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
+                    q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
         }
         List<AdminAttachmentRow> rows = new ArrayList<>();
         for (ChatAttachment row : result.getContent()) {

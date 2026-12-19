@@ -124,7 +124,8 @@
                             </td>
                             <td>
                                 <div style="display:flex;align-items:center;gap:0.35rem;">
-                                    <button type="button" class="pcb-btn pcb-btn-icon sm"
+                                    <button th:if="${canEditChatBots or (restrictedSettingsBotIds != null and restrictedSettingsBotIds.contains(b.id))}"
+                                            type="button" class="pcb-btn pcb-btn-icon sm"
                                             title="ویرایش چت‌بات"
                                             th:data-id="${b.id}"
                                             th:data-name="${b.name}"
@@ -158,7 +159,7 @@
                                             <i th:class="${b.active} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
                                         </button>
                                     </form>
-                                    <form th:if="${restrictedSettingsBotIds == null or !restrictedSettingsBotIds.contains(b.id)}"
+                                    <form th:if="${canCreateOrDeleteBots}"
                                           th:action="@{/admin/chatbots/{id}/delete(id=${b.id})}" method="post"
                                           style="margin:0;"
                                           onsubmit="return confirm('آیا از حذف این چت‌بات و تمام جلسات گفتگوی آن اطمینان دارید؟')">

@@ -8,6 +8,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 
 /**
@@ -22,6 +25,14 @@ public class AppSettingService {
 
     public static final String KEY_GLOBAL_DAILY_TOKEN_LIMIT = "quota.global.daily-tokens";
     public static final String KEY_GLOBAL_MONTHLY_TOKEN_LIMIT = "quota.global.monthly-tokens";
+    public static final String KEY_BRAND_TITLE = "brand.title";
+    public static final String KEY_BRAND_SUBTITLE = "brand.subtitle";
+    public static final String KEY_BRAND_LOGO = "brand.logo";
+    public static final String DEFAULT_BRAND_TITLE = "دستیار هوشمند سازمانی";
+    public static final String DEFAULT_BRAND_SUBTITLE = "فضای کار و دانش سازمان";
+    private static final int TITLE_LIMIT = 80;
+    private static final int SUBTITLE_LIMIT = 140;
+    private static final int LOGO_BYTES = 1_000_000;
 
     private final AppSettingRepository repository;
 
@@ -30,6 +41,12 @@ public class AppSettingService {
 
     @Value("${app.quota.global-monthly-tokens:0}")
     private long defaultGlobalMonthlyTokens = 0L;
+
+    @Value("${app.storage.data-dir:./data}")
+    private String dataDir = "./data";
+
+    /** Visible product name, tagline, and whether a custom login mark is stored. */
+    public record Brand(String title, String subtitle, boolean logo) {}
 
     /**
      * Returns the global default daily token limit per user.
@@ -51,6 +68,86 @@ public class AppSettingService {
         return repository.findBySettingKey(KEY_GLOBAL_MONTHLY_TOKEN_LIMIT)
                 .map(s -> parseLongOrDefault(s.getSettingValue(), defaultGlobalMonthlyTokens))
                 .orElse(defaultGlobalMonthlyTokens);
+    }
+
+    /** Current product name and tagline. Missing values stay at the built-in Persian defaults. */
+    @Transactional(readOnly = true)
+    public Brand brand() {
+        return new Brand(
+                text(KEY_BRAND_TITLE, DEFAULT_BRAND_TITLE),
+                text(KEY_BRAND_SUBTITLE, DEFAULT_BRAND_SUBTITLE),
+                logoFile().isFile());
+    }
+
+    /**
+     * Stores the product name and tagline. A blank value returns to the built-in default.
+     * An uploaded image replaces the login and navigation mark. {@code removeLogo} deletes that file.
+     */
+    @Transactional
+    public void updateBrand(String title, String subtitle, byte[] logo, boolean removeLogo, String actorUsername)
+            throws IOException {
+        upsert(KEY_BRAND_TITLE, bounded(title, DEFAULT_BRAND_TITLE, TITLE_LIMIT, "عنوان"), actorUsername);
+        upsert(KEY_BRAND_SUBTITLE, bounded(subtitle, DEFAULT_BRAND_SUBTITLE, SUBTITLE_LIMIT, "زیرعنوان"), actorUsername);
+        if (removeLogo) {
+            Files.deleteIfExists(logoFile().toPath());
+            upsert(KEY_BRAND_LOGO, "", actorUsername);
+        } else if (logo != null && logo.length > 0) {
+            if (logo.length > LOGO_BYTES) {
+                throw new IllegalArgumentException("حجم لوگو باید کمتر از یک مگابایت باشد");
+            }
+            try {
+                ChatImageGuard.measure(new java.io.ByteArrayInputStream(logo), new ChatImageGuard.Limits(1024, 1_048_576));
+            } catch (IOException ex) {
+                throw new IllegalArgumentException(ChatImageGuard.UNREADABLE);
+            }
+            byte[] png;
+            try {
+                png = ChatImageGuard.workingPng(logo, 512);
+            } catch (IOException ex) {
+                throw new IllegalArgumentException(ChatImageGuard.UNREADABLE);
+            }
+            Path path = logoFile().toPath();
+            Files.createDirectories(path.getParent());
+            Files.write(path, png);
+            upsert(KEY_BRAND_LOGO, "png", actorUsername);
+        }
+        log.info("Updated product brand by {}", actorUsername);
+    }
+
+    /** PNG bytes of the custom mark, or null when the installation still uses the built-in icon. */
+    public byte[] logoBytes() {
+        java.io.File file = logoFile();
+        if (!file.isFile()) {
+            return null;
+        }
+        try {
+            return Files.readAllBytes(file.toPath());
+        } catch (IOException ex) {
+            log.warn("Custom brand logo could not be read");
+            return null;
+        }
+    }
+
+    private java.io.File logoFile() {
+        return Path.of(dataDir == null ? "./data" : dataDir).resolve("brand").resolve("logo.png").toFile();
+    }
+
+    private String text(String key, String fallback) {
+        return repository.findBySettingKey(key)
+                .map(AppSetting::getSettingValue)
+                .filter(value -> value != null && !value.isBlank())
+                .orElse(fallback);
+    }
+
+    private static String bounded(String raw, String fallback, int limit, String label) {
+        String value = raw == null ? "" : raw.replaceAll("[\\p{Cntrl}]", " ").strip();
+        if (value.isEmpty()) {
+            return fallback;
+        }
+        if (value.length() > limit) {
+            throw new IllegalArgumentException(label + " طولانی‌تر از حد مجاز است");
+        }
+        return value;
     }
 
     /** Updates global token quota settings from the Admin Settings UI. */

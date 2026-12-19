@@ -102,7 +102,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
-                .requestMatchers("/login", "/error").permitAll()
+                .requestMatchers("/login", "/error", "/brand/logo").permitAll()
 
                 // External machine-to-machine pgVector & document ingestion REST API
                 .requestMatchers("/api/v1/external/**").hasAnyAuthority(
@@ -207,6 +207,7 @@ public class SecurityConfig {
                         PathPatternRequestMatcher.pathPattern("/css/**"),
                         PathPatternRequestMatcher.pathPattern("/js/**"),
                         PathPatternRequestMatcher.pathPattern("/images/**"),
+                        PathPatternRequestMatcher.pathPattern("/brand/**"),
                         PathPatternRequestMatcher.pathPattern("/fonts/**"),
                         PathPatternRequestMatcher.pathPattern("/favicon.ico"),
                         PathPatternRequestMatcher.pathPattern("/login"),

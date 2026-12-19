@@ -8,7 +8,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>داشبورد مدیریت | دستیار هوشمند سازمانی</title>
+    <title th:text="'داشبورد مدیریت | ' + (${brandTitle} ?: 'دستیار هوشمند سازمانی')">داشبورد مدیریت | دستیار هوشمند سازمانی</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
     <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
 </head>

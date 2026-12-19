@@ -13,6 +13,7 @@
         <link rel="stylesheet" th:href="@{/webjars/bootstrap/5.3.9/dist/css/bootstrap.rtl.min.css}">
         <link rel="stylesheet" th:href="@{/webjars/bootstrap-icons/1.13.2/font/bootstrap-icons.css}">
         <link rel="stylesheet" th:href="@{/css/style.css}">
+        <link th:if="${brandLogo}" rel="icon" th:href="@{/brand/logo}">
     </th:block>
     <script th:fragment="themeInit">
         (function () {
@@ -36,11 +37,12 @@
             <a class="brand-link" th:href="@{/chat}"
                data-cmd-nav data-cmd-label="محیط گفتگو" data-cmd-sub="صفحه اصلی چت‌بات‌ها" data-cmd-icon="bi bi-chat-square-dots">
                 <span class="brand-logo">
-                    <i class="bi bi-intersect"></i>
+                    <img th:if="${brandLogo}" th:src="@{/brand/logo}" alt="">
+                    <i th:unless="${brandLogo}" class="bi bi-intersect"></i>
                 </span>
                 <span class="brand-titles">
-                    <span class="brand-title-main">دستیار هوشمند سازمانی</span>
-                    <span class="brand-title-sub">فضای کار و دانش سازمان</span>
+                    <span class="brand-title-main" th:text="${brandTitle != null ? brandTitle : 'دستیار هوشمند سازمانی'}">دستیار هوشمند سازمانی</span>
+                    <span class="brand-title-sub" th:text="${brandSubtitle != null ? brandSubtitle : 'فضای کار و دانش سازمان'}">فضای کار و دانش سازمان</span>
                 </span>
             </a>
 

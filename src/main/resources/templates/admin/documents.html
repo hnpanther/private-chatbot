@@ -39,7 +39,7 @@
                 </p>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
-                <form th:if="${documents != null and !documents.isEmpty()}"
+                <form th:if="${isFullAdmin and documents != null and !documents.isEmpty()}"
                       th:action="@{/admin/documents/reindex-all}" method="post" style="margin:0;"
                       onsubmit="return confirm('آیا همه اسناد مجاز با اولویت پس‌زمینه در صف چانک‌بندی و امبدینگ مجدد قرار بگیرند؟ اسناد فعلی تا پایان پردازش قابل جستجو باقی می‌مانند.')">
                     <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
@@ -229,7 +229,7 @@
                                     </button>
 
                                     <!-- Manual Re-index Button -->
-                                    <form th:if="${(jobs[doc.id] == null or jobs[doc.id].state == 'DONE' or jobs[doc.id].state == 'FAILED') and (doc.storedPath == null or !#strings.startsWith(doc.storedPath,'external://'))}" th:action="@{/admin/documents/{id}/reindex(id=${doc.id})}" method="post" style="margin:0;">
+                                    <form th:if="${isFullAdmin and (jobs[doc.id] == null or jobs[doc.id].state == 'DONE' or jobs[doc.id].state == 'FAILED') and (doc.storedPath == null or !#strings.startsWith(doc.storedPath,'external://'))}" th:action="@{/admin/documents/{id}/reindex(id=${doc.id})}" method="post" style="margin:0;">
                                         <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                                         <button type="submit" class="pcb-btn pcb-btn-icon sm" title="استخراج و امبدینگ مجدد">
                                             <i class="bi bi-arrow-clockwise"></i>

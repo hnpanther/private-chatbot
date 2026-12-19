@@ -339,7 +339,26 @@ class DocumentAdminAndStreamingControllerTest {
 
         mockMvc.perform(get("/admin/chatbots"))
                 .andExpect(status().isOk())
-                .andExpect(view().name("admin/chatbots"));
+                .andExpect(view().name("admin/chatbots"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/admin/chatbots/5/delete"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("editBot(this)"))));
+
+        when(adminService.getChatBotById(5L)).thenReturn(java.util.Optional.of(hrBot));
+        when(adminService.expandDepartmentsWithDescendants(any())).thenReturn(Set.of(hrDept));
+        mockMvc.perform(post("/admin/chatbots/5/toggle").with(csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/admin/chatbots"));
+        verify(adminService).toggleChatBotActive(5L);
+
+        mockMvc.perform(post("/admin/chatbots/save").with(csrf())
+                        .param("id", "5")
+                        .param("name", "changed")
+                        .param("departmentId", "1"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/admin/chatbots/5/delete").with(csrf()))
+                .andExpect(status().isForbidden());
+        verify(adminService, org.mockito.Mockito.never()).saveChatBot(any());
+        verify(adminService, org.mockito.Mockito.never()).deleteChatBot(any());
 
         // Strictly forbidden for ROLE_DEPT_ADMIN:
         mockMvc.perform(get("/admin/users"))
@@ -421,6 +440,10 @@ class DocumentAdminAndStreamingControllerTest {
     @WithMockUser(username = "alice", roles = "DEPT_ADMIN")
     void departmentAdministratorCannotRefreshOrganizationCatalog() throws Exception {
         mockMvc.perform(post("/admin/documents/catalog/rebuild").with(csrf())).andExpect(status().isForbidden());
+        mockMvc.perform(post("/admin/documents/reindex-all").with(csrf())).andExpect(status().isForbidden());
+        mockMvc.perform(post("/admin/documents/42/reindex").with(csrf())).andExpect(status().isForbidden());
+        org.mockito.Mockito.verify(documentService, org.mockito.Mockito.never()).triggerReindex(any(), any(), anyBoolean());
+        org.mockito.Mockito.verify(documentService, org.mockito.Mockito.never()).triggerReindexAll(any(), anyBoolean());
     }
 
     @Test
@@ -436,7 +459,9 @@ class DocumentAdminAndStreamingControllerTest {
                 new com.hnp.privatechatbot.repository.DocumentJobRepository.View(
                         "RUNNING","EMBEDDING",1,63,2,null,java.time.LocalDateTime.now())));
         mockMvc.perform(get("/admin/documents")).andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-job=\"42\"")));
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-job=\"42\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/admin/documents/reindex-all"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/admin/documents/42/reindex"))));
         mockMvc.perform(get("/admin/documents/status")).andExpect(jsonPath("$[0].job.progress").value(63));
         when(documentService.controlJob(42L,"pause",alice,false)).thenReturn(true);
         mockMvc.perform(post("/admin/documents/42/job").with(csrf()).param("action","pause"))

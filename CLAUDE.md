@@ -103,7 +103,7 @@ spring.autoconfigure.exclude=org.springframework.ai.model.ollama.autoconfigure.O
 
 ### RAG — Scoped Retrieval, Structured Chunking, Context Headers & Neighbor Expansion
 - **SQL Scope Pushdown (`ScopedVectorSearch`, Phase R1.1):** On PostgreSQL, `ScopedVectorSearch` embeds the query once and pushes `GLOBAL` / `SCOPED` (`assigned_chatbot_ids` and `chatbot_id` tag overlap) predicates directly into the `vector_store` SQL `WHERE` clause before `ORDER BY embedding <=> ?::vector LIMIT ?`, preventing chunks assigned to other chatbots from crowding out semantic hits. `LlmService.isDocumentVisibleToChatBot` remains in place as defense in depth.
-- **Structure-Aware Chunking (`StructureDetector` + `SmartTextChunker.chunkSections`, Phase R1.2):** Prose documents default to `app.rag.chunking=STRUCTURED` (`app.rag.chunk-size=1800`, `app.rag.chunk-max-size=2600`, `app.rag.chunk-overlap=200`), keeping Persian/Latin clauses, chapters, and standard IMS procedure sections intact while recording `section_path` breadcrumbs and page ranges (`page` .. `page_end`). Set `RAG_CHUNKING=FIXED` for fixed-window slicing. Administrators can queue low-priority background re-chunking across existing files via `POST /admin/documents/reindex-all`.
+- **Structure-Aware Chunking (`StructureDetector` + `SmartTextChunker.chunkSections`, Phase R1.2):** Prose documents default to `app.rag.chunking=STRUCTURED` (`app.rag.chunk-size=1800`, `app.rag.chunk-max-size=2600`, `app.rag.chunk-overlap=200`), keeping Persian/Latin clauses, chapters, and standard IMS procedure sections intact while recording `section_path` breadcrumbs and page ranges (`page` .. `page_end`). Set `RAG_CHUNKING=FIXED` for fixed-window slicing. Full administrators can queue low-priority background re-chunking across existing files via `POST /admin/documents/reindex-all`. Department managers cannot reindex.
 - **Contextual Chunk Headers (Phase R1.3):** Non-tabular chunks prepend a one-line `[<type> <number> | <subject> | <section_path>]` header extracted before embedding and store it in `metadata.context_header` so citation previews strip it cleanly. Spreadsheet chunks remain untouched.
 - **Same-Section Neighbor Expansion (Phase R1.4):** After merging lexical and semantic hits, `LlmService` loads adjacent chunks (`chunk_index +/- app.rag.neighbor-window`, default `1`, indexed by Flyway `V2`) sharing the same `document_id` and non-empty `section_path`, bounded by `PromptBudget.room(...)`.
 - **Strict Grounding Rules (Phase R1.5):** Evidence instructions require inline `[source | location]` citations, single-sentence abstention when evidence is absent, numbered checklists for requirements/steps, verbatim amounts/dates, and strict separation of figures across distinct documents unless a comparison was requested.
@@ -323,7 +323,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /api/chat/attachments/{id}/thumbnail | Owner PNG thumbnail when `CHAT_VIEW_IMAGE_THUMBNAIL` is granted |
 | GET    | /api/chat/attachments/{id}/ocr | Owner OCR text when `CHAT_VIEW_OCR_TEXT` is granted |
 
-### Admin Panel (`ROLE_ADMIN` for all; `ROLE_DEPT_ADMIN` for dashboard, chatbots, and documents)
+### Admin Panel (`ROLE_ADMIN` for all; `ROLE_DEPT_ADMIN` for dashboard, chatbot activation, and documents)
 | Method | Path                            | Description |
 |---|---|---|
 | GET    | /admin                          | Dashboard (entity counters + RAG document count + input/output token totals) |
@@ -332,8 +332,8 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/documents/upload         | Upload files to `data/` and queue extraction/embedding |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
 | POST   | /admin/documents/{id}/job       | Pause, resume or change an authorized job priority |
-| POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing |
-| POST   | /admin/documents/reindex-all    | Queue all authorized native documents for low-priority background re-chunking and re-embedding |
+| POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing (`ROLE_ADMIN` only) |
+| POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
 | GET    | /admin/users                    | User list (`ROLE_ADMIN` only) |
 | POST   | /admin/users/create             | Create user (`ROLE_ADMIN` only) |
@@ -342,10 +342,10 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /admin/departments              | Department list (`ROLE_ADMIN` only) |
 | POST   | /admin/departments/save         | Create or update department (`ROLE_ADMIN` only) |
 | POST   | /admin/departments/{id}/delete  | Delete department (`ROLE_ADMIN` only) |
-| GET    | /admin/chatbots                 | Chatbot list |
-| POST   | /admin/chatbots/save            | Create or update chatbot (includes `ragEnabled` & `thinkingEnabled`) |
-| POST   | /admin/chatbots/{id}/toggle     | Enable/disable chatbot |
-| POST   | /admin/chatbots/{id}/delete     | Delete chatbot + its sessions |
+| GET    | /admin/chatbots                 | Chatbot list. A department manager sees only chatbots in their department tree |
+| POST   | /admin/chatbots/save            | Create or update chatbot (`ROLE_ADMIN` only). A delegated settings grant may still save operational fields |
+| POST   | /admin/chatbots/{id}/toggle     | Enable/disable chatbot. A department manager may toggle only a chatbot in their department tree |
+| POST   | /admin/chatbots/{id}/delete     | Delete chatbot + its sessions (`ROLE_ADMIN` only) |
 
 ## Default Credentials (first startup)
 - Username: `admin`

@@ -189,7 +189,8 @@ public class AdminController {
         log.debug("GET /admin/chatbots");
         boolean fullAdmin = isFullAdmin(authentication);
         boolean deptBotAdmin = hasDeptBotManageAuthority(authentication);
-        boolean canCreateOrDelete = fullAdmin || deptBotAdmin;
+        // Department managers may open this page and toggle a chatbot. Create, edit and delete stay with the full admin.
+        boolean canCreateOrDelete = fullAdmin;
 
         List<ChatBot> visibleBots;
         List<Department> visibleDepts;
@@ -230,12 +231,13 @@ public class AdminController {
         model.addAttribute("chatbots", visibleBots);
         model.addAttribute("departments", visibleDepts);
         model.addAttribute("canCreateOrDeleteBots", canCreateOrDelete);
+        model.addAttribute("canEditChatBots", fullAdmin);
         model.addAttribute("restrictedSettingsBotIds", restrictedSettingsBotIds);
         model.addAttribute("newBot", new ChatBot());
         return "admin/chatbots";
     }
 
-    /** Creates or updates a chatbot within the caller's authorized departments or delegated bot grants. */
+    /** Creates or updates a chatbot. Only a full admin may change structure. A delegated grant may save operational fields. */
     @PostMapping("/chatbots/save")
     public String saveChatBot(@ModelAttribute ChatBot chatBot,
                               @RequestParam(required = false) Long departmentId,
@@ -269,8 +271,8 @@ public class AdminController {
                 return "redirect:/admin/chatbots";
             }
 
-            if (!fullAdmin && !deptBotAdmin) {
-                throw new AccessDeniedException("شما مجوز ساخت یا تغییر ساختار چت‌بات را ندارید");
+            if (!fullAdmin) {
+                throw new AccessDeniedException("مدیر واحد فقط می‌تواند چت‌بات را فعال یا غیرفعال کند");
             }
             if (departmentId == null) {
                 throw new IllegalArgumentException("انتخاب واحد سازمانی الزامی است");
@@ -339,10 +341,7 @@ public class AdminController {
                                 RedirectAttributes ra) {
         log.info("POST /admin/chatbots/{}/delete", id);
         if (!isFullAdmin(authentication)) {
-            if (!hasDeptBotManageAuthority(authentication)) {
-                throw new AccessDeniedException("شما مجوز حذف چت‌بات را ندارید");
-            }
-            verifyDeptAdminOwnsChatBot(id, resolveActorDepartments(authentication));
+            throw new AccessDeniedException("حذف چت‌بات فقط برای مدیر کل مجاز است");
         }
         try {
             adminService.deleteChatBot(id);
