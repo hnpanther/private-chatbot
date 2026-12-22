@@ -4,11 +4,13 @@ import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.AttachmentFormat;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatSession;
+import com.hnp.privatechatbot.entity.FeedbackReason;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatAttachmentPolicyService;
 import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.ChatService;
+import com.hnp.privatechatbot.service.FeedbackService;
 import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.UserService;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +44,7 @@ public class ChatController {
     private final UserService userService;
     private final ChatAttachmentPolicyService attachmentPolicy;
     private final ChatAttachmentService attachments;
+    private final FeedbackService feedbackService;
 
     /** Renders the chat home page with the list of accessible chatbots. */
     @GetMapping
@@ -89,6 +92,7 @@ public class ChatController {
             model.addAttribute("displayCitations", displayCitations);
             model.addAttribute("displayBlocks", displayBlocks);
             model.addAttribute("messages", messages);
+            model.addAttribute("ratings", feedbackService.ratings(activeSession));
         }
 
         model.addAttribute("chatBots", chatBots);
@@ -106,6 +110,8 @@ public class ChatController {
         model.addAttribute("canViewCitations", isAdmin || user.hasPermission(Permission.CHAT_VIEW_CITATIONS));
         model.addAttribute("canToggleThinking", isAdmin || user.hasPermission(Permission.CHAT_THINKING_TOGGLE));
         model.addAttribute("canUseAdvancedTools", isAdmin || user.hasPermission(Permission.CHAT_ADVANCED_TOOLS));
+        model.addAttribute("canGiveFeedback", user.hasPermission(Permission.CHAT_FEEDBACK));
+        model.addAttribute("feedbackReasons", FeedbackReason.values());
         model.addAttribute("canCopyReply", isAdmin || user.hasPermission(Permission.CHAT_COPY_REPLY));
         model.addAttribute("canCopyCode", isAdmin || user.hasPermission(Permission.CHAT_COPY_CODE));
         model.addAttribute("canDownloadVisual", isAdmin || user.hasPermission(Permission.CHAT_DOWNLOAD_VISUAL));

@@ -52,7 +52,7 @@
                     <span>محیط گفتگو</span>
                 </a>
                 <a class="topbar-link" th:href="@{/admin}"
-                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')"
+                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')"
                    data-cmd-nav data-cmd-label="داشبورد مدیریت" data-cmd-sub="آمار سامانه و مصرف توکن" data-cmd-icon="bi bi-grid-1x2">
                     <i class="bi bi-sliders2"></i>
                     <span>پنل مدیریت</span>
@@ -87,7 +87,7 @@
                     <span class="brand-logo" style="width:24px;height:24px;border-radius:50%;font-size:0.75rem;box-shadow:none;">
                         <i class="bi bi-person-fill"></i>
                     </span>
-                    <span sec:authentication="name">user</span>
+                    <span data-account-name sec:authentication="name">user</span>
                     <i class="bi bi-chevron-down" style="font-size:0.7rem;color:var(--text-muted);"></i>
                 </button>
                 <div class="pcb-dropdown-menu">
@@ -100,7 +100,7 @@
                         <span>محیط گفتگوها</span>
                     </a>
                     <a class="pcb-dropdown-item" th:href="@{/admin}"
-                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')">
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')">
                         <i class="bi bi-grid-1x2"></i>
                         <span>پنل مدیریت</span>
                     </a>
@@ -198,6 +198,14 @@
        class="admin-nav-item">
         <i class="bi bi-eye"></i>
         <span>نظارت بر مکالمات</span>
+    </a>
+
+    <a th:href="@{/admin/feedback}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_REVIEW_FEEDBACK')"
+       th:classappend="${activeTab == 'feedback'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-hand-thumbs-up"></i>
+        <span>بازخورد کاربران</span>
     </a>
 
     <a th:href="@{/admin/attachments}"

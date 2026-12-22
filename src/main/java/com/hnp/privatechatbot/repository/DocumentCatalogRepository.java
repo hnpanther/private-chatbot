@@ -27,8 +27,9 @@ public class DocumentCatalogRepository {
             rs.getString("keywords"), rs.getString("attributes"), rs.getInt("confidence"),
             rs.getBoolean("verified"), rs.getString("source_page"));
 
+    /** Disabled files are left out here, so inventory answers and counts ignore them as well. */
     private static final String SCOPE = """
-            AND (d.global_scope OR EXISTS (SELECT 1 FROM knowledge_document_chatbots a
+            AND d.enabled AND (d.global_scope OR EXISTS (SELECT 1 FROM knowledge_document_chatbots a
                 WHERE a.document_id=d.id AND a.chatbot_id=?))
             AND (?='' OR m.document_type=?)
             """;

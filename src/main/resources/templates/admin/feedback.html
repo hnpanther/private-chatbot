@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<!--
+  Review queue for reply ratings (/admin/feedback).
+  Shows the question, the rated answer and its sources, and stores the reviewer's note and state.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>بازخورد کاربران | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('feedback')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-hand-thumbs-up" style="color:var(--brand);"></i>
+                    <span>بازخورد کاربران</span>
+                </h1>
+                <p class="page-subtitle">پاسخ‌هایی که کاربران ارزیابی کرده‌اند، همراه با سؤال و منابع آن‌ها</p>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+        </div>
+
+        <div class="stats-grid" style="margin-bottom:1rem;">
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--warning-soft);color:var(--warning);"><i class="bi bi-hourglass-split"></i></div>
+                <div>
+                    <div class="stat-tile-val" th:text="${queue.waiting}">0</div>
+                    <div class="stat-tile-label">«مفید نبود» در انتظار بررسی</div>
+                </div>
+            </div>
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--danger-soft);color:var(--danger);"><i class="bi bi-hand-thumbs-down"></i></div>
+                <div>
+                    <div class="stat-tile-val" th:text="${queue.unhelpfulTotal}">0</div>
+                    <div class="stat-tile-label">کل «مفید نبود»</div>
+                </div>
+            </div>
+            <div class="stat-tile">
+                <div class="stat-tile-icon" style="background:var(--success-soft);color:var(--success);"><i class="bi bi-hand-thumbs-up"></i></div>
+                <div>
+                    <div class="stat-tile-val" th:text="${queue.helpfulTotal}">0</div>
+                    <div class="stat-tile-label">کل «مفید بود»</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="pcb-card" style="padding:0.9rem 1.1rem;margin-bottom:1rem;">
+            <form method="get" th:action="@{/admin/feedback}" class="feedback-filter">
+                <select name="rating" class="pcb-select" aria-label="نوع بازخورد">
+                    <option value="negative" th:selected="${rating == 'negative'}">مفید نبود</option>
+                    <option value="positive" th:selected="${rating == 'positive'}">مفید بود</option>
+                    <option value="all" th:selected="${rating == 'all'}">همهٔ بازخوردها</option>
+                </select>
+                <select name="state" class="pcb-select" aria-label="وضعیت بررسی">
+                    <option value="open" th:selected="${state == 'open'}">بررسی‌نشده</option>
+                    <option value="reviewed" th:selected="${state == 'reviewed'}">بررسی‌شده</option>
+                    <option value="all" th:selected="${state == 'all'}">همهٔ وضعیت‌ها</option>
+                </select>
+                <select name="botId" class="pcb-select" aria-label="چت‌بات">
+                    <option value="">همهٔ چت‌بات‌ها</option>
+                    <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}" th:selected="${bot.id == botId}"></option>
+                </select>
+                <button type="submit" class="pcb-btn pcb-btn-primary pcb-btn-sm">نمایش</button>
+                <span style="font-size:0.8rem;color:var(--text-muted);" th:text="${queue.matched + ' مورد'}"></span>
+            </form>
+        </div>
+
+        <article th:each="item : ${queue.items}" class="pcb-card feedback-item" th:data-feedback-id="${item.id}">
+            <div class="feedback-head">
+                <span class="pcb-badge" th:classappend="${item.helpful} ? 'pcb-badge-success' : 'pcb-badge-danger'"
+                      th:text="${item.helpful ? 'مفید بود' : 'مفید نبود'}"></span>
+                <span th:if="${item.reason != null}" class="pcb-badge pcb-badge-warning" th:text="${item.reason}"></span>
+                <span th:if="${item.reviewed}" class="pcb-badge pcb-badge-neutral">بررسی‌شده</span>
+                <span th:if="${item.regenerated}" class="pcb-badge pcb-badge-info">کاربر پاسخ را دوباره تولید کرده است</span>
+                <span class="feedback-meta">
+                    <bdi th:text="${item.fullName != null and !item.fullName.isBlank() ? item.fullName : item.username}"></bdi>
+                    · <span th:text="${item.chatbotName}"></span>
+                    · <span th:text="${@shamsi.format(item.updatedAt)}"></span>
+                </span>
+            </div>
+
+            <p th:if="${item.comment != null}" class="feedback-text" dir="auto"><strong>توضیح کاربر: </strong><span th:text="${item.comment}"></span></p>
+
+            <div class="feedback-label">سؤال</div>
+            <div class="feedback-text" dir="auto" th:text="${item.question}"></div>
+            <div class="feedback-label">پاسخ</div>
+            <div class="feedback-text feedback-answer" dir="auto" tabindex="0" th:text="${item.answer}"></div>
+
+            <div class="feedback-label">منابع</div>
+            <p th:if="${item.sources.isEmpty()}" class="feedback-meta" style="margin:0;">این پاسخ منبعی نداشت.</p>
+            <details th:each="source : ${item.sources}" class="feedback-source">
+                <summary><bdi th:text="${source.source}"></bdi> <span th:text="${source.location}"></span></summary>
+                <div class="feedback-text" dir="auto" th:text="${source.snippet}"></div>
+            </details>
+
+            <form th:action="@{/admin/feedback/{id}/review(id=${item.id})}" method="post" class="feedback-review">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <input type="hidden" name="rating" th:value="${rating}">
+                <input type="hidden" name="state" th:value="${state}">
+                <input type="hidden" name="botId" th:value="${botId}">
+                <input type="hidden" name="page" th:value="${queue.page}">
+                <textarea name="note" class="pcb-input" rows="2" maxlength="1000" dir="auto" aria-label="یادداشت بررسی"
+                          placeholder="نتیجهٔ بررسی: علت خطا یا پاسخ درست و صفحهٔ سند" th:text="${item.reviewNote}"></textarea>
+                <div class="feedback-head">
+                    <button type="submit" name="reviewed" value="true" class="pcb-btn pcb-btn-primary pcb-btn-sm"
+                            th:text="${item.reviewed ? 'ذخیرهٔ یادداشت' : 'بررسی شد'}"></button>
+                    <button th:if="${item.reviewed}" type="submit" name="reviewed" value="false" class="pcb-btn pcb-btn-sm">برگرداندن به صف</button>
+                    <a th:href="@{/admin/chats(sessionId=${item.sessionId})}" class="pcb-btn pcb-btn-sm"
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_AUDIT_CHATS')">مشاهدهٔ گفتگو</a>
+                    <span th:if="${item.reviewed}" class="feedback-meta">
+                        <bdi th:text="${item.reviewedBy}"></bdi> · <span th:text="${@shamsi.format(item.reviewedAt)}"></span>
+                    </span>
+                </div>
+            </form>
+        </article>
+
+        <div th:if="${queue.items.isEmpty()}" class="pcb-card" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+            بازخوردی با این مشخصات وجود ندارد
+        </div>
+
+        <div th:if="${queue.totalPages > 1}" class="feedback-head" style="justify-content:flex-end;">
+            <a th:if="${queue.page > 0}" class="pcb-btn pcb-btn-sm"
+               th:href="@{/admin/feedback(rating=${rating}, state=${state}, botId=${botId}, page=${queue.page - 1})}">قبلی</a>
+            <span class="feedback-meta" th:text="${(queue.page + 1) + ' / ' + queue.totalPages}"></span>
+            <a th:if="${queue.page + 1 < queue.totalPages}" class="pcb-btn pcb-btn-sm"
+               th:href="@{/admin/feedback(rating=${rating}, state=${state}, botId=${botId}, page=${queue.page + 1})}">بعدی</a>
+        </div>
+    </main>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+</body>
+</html>

@@ -138,6 +138,9 @@ Chat message layout (as implemented):
 - User messages: `justify-content-end` → LEFT side (user avatar on leftmost, then bubble)
 - AI messages: `justify-content-start` → RIGHT side (bubble, then AI avatar on rightmost)
 
+### Phone Layout
+Section 12 of `style.css` holds the phone and touch rules. Below 700px every `.pcb-table` row becomes a card, and `labelTableCells()` in `app.js` copies the column titles into `data-label`, so a new admin table needs only the `pcb-table` class and a `thead`. Keep touch controls at 2.6rem or larger and form text at 16px, because iOS zooms into smaller fields. On touch devices Enter starts a new line in the composer and the send button submits.
+
 ### ShamsiDateUtil
 `@Component("shamsi")` at `util/ShamsiDateUtil.java`. Converts `LocalDateTime` to Jalali (Shamsi) calendar
 with Persian digits. Used in templates as `${@shamsi.format(date)}` and `${@shamsi.formatTime(date)}`.
@@ -276,13 +279,13 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | Role              | Default Permissions & Behavior |
 |-------------------|--------------------------------|
 | `ROLE_ADMIN`      | Every `Permission` constant, including private-file, image and `ADMIN_MANAGE_ATTACHMENTS` |
-| `ROLE_DEPT_ADMIN` | `CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`, `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`, `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`. Department scope only. No `ADMIN_MANAGE_ATTACHMENTS`. |
-| `ROLE_USER`       | `CHAT_USE` only — pure chat with assigned department chatbots; no RAG citations, no Deep Reasoning toggle, no file or image upload, no admin routes |
+| `ROLE_DEPT_ADMIN` | `CHAT_USE`, `CHAT_FEEDBACK`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`, `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`, `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`. Department scope only. No `ADMIN_MANAGE_ATTACHMENTS`. |
+| `ROLE_USER`       | `CHAT_USE` and `CHAT_FEEDBACK` — chat with assigned department chatbots and rate replies; no RAG citations, no Deep Reasoning toggle, no file or image upload, no admin routes |
 
 - **Cloneable & Custom Groups (`/admin/roles`, `RoleService`):** Built-in or custom `Role` entities can be cloned or created from scratch with any subset of `Permission` values. `UserService` projects granted permissions as `PERM_<NAME>` Spring Security authorities, and `User.hasPermission(Permission)` checks effective permissions across assigned roles.
 - **Per-Chatbot Delegated Group Ownership (`ChatbotRoleGrant`, `ChatbotDelegationService`, Flyway `V2`):** Administrators can bind any group to specific chatbots with three independent capabilities: `canManageRag` (`BOT_GRANT_MANAGE_RAG` — upload, assign/detach, re-index, and delete RAG files exclusively for those chatbots), `canEditSettings` (`BOT_GRANT_EDIT_SETTINGS` — edit safe operational fields such as `systemPrompt`, `description`, `icon`, and feature toggles while keeping department, name, `ragFilterKey`, LLM provider/URL/key/model/sampling parameters, creation, and deletion locked), and `canAuditChats` (`BOT_GRANT_AUDIT_CHATS` — view `/admin/chats` filtered strictly to those chatbots). Cloning a group clones its per-chatbot grants.
 - **Per-Chatbot LLM Sampling Parameters (`ChatBot` + `LlmService`):** Each chatbot optionally configures `llmTemperature` (`0..2`), `llmTopP` (`0..1`), `llmFrequencyPenalty` (`-2..2`), `llmPresencePenalty` (`-2..2`), and `llmMaxTokens` across `GLOBAL`, `OPENAI_COMPATIBLE`, and `OLLAMA` backends; leaving any field blank preserves the model/server default.
-- **Unified Flyway Migrations (`classpath:db/migration`):** All schema changes live in one unified migration location (no separate `common` / `postgresql` directories): `V1__relational_schema.sql` is the production baseline and `V2__PlatformSchema.java` consolidates all post-V1 relational and PostgreSQL/pgVector schema objects.
+- **Unified Flyway Migrations (`classpath:db/migration`):** All schema changes live in one unified migration location (no separate `common` / `postgresql` directories): `V1__relational_schema.sql` is the production baseline and `V2__PlatformSchema.java` consolidates the first post-V1 relational and PostgreSQL/pgVector schema objects. V2 is already applied in production, so every later change needs a new version (`V3__document_enabled.sql` onwards).
 - **3-Tier Token Quotas (`TokenQuotaService`):** Enforces daily and monthly `inputTokens + outputTokens` limits before sync/streaming turns (`QuotaExceededException` -> HTTP `429`), resolving `User override (-1 = unlimited) -> max(Group limits) -> Global AppSetting (/admin/settings)`.
 - **Chat Auditing (`/admin/chats`):** Users with `ROLE_ADMIN` or `ADMIN_AUDIT_CHATS` can inspect user sessions and full conversation transcripts read-only.
 - **External pgVector & File Ingestion API (`/api/v1/external`, `ApiKeyAuthenticationFilter`):** Authenticates `pck_<24-hex-keyId>_<secret>` tokens (SHA-256 hashed in `api_keys`, managed at `/admin/api-keys`). `ExternalVectorIngestionService` + `PgVectorJdbcChunkStore` store optional raw files in `./data`, validate vector dimensions against `PGVECTOR_DIMENSIONS`, batch-upsert pre-computed `float[]` embeddings directly into `vector_store`, return `documentId`, and delete both `vector_store` rows and `data/` files via `DELETE /api/v1/external/documents/{id}`.
@@ -291,6 +294,8 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 - **SSE Streaming (`POST /api/chat/stream`):** Uses short database transactions (`ChatService.prepareStreamingTurn` and `finalizeStreamingTurn`) around reactive `LlmService.streamChat` (`Flux<String>`), emitting `meta`, `citations`, `token`, and `done` SSE events. Aborting from the browser (`AbortController`) disposes the upstream LLM stream and persists any partial response.
 - **Local Disk Document Storage (`./data`):** `DocumentStorageService` streams uploaded files into `data/documents/<uuid>/<safeFilename>` while computing SHA-256 and preventing path traversal. `data/` is git-ignored and volume-mounted in `deploy/docker/app/docker-compose.yml`.
+- **Disabled documents:** `KnowledgeDocument.enabled=false` (Flyway V3) writes `document_scope="DISABLED"` to the live chunks, which matches no retrieval predicate, and catalog queries require `d.enabled`. The file and embeddings stay, and re-indexing keeps the state. Any new query over `vector_store` or `knowledge_documents` that feeds an answer must respect it.
+- **Reply feedback:** `CHAT_FEEDBACK` shows the rating buttons and is checked again in `FeedbackService`. `ADMIN_REVIEW_FEEDBACK` opens `/admin/feedback`. `message_feedback` (Flyway V4) copies the question, answer and sources, so a regenerated reply keeps its report, and deleting the conversation deletes the copy. A changed rating returns to the queue. Permission names are listed in the `role_permissions_known` database constraint, so every new `Permission` needs a migration that replaces it.
 - **Attachment retention:** `AttachmentRetentionService` runs hourly and deletes private chat files older than `AppSettingService.getAttachmentRetentionDays()`, counted from upload. It is off by default because deletion cannot be undone. Knowledge documents and message text are never affected.
 - **Private images:** PNG and JPEG stay under `data/chat-attachments` and out of `vector_store`. `CHAT_ATTACH_FILE` never implies PNG or JPEG. Header width, height and pixel count are rejected before decode. OCR uses the local Tika OCR lane. Pixels reach the model only with `CHAT_USE_IMAGE_VISION` and a model listed in `CHAT_IMAGE_VISION_MODELS`. Thumbnail and OCR routes are owner-scoped: `GET /api/chat/attachments/{id}/thumbnail` and `GET /api/chat/attachments/{id}/ocr`.
 - **Document processing** — Flyway V10 separates leased jobs from published document state. The shared Tika worker takes one ready item per instance in priority order. Preserve token checks on batch writes and atomic publication. Scope edits update live metadata immediately. Native file scanning via internal clamd requires explicit RAG_CLAMD_ENABLED=true and is disabled by default. Keep the optional Compose overlay offline. Catalog recovery and manual enrichment use low-priority jobs.
@@ -328,6 +333,8 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /api/chat/sessions/search   | Search session titles & message contents |
 | GET    | /api/chat/session/{id}/export | Download conversation as UTF-8 Markdown |
 | DELETE | /api/chat/session/{id}      | Delete session + messages (ownership-checked) |
+| PUT    | /api/chat/message/{id}/feedback | Rate an own assistant reply (`CHAT_FEEDBACK`): `helpful`, optional `reason` and `comment` |
+| DELETE | /api/chat/message/{id}/feedback | Withdraw the rating |
 | GET    | /api/chat/attachments/{id}/download | Owner download. Images require `CHAT_DOWNLOAD_IMAGE`; other files require `CHAT_DOWNLOAD_ATTACHMENT` |
 | GET    | /api/chat/attachments/{id}/thumbnail | Owner PNG thumbnail when `CHAT_VIEW_IMAGE_THUMBNAIL` is granted |
 | GET    | /api/chat/attachments/{id}/ocr | Owner OCR text when `CHAT_VIEW_OCR_TEXT` is granted |
@@ -341,11 +348,14 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/documents/upload         | Upload files to `data/` and queue extraction/embedding |
 | POST   | /admin/documents/upload-file    | Upload one file and return JSON. The dialog sends a multi-file selection through this route |
 | POST   | /admin/documents/delete         | Delete the selected documents. Access is checked for each document |
+| POST   | /admin/documents/enabled        | Enable or disable the selected documents without deleting them |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
 | POST   | /admin/documents/{id}/job       | Pause, resume or change an authorized job priority |
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
+| GET    | /admin/feedback                 | Review queue of rated replies (`ADMIN_REVIEW_FEEDBACK`) |
+| POST   | /admin/feedback/{id}/review     | Save the review note and state |
 | GET    | /admin/attachments              | Private files of all users (`ADMIN_MANAGE_ATTACHMENTS`) |
 | POST   | /admin/attachments/delete       | Delete the selected private files |
 | POST   | /admin/attachments/retention    | Set the retention period in days. `0` disables automatic deletion |

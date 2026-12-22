@@ -18,7 +18,7 @@ import java.util.Set;
  *   <li><b>{@link #ROLE_DEPT_ADMIN}</b> — Department manager: accesses chatbots strictly within their
  *       assigned department hierarchy, sees RAG source citations beneath chat messages, can select
  *       deep reasoning ({@code Thinking}) mode, and manages chatbots/documents of their department.</li>
- *   <li><b>{@link #ROLE_USER}</b> — Regular user: pure chat conversation access only (within their
+ *   <li><b>{@link #ROLE_USER}</b> — Regular user: chat and reply feedback only (within their
  *       assigned department hierarchy), without RAG source disclosures, deep-reasoning toggles, or admin tools.</li>
  * </ol>
  *
@@ -37,6 +37,7 @@ public enum FixedRole {
             "دسترسی به چت‌بات‌های واحد خود و زیرمجموعه‌ها، مشاهده منابع RAG زیر پیام‌ها و انتخاب استدلال عمیق",
             Collections.unmodifiableSet(EnumSet.of(
                     Permission.CHAT_USE,
+                    Permission.CHAT_FEEDBACK,
                     Permission.CHAT_VIEW_CITATIONS,
                     Permission.CHAT_THINKING_TOGGLE,
                     Permission.CHAT_ADVANCED_TOOLS,
@@ -58,9 +59,10 @@ public enum FixedRole {
 
     ROLE_USER(
             "کاربر عادی",
-            "صرفاً امکان گفتگو با چت‌بات‌های مجاز واحد بدون نمایش منابع داخلی یا تنظیمات مدل",
+            "گفتگو با چت‌بات‌های مجاز واحد و ثبت بازخورد، بدون نمایش منابع داخلی یا تنظیمات مدل",
             Collections.unmodifiableSet(EnumSet.of(
-                    Permission.CHAT_USE
+                    Permission.CHAT_USE,
+                    Permission.CHAT_FEEDBACK
             ))
     );
 

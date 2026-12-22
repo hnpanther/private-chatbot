@@ -104,6 +104,16 @@ class RagReliabilityTest {
     }
 
     @Test
+    void disabledDocumentIsIgnoredEvenByABotWithoutTags() {
+        var disabled = Document.builder().id("1").text("مرخصی سالانه ۲۶ روز است").score(0.95)
+                .metadata(Map.of("source", "old.pdf", "document_scope", "DISABLED")).build();
+        when(vectors.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(disabled));
+        var result = llm.retrieveRag(bot(ChatBot.LlmProvider.GLOBAL), List.of(), "مرخصی سالانه چند روز است");
+        assertThat(result.citations()).isEmpty();
+        assertThat(result.noEvidence()).isTrue();
+    }
+
+    @Test
     void outageDuringRetrievalAlsoForbidsGuessing() {
         when(vectors.similaritySearch(any(SearchRequest.class))).thenThrow(new IllegalStateException("down"));
         assertThat(llm.retrieveRag(bot(ChatBot.LlmProvider.GLOBAL), List.of(), "شرایط مرخصی").noEvidence()).isTrue();

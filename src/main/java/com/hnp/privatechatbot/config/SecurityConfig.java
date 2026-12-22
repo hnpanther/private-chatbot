@@ -124,6 +124,8 @@ public class SecurityConfig {
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS)
                 .requestMatchers("/admin/attachments/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_ATTACHMENTS")
+                .requestMatchers("/admin/feedback/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_REVIEW_FEEDBACK")
                 .requestMatchers("/admin/chatbots/**").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_CHATBOTS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS)
@@ -135,7 +137,7 @@ public class SecurityConfig {
                         "PERM_DEPT_MANAGE_CHATBOTS", "PERM_DEPT_MANAGE_DOCUMENTS",
                         "PERM_ADMIN_MANAGE_USERS", "PERM_ADMIN_MANAGE_DEPARTMENTS",
                         "PERM_ADMIN_MANAGE_API_KEYS", "PERM_ADMIN_MANAGE_SETTINGS",
-                        "PERM_ADMIN_AUDIT_CHATS", "PERM_ADMIN_MANAGE_ATTACHMENTS",
+                        "PERM_ADMIN_AUDIT_CHATS", "PERM_ADMIN_MANAGE_ATTACHMENTS", "PERM_ADMIN_REVIEW_FEEDBACK",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG,
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS,
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS)

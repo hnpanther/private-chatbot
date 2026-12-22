@@ -73,6 +73,13 @@ public class KnowledgeDocument {
     @Column(name = "global_scope", nullable = false, columnDefinition = "boolean default false")
     private boolean globalScope = false;
 
+    /**
+     * When false, no chatbot uses this document. The file, chunks and embeddings stay stored,
+     * so enabling it again needs no extraction or embedding.
+     */
+    @Column(name = "enabled", nullable = false, columnDefinition = "boolean default true")
+    private boolean enabled = true;
+
     /** Specific chatbots allowed to retrieve RAG chunks from this document when {@code !globalScope}. */
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(

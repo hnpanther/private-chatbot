@@ -278,13 +278,15 @@ On startup, three protected system groups are automatically seeded and synchroni
 | System Group | Display Label | Default Capabilities |
 |---|---|---|
 | `ROLE_ADMIN` | System Administrator | Unrestricted access across all departments, chatbots, RAG documents, users, groups, API keys, global settings, and chat monitoring/audit. |
-| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy. Chat tools: `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`. Image tools: `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`. Department tools: `DEPT_MANAGE_CHATBOTS` only activates or deactivates chatbots in the department tree, and `DEPT_MANAGE_DOCUMENTS` manages department documents. Creating, editing and deleting a chatbot stay with `ROLE_ADMIN`. No `ADMIN_MANAGE_ATTACHMENTS`. |
-| `ROLE_USER` | Regular User | **Pure chat only (`CHAT_USE`)** — chat with chatbots of their assigned department(s), without citation pills, the Deep Reasoning toggle, file or image upload, or admin menus. |
+| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy. Chat tools: `CHAT_FEEDBACK`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`. Image tools: `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`. Department tools: `DEPT_MANAGE_CHATBOTS` only activates or deactivates chatbots in the department tree, and `DEPT_MANAGE_DOCUMENTS` manages department documents. Creating, editing and deleting a chatbot stay with `ROLE_ADMIN`. No `ADMIN_MANAGE_ATTACHMENTS`. |
+| `ROLE_USER` | Regular User | **Chat and reply feedback (`CHAT_USE`, `CHAT_FEEDBACK`)** — chat with chatbots of their assigned department(s) and rate replies, without citation pills, the Deep Reasoning toggle, file or image upload, or admin menus. |
+
+**Reply feedback:** To stop a group from rating replies, clone `ROLE_USER`, clear `CHAT_FEEDBACK` in the copy and assign only the copy to those users. Permissions of several groups add up, so a user who also keeps `ROLE_USER` can still rate. `ADMIN_REVIEW_FEEDBACK` opens the review page and can be given to a custom group. Deleting a conversation deletes its feedback.
 
 ### 2. Cloning Built-in Groups & Creating Custom Groups (`/admin/roles`)
 
 - **Clone & Customize:** Any of the 3 default groups (or any existing custom group) can be **cloned in one click** at **`/admin/roles`** into a new group (e.g., `ROLE_SENIOR_ANALYST` cloned from `ROLE_USER` with `CHAT_VIEW_CITATIONS` and `CHAT_THINKING_TOGGLE` enabled, without granting admin panel access).
-- **Create from Scratch:** Administrators create a custom group from any subset of `Permission`. The matrix on `/admin/roles` is the current list: chat (`CHAT_USE`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`), images (`CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`), department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`) and administration (`ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`, `ADMIN_MANAGE_ATTACHMENTS`). File formats and image formats are chosen separately. An empty format list means every kind allowed by the checked upload permission.
+- **Create from Scratch:** Administrators create a custom group from any subset of `Permission`. The matrix on `/admin/roles` is the current list: chat (`CHAT_USE`, `CHAT_FEEDBACK`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`), images (`CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`), department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`) and administration (`ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`, `ADMIN_MANAGE_ATTACHMENTS`). File formats and image formats are chosen separately. An empty format list means every kind allowed by the checked upload permission.
 - **Per-Chatbot Delegated Group Ownership (`/admin/roles`):** Without granting full admin or department-wide roles, administrators can bind any group to **specific individual chatbots** (for example, granting a "Tender Managers" group ownership of the "Tender Chatbot") with three independent capabilities per chatbot:
   1. **Manage Chatbot RAG Files:** Upload, assign/detach, re-index, and delete RAG documents scoped to that chatbot at `/admin/documents` (shared documents also attached to other chatbots cannot be deleted by a single-bot manager).
   2. **Edit Operational Chatbot Settings:** Update the chatbot's `systemPrompt`, `description`, `icon`, and feature switches (`ragEnabled`, `thinkingEnabled`, charts/tables/diagrams, active toggle) at `/admin/chatbots`, while chatbot creation, deletion, department ownership, `ragFilterKey`, and LLM endpoint/provider/key remain locked.
@@ -1189,6 +1191,8 @@ private-chatbot/
 | GET    | /api/chat/sessions/search       | Search session titles and message contents |
 | GET    | /api/chat/session/{id}/export   | Export a conversation as a UTF-8 Markdown file |
 | DELETE | /api/chat/session/{id}          | Delete a session and its messages |
+| PUT    | /api/chat/message/{id}/feedback | Rate an own assistant reply (`CHAT_FEEDBACK`): `helpful`, optional `reason` and `comment` |
+| DELETE | /api/chat/message/{id}/feedback | Withdraw the rating |
 | GET    | /api/chat/attachments/{id}/download | Download the owner's file. Images require `CHAT_DOWNLOAD_IMAGE`; documents require `CHAT_DOWNLOAD_ATTACHMENT` |
 | GET    | /api/chat/attachments/{id}/thumbnail | Local PNG thumbnail for the owner when `CHAT_VIEW_IMAGE_THUMBNAIL` is granted |
 | GET    | /api/chat/attachments/{id}/ocr | Stored OCR text for the owner when `CHAT_VIEW_OCR_TEXT` is granted |
@@ -1212,10 +1216,13 @@ private-chatbot/
 | POST   | /admin/documents/upload         | Upload files to `data/` and enqueue RAG extraction |
 | POST   | /admin/documents/upload-file    | Upload one file and return JSON. The dialog sends a multi-file selection through this route |
 | POST   | /admin/documents/delete         | Delete the selected documents. Access is checked for each document |
+| POST   | /admin/documents/enabled        | Enable or disable the selected documents without deleting them |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG scope |
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
+| GET    | /admin/feedback                 | Review queue of rated replies (`ADMIN_REVIEW_FEEDBACK`) |
+| POST   | /admin/feedback/{id}/review     | Save the review note and state |
 | GET    | /admin/attachments              | Private files of all users (`ADMIN_MANAGE_ATTACHMENTS`) |
 | POST   | /admin/attachments/delete       | Delete the selected private files |
 | POST   | /admin/attachments/retention    | Set the retention period in days. `0` disables automatic deletion |

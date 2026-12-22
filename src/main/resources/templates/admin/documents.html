@@ -128,6 +128,10 @@
                 <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                 <input type="hidden" name="ids">
                 <span><strong data-bulk-count>0</strong> سند انتخاب شده</span>
+                <button type="submit" class="pcb-btn pcb-btn-sm" data-reversible name="enabled" value="false"
+                        th:formaction="@{/admin/documents/enabled}"><i class="bi bi-pause-circle"></i> غیرفعال‌کردن</button>
+                <button type="submit" class="pcb-btn pcb-btn-sm" data-reversible name="enabled" value="true"
+                        th:formaction="@{/admin/documents/enabled}"><i class="bi bi-play-circle"></i> فعال‌کردن</button>
                 <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-sm"><i class="bi bi-trash3"></i> حذف انتخاب‌شده‌ها</button>
             </form>
 
@@ -183,7 +187,12 @@
                                 </div>
                             </td>
                             <td th:with="job=${jobs[doc.id]}">
-                                <div th:data-doc-status-cell="${doc.id}">
+                                <span th:unless="${doc.enabled}" class="pcb-badge pcb-badge-warning"
+                                      title="فایل و بردارها باقی مانده‌اند ولی در پاسخ‌ها استفاده نمی‌شوند">
+                                    <i class="bi bi-pause-circle"></i> غیرفعال
+                                </span>
+                                <!-- "Ready to search" would be wrong for a disabled document. -->
+                                <div th:data-doc-status-cell="${doc.id}" th:style="${doc.enabled ? '' : 'display:none;'}">
                                     <span th:if="${doc.status.name() == 'INDEXED'}" class="pcb-badge pcb-badge-success">
                                         <span class="status-dot"></span> آماده جستجو
                                     </span>
@@ -238,6 +247,18 @@
                                             onclick="openAssignDialog(this)">
                                         <i class="bi bi-sliders"></i>
                                     </button>
+
+                                    <!-- Exclude from answers or include again without losing the index -->
+                                    <form th:action="@{/admin/documents/enabled}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <input type="hidden" name="ids" th:value="${doc.id}">
+                                        <input type="hidden" name="enabled" th:value="${!doc.enabled}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm"
+                                                th:title="${doc.enabled ? 'غیرفعال‌کردن (بدون حذف)' : 'فعال‌کردن دوباره'}"
+                                                th:aria-label="${(doc.enabled ? 'غیرفعال‌کردن ' : 'فعال‌کردن ') + doc.originalFilename}">
+                                            <i class="bi" th:classappend="${doc.enabled ? 'bi-pause-circle' : 'bi-play-circle'}"></i>
+                                        </button>
+                                    </form>
 
                                     <!-- Manual Re-index Button -->
                                     <form th:if="${isFullAdmin and (jobs[doc.id] == null or jobs[doc.id].state == 'DONE' or jobs[doc.id].state == 'FAILED') and (doc.storedPath == null or !#strings.startsWith(doc.storedPath,'external://'))}" th:action="@{/admin/documents/{id}/reindex(id=${doc.id})}" method="post" style="margin:0;">
@@ -506,7 +527,7 @@
             // A duplicate was not stored, so it stays in the list instead of being counted as a success.
             item.done = reply.status === 'ADDED';
             item.blocked = !item.done;
-            item.note = item.done ? 'در صف پردازش' : 'تکراری است و ثبت نشد';
+            item.note = item.done ? 'در صف پردازش' : 'تکراری است و ثبت نشد (شاید غیرفعال باشد)';
         } catch (e) {
             item.failed = true;
             item.note = e instanceof TypeError ? 'ارتباط با سرور قطع شد' : e.message;

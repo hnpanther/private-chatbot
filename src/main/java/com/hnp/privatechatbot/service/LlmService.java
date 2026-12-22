@@ -893,6 +893,10 @@ public class LlmService {
         Object scopeObj = meta.get("document_scope");
         if (scopeObj != null) {
             String scope = scopeObj.toString().trim();
+            // Checked first: without this rule a disabled document would fall through to the legacy tag rules.
+            if (KnowledgeDocumentService.DISABLED_SCOPE.equalsIgnoreCase(scope)) {
+                return false;
+            }
             if ("GLOBAL".equalsIgnoreCase(scope)) {
                 return true;
             }

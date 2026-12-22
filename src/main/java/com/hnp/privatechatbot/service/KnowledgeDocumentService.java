@@ -61,6 +61,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public class KnowledgeDocumentService {
 
+    /** Chunk scope of a document that is excluded from every answer. */
+    static final String DISABLED_SCOPE = "DISABLED";
+
     /** Plain-text extensions read directly as UTF-8 without requiring a running Tika container. */
     private static final Set<String> DIRECT_UTF8_EXTENSIONS = Set.of(
             "txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "log", "yml", "yaml"
@@ -444,23 +447,44 @@ public class KnowledgeDocumentService {
     public void deleteDocument(Long documentId, User actor, boolean isFullAdmin) {
         if (jobs != null) jobs.lockDocument(documentId);
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
-        if (!isFullAdmin) {
-            if (doc.isGlobalScope()) {
-                throw new SecurityException("حذف اسناد عمومی سامانه فقط برای مدیر کل مجاز است");
-            }
-            Set<Long> manageableBotIds = resolveManageableRagBotIds(actor);
-            boolean hasExternalBot = doc.getAssignedChatBots().stream()
-                    .anyMatch(cb -> !manageableBotIds.contains(cb.getId()));
-            if (hasExternalBot) {
-                throw new SecurityException("این سند به چت‌بات‌های دیگری نیز متصل است؛ ابتدا فقط تخصیص چت‌بات خودتان را بردارید");
-            }
-        }
+        requireSoleControl(doc, actor, isFullAdmin);
         deleteExistingVectorChunks(doc);
         if (doc.getStoredPath() != null && !doc.getStoredPath().startsWith("external://")) {
             storageService.deleteQuietly(doc.getStoredPath());
         }
         documentRepository.delete(doc);
         log.info("Deleted knowledge document id={}, file='{}'", documentId, doc.getOriginalFilename());
+    }
+
+    /**
+     * Includes a document in answers or leaves it out without deleting anything. The change applies to the
+     * next question, because it rewrites only the live scope of the stored chunks.
+     */
+    @Transactional
+    public void setEnabled(Long documentId, boolean enabled, User actor, boolean isFullAdmin) {
+        if (jobs != null) jobs.lockDocument(documentId);
+        KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
+        requireSoleControl(doc, actor, isFullAdmin);
+        if (doc.isEnabled() == enabled) return;
+        doc.setEnabled(enabled);
+        if (index != null) index.changeScope(doc, buildScopeMetadata(doc));
+        documentRepository.save(doc);
+        log.info("Knowledge document {}: id={}, actor={}", enabled ? "enabled" : "disabled", documentId,
+                actor != null ? actor.getUsername() : "admin");
+    }
+
+    /** Actions that affect every chatbot of a document need authority over all of them. */
+    private void requireSoleControl(KnowledgeDocument doc, User actor, boolean isFullAdmin) {
+        if (isFullAdmin) return;
+        if (doc.isGlobalScope()) {
+            throw new SecurityException("حذف یا غیرفعال‌کردن اسناد عمومی سامانه فقط برای مدیر کل مجاز است");
+        }
+        Set<Long> manageableBotIds = resolveManageableRagBotIds(actor);
+        boolean hasExternalBot = doc.getAssignedChatBots().stream()
+                .anyMatch(cb -> !manageableBotIds.contains(cb.getId()));
+        if (hasExternalBot) {
+            throw new SecurityException("این سند به چت‌بات‌های دیگری نیز متصل است؛ ابتدا فقط تخصیص چت‌بات خودتان را بردارید");
+        }
     }
 
     /**
@@ -908,7 +932,10 @@ public class KnowledgeDocumentService {
 
     private Map<String, Object> buildScopeMetadata(KnowledgeDocument doc) {
         Map<String, Object> meta = new LinkedHashMap<>();
-        if (doc.isGlobalScope()) {
+        if (!doc.isEnabled()) {
+            // Matches no retrieval predicate. The real scope stays on the entity and returns on enable.
+            meta.put("document_scope", DISABLED_SCOPE);
+        } else if (doc.isGlobalScope()) {
             meta.put("document_scope", "GLOBAL");
         } else {
             meta.put("document_scope", "SCOPED");

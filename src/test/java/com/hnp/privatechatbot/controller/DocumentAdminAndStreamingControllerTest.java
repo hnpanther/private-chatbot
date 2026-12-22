@@ -430,6 +430,10 @@ class DocumentAdminAndStreamingControllerTest {
         assertThat(catalog.visible(8001,"TENDER")).isEmpty();
         db.update("UPDATE knowledge_documents SET global_scope=true WHERE id=8001");
         assertThat(catalog.visible(8002,"TENDER")).hasSize(1);
+        db.update("UPDATE knowledge_documents SET enabled=false WHERE id=8001");
+        assertThat(catalog.visible(8002,"TENDER")).isEmpty();
+        assertThat(catalog.countVisible(8002,"TENDER")).isZero();
+        db.update("UPDATE knowledge_documents SET enabled=true WHERE id=8001");
         db.update("UPDATE knowledge_documents SET status='FAILED' WHERE id=8001");
         assertThat(catalog.visible(8002,"TENDER")).isEmpty();
         db.update("DELETE FROM knowledge_documents WHERE id=8001");
@@ -507,5 +511,18 @@ class DocumentAdminAndStreamingControllerTest {
             mockMvc.perform(multipart("/admin/documents/upload-file").file(file).param("chatbotIds", "5").with(csrf()))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(expected));
         }
+    }
+
+    @Test
+    @WithMockUser(username = "alice", roles = "DEPT_ADMIN")
+    void disablingChecksEveryDocumentAndDeletesNothing() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        org.mockito.Mockito.doThrow(new SecurityException("denied"))
+                .when(documentService).setEnabled(2L, false, alice, false);
+        mockMvc.perform(post("/admin/documents/enabled").param("ids", "1,2").param("enabled", "false").with(csrf()))
+                .andExpect(redirectedUrl("/admin/documents"))
+                .andExpect(flash().attributeExists("success", "error"));
+        verify(documentService).setEnabled(1L, false, alice, false);
+        verify(documentService, org.mockito.Mockito.never()).deleteDocument(any(), any(), anyBoolean());
     }
 }

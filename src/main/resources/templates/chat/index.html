@@ -269,7 +269,8 @@
                     <div th:each="msg, mStat : ${messages}"
                          th:class="${msg.role.name() == 'USER'} ? 'turn-row user' : 'turn-row ai'"
                          th:data-msg-role="${msg.role.name()}"
-                         th:data-message-id="${msg.id}">
+                         th:data-message-id="${msg.id}"
+                         th:data-rating="${ratings != null ? ratings[msg.id] : null}">
 
                         <div th:class="${msg.role.name() == 'USER'} ? 'turn-avatar user' : 'turn-avatar ai'">
                             <i th:class="${msg.role.name() == 'USER' ? 'bi bi-person' : (selectedBot.icon ?: 'bi bi-robot')}"></i>
@@ -386,7 +387,38 @@
     </div>
 </div>
 
+<!-- Reason for a "not helpful" rating. Rendered only for groups that may send feedback. -->
+<div th:if="${canGiveFeedback}" class="pcb-dialog-backdrop" id="feedbackDialog" aria-hidden="true">
+    <div class="pcb-dialog" role="dialog" aria-modal="true" aria-labelledby="feedbackDialogTitle">
+        <form id="feedbackForm">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="feedbackDialogTitle">چرا این پاسخ مفید نبود؟</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-field">
+                    <label class="pcb-label" for="feedbackReason">علت</label>
+                    <select id="feedbackReason" name="reason" class="pcb-select">
+                        <option th:each="r : ${feedbackReasons}" th:value="${r.name()}" th:text="${r.titleFa}"></option>
+                    </select>
+                </div>
+                <div class="pcb-field" style="margin-bottom:0;">
+                    <label class="pcb-label" for="feedbackComment">توضیح (اختیاری)</label>
+                    <textarea id="feedbackComment" name="comment" class="pcb-input" rows="3" maxlength="1000" dir="auto"
+                              placeholder="مثلاً: مبلغ درست در صفحهٔ ۲ همان سند است"></textarea>
+                </div>
+                <p style="margin:0.6rem 0 0;font-size:0.78rem;color:var(--text-muted);">سؤال، پاسخ و نام شما برای بررسی‌کننده نمایش داده می‌شود.</p>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ثبت بازخورد</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/reply-feedback.js}"></script>
 <script th:src="@{/js/rich-reply.js}"></script>
 <script th:src="@{/js/chat-attachments.js}"></script>
 <script th:inline="javascript">
@@ -922,6 +954,7 @@
             // Export stays hidden until the answer is committed. A cancelled stream never reaches here.
             assistantUi.row.dataset.messageId = String(payload.messageId);
             mountReplyExports(assistantUi.row, assistantUi.blocks || []);
+            window.PcbFeedback?.mount(assistantUi.row);
         } else if (eventName === 'error') {
             onError(payload.errorMessage || 'خطای ناشناخته');
         }
@@ -1062,6 +1095,11 @@
         document.querySelectorAll('.turn-row.ai[data-message-id]').forEach((row) => {
             mountReplyExports(row, savedReplyBlocks(row));
         });
+        window.PcbFeedback?.start({
+            enabled: /*[[${canGiveFeedback != null ? canGiveFeedback : false}]]*/ false,
+            csrfToken,
+            csrfHeader
+        });
         document.querySelectorAll('[data-citations-json]').forEach((bar) => {
             try {
                 const parsed = JSON.parse(bar.getAttribute('data-citations-json') || '[]');
@@ -1144,8 +1182,10 @@
         if (!input || !sendStopBtn) return;
 
         sendStopBtn.addEventListener('click', handleSendOrStop);
+        const touchOnly = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
         input.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            // Touch keyboards have no Shift+Enter, so Enter starts a new line there and the button sends.
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touchOnly) {
                 e.preventDefault();
                 if (!activeAbortCtrl) handleSendOrStop();
             }
@@ -1155,7 +1195,8 @@
             input.style.height = 'auto';
             input.style.height = Math.min(input.scrollHeight, 155) + 'px';
         });
-        input.focus();
+        // Opening a conversation on a phone must not cover it with the keyboard.
+        if (!touchOnly) input.focus();
     });
 </script>
 </body>

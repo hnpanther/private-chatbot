@@ -179,7 +179,8 @@ public class RoleService {
         }
         Set<Permission> set = EnumSet.copyOf(perms);
         // Any group with chat capabilities implicitly includes base CHAT_USE
-        if (set.contains(Permission.CHAT_VIEW_CITATIONS)
+        if (set.contains(Permission.CHAT_FEEDBACK)
+                || set.contains(Permission.CHAT_VIEW_CITATIONS)
                 || set.contains(Permission.CHAT_THINKING_TOGGLE)
                 || set.contains(Permission.CHAT_ADVANCED_TOOLS)
                 || set.contains(Permission.CHAT_COPY_REPLY)

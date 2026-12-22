@@ -203,6 +203,34 @@ public class DocumentAdminController {
         return "redirect:/admin/documents";
     }
 
+    /** Enables or disables one or more documents. Access is checked for each document, as in bulk deletion. */
+    @PostMapping("/enabled")
+    public String setDocumentsEnabled(@RequestParam List<Long> ids, @RequestParam boolean enabled,
+                                      Authentication authentication, RedirectAttributes ra) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        int changed = 0;
+        int refused = 0;
+        for (Long id : new java.util.LinkedHashSet<>(ids)) {
+            try {
+                documentService.setEnabled(id, enabled, actor, fullAdmin);
+                changed++;
+            } catch (Exception e) {
+                refused++;
+                log.warn("Document state could not be changed: documentId={}, enabled={}, reason={}", id, enabled, e.getMessage());
+            }
+        }
+        if (changed > 0) {
+            ra.addFlashAttribute("success", changed + (enabled
+                    ? " سند فعال است و در پاسخ‌ها استفاده می‌شود."
+                    : " سند غیرفعال است و تا فعال‌شدن دوباره در پاسخ‌ها استفاده نمی‌شود."));
+        }
+        if (refused > 0) {
+            ra.addFlashAttribute("error", refused + " سند تغییر نکرد. دسترسی خود یا وجود سند را بررسی کنید.");
+        }
+        return "redirect:/admin/documents";
+    }
+
     /** Enforce the same document access checks for pause, resume and priority changes. */
     @PostMapping("/{id}/job")
     public String controlJob(@PathVariable Long id, @RequestParam String action, Authentication auth,

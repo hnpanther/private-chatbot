@@ -387,7 +387,7 @@
         document.getElementById('permissionsMatrixSection').style.pointerEvents = 'auto';
 
         document.querySelectorAll('.role-perm-check').forEach(cb => {
-            cb.checked = cb.value === 'CHAT_USE';
+            cb.checked = cb.value === 'CHAT_USE' || cb.value === 'CHAT_FEEDBACK';
             cb.onchange = syncAttachmentPolicy;
         });
         document.querySelectorAll('.role-format-check').forEach(cb => { cb.checked = false; });

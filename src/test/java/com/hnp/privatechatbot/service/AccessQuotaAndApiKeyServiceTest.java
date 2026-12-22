@@ -67,11 +67,12 @@ class AccessQuotaAndApiKeyServiceTest {
                         Permission.ADMIN_ALL_DEPARTMENTS,
                         Permission.ADMIN_MANAGE_USERS,
                         Permission.ADMIN_MANAGE_API_KEYS,
-                        Permission.ADMIN_MANAGE_ATTACHMENTS);
+                        Permission.ADMIN_MANAGE_ATTACHMENTS,
+                        Permission.ADMIN_REVIEW_FEEDBACK);
 
-        // Regular User must strictly have pure chat only
+        // A regular user can chat and rate replies, nothing else
         assertThat(FixedRole.ROLE_USER.getPermissions())
-                .containsExactly(Permission.CHAT_USE);
+                .containsExactlyInAnyOrder(Permission.CHAT_USE, Permission.CHAT_FEEDBACK);
     }
 
     @Test

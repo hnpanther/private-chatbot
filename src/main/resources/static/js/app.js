@@ -71,6 +71,18 @@
         (field || backdrop.querySelector(dialogControls))?.focus();
     }
 
+    /** Copy column titles to the cells. Phones show each row as a card without the table header. */
+    function labelTableCells() {
+        document.querySelectorAll('.pcb-table').forEach((table) => {
+            const titles = Array.from(table.querySelectorAll('thead th'), (th) => th.textContent.trim());
+            table.querySelectorAll('tbody tr').forEach((row) => {
+                Array.from(row.cells).forEach((cell, index) => {
+                    if (cell.colSpan === 1 && titles[index]) cell.dataset.label = titles[index];
+                });
+            });
+        });
+    }
+
     /** Restore focus before hiding the modal from assistive technology. */
     function closeDialog(dialogId) {
         const backdrop = typeof dialogId === 'string' ? document.getElementById(dialogId) : dialogId;
@@ -541,7 +553,7 @@
 
     /**
      * Multi-row selection for an admin table. The form carries one hidden "ids" field and stays hidden until
-     * a row is selected. Rows hidden by the search box are never submitted, so only visible rows are affected.
+     * a row is selected. A submit button marked data-reversible skips the confirmation. Rows hidden by the search box are never submitted, so only visible rows are affected.
      */
     function bindBulkSelect(tableId, formId, searchInputId) {
         const table = document.getElementById(tableId);
@@ -579,7 +591,8 @@
         form.addEventListener('submit', (event) => {
             const count = refresh();
             const text = form.dataset.confirm.replace('{n}', count.toLocaleString('fa-IR'));
-            if (!count || !window.confirm(text)) event.preventDefault();
+            const reversible = event.submitter?.hasAttribute('data-reversible');
+            if (!count || (!reversible && !window.confirm(text))) event.preventDefault();
         });
         // Browsers may restore checked boxes after a reload.
         refresh();
@@ -653,6 +666,10 @@
         document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
             btn.addEventListener('click', toggleTheme);
         });
+
+        labelTableCells();
+        // The admin menu scrolls sideways on phones, so bring the current page into view.
+        document.querySelector('.admin-nav-item.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 
         // Dismissible alerts
         document.querySelectorAll('[data-dismiss-alert]').forEach((btn) => {
