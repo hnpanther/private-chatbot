@@ -98,6 +98,7 @@ class NativeThinkingTest {
         bot.setLlmProvider(ChatBot.LlmProvider.OLLAMA);
         JsonNode first = send(false, true);
         assertThat(first.at("/options/num_predict").asInt()).isEqualTo(512);
+        assertThat(first.at("/options/num_ctx").asInt()).isEqualTo(16_384);
         assertThat(first.path("think")).isEqualTo(json.valueToTree(true));
         assertThat(send(true, false).path("think")).isEqualTo(json.valueToTree(false));
     }

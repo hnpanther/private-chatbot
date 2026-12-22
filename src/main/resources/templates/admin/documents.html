@@ -122,10 +122,20 @@
                 </span>
             </div>
 
+            <form th:action="@{/admin/documents/delete}" method="post" id="documentBulkForm"
+                  data-confirm="{n} سند انتخاب‌شده با فایل و همهٔ بردارهای آن برای همیشه حذف می‌شود. ادامه می‌دهید؟"
+                  style="display:none;align-items:center;gap:0.6rem;margin:0;padding:0.7rem 1rem;">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <input type="hidden" name="ids">
+                <span><strong data-bulk-count>0</strong> سند انتخاب شده</span>
+                <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-sm"><i class="bi bi-trash3"></i> حذف انتخاب‌شده‌ها</button>
+            </form>
+
             <div class="pcb-table-wrap">
                 <table class="pcb-table" id="documentsTable">
                     <thead>
                         <tr>
+                            <th style="width:2.2rem;"><input type="checkbox" data-bulk-all aria-label="انتخاب همهٔ اسناد نمایش‌داده‌شده"></th>
                             <th>نام فایل و مشخصات</th>
                             <th>چت‌بات‌های متصل (دامنه جستجوی RAG)</th>
                             <th>وضعیت پردازش</th>
@@ -136,6 +146,7 @@
                     </thead>
                     <tbody>
                         <tr th:each="doc : ${documents}" th:data-doc-row="${doc.id}">
+                            <td><input type="checkbox" data-bulk-item autocomplete="off" th:value="${doc.id}" th:aria-label="${'انتخاب ' + doc.originalFilename}"></td>
                             <td>
                                 <div style="display:flex;align-items:flex-start;gap:0.65rem;">
                                     <span class="stat-tile-icon" style="width:36px;height:36px;font-size:1.05rem;background:var(--brand-soft);color:var(--brand);">
@@ -249,7 +260,7 @@
                             </td>
                         </tr>
                         <tr th:if="${documents == null or documents.isEmpty()}" data-empty-row>
-                            <td colspan="6" style="text-align:center;padding:3.2rem 1rem;color:var(--text-muted);">
+                            <td colspan="7" style="text-align:center;padding:3.2rem 1rem;color:var(--text-muted);">
                                 <i class="bi bi-cloud-arrow-up" style="font-size:2.2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
                                 هنوز سندی در پایگاه دانش بارگذاری نشده است. روی دکمه «بارگذاری سند جدید» کلیک کنید.
                             </td>
@@ -264,7 +275,8 @@
 <!-- ==================== Upload Multi-File RAG Document Dialog ==================== -->
 <div class="pcb-dialog-backdrop" id="uploadDocModal">
     <div class="pcb-dialog lg">
-        <form th:action="@{/admin/documents/upload}" method="post" enctype="multipart/form-data">
+        <form th:action="@{/admin/documents/upload}" method="post" enctype="multipart/form-data" id="uploadDocForm"
+              th:data-file-url="@{/admin/documents/upload-file}" th:data-max-bytes="${maxFileBytes}">
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
             <div class="pcb-dialog-header">
                 <h2 class="pcb-dialog-title">بارگذاری اسناد در پایگاه دانش (RAG)</h2>
@@ -278,12 +290,13 @@
                         <i class="bi bi-cloud-arrow-up" style="font-size:2.1rem;color:var(--brand);display:block;margin-bottom:0.4rem;"></i>
                         <div style="font-weight:700;font-size:0.9rem;">فایل‌ها را اینجا بکشید و رها کنید یا برای انتخاب کلیک نمایید</div>
                         <div style="font-size:0.76rem;color:var(--text-muted);margin-top:0.25rem;">
-                            پشتیبانی از بارگذاری هم‌زمان چند فایل (PDF، DOCX، XLSX، PPTX، TXT، MD، CSV، PNG/JPG) — ذخیره در پوشه <code class="mono">data/</code>
+                            چند فایل را با هم یا در چند نوبت انتخاب کنید (PDF، DOCX، XLSX، PPTX، TXT، MD، CSV، PNG/JPG) — ذخیره در پوشه <code class="mono">data/</code>
                         </div>
-                        <input type="file" id="uploadFilesInput" name="files" multiple required style="display:none;"
-                               onchange="renderSelectedFilesList(this)">
+                        <input type="file" id="uploadFilesInput" name="files" multiple style="display:none;"
+                               onchange="addUploadFiles(this.files); this.value = '';">
                     </div>
-                    <div id="selectedFilesPreview" style="margin-top:0.55rem;font-size:0.8rem;color:var(--brand);font-weight:600;"></div>
+                    <div id="uploadSummary" aria-live="polite" style="margin-top:0.55rem;font-size:0.8rem;font-weight:600;"></div>
+                    <ul id="selectedFilesPreview" style="list-style:none;margin:0.4rem 0 0;padding:0;max-height:13rem;overflow:auto;font-size:0.8rem;"></ul>
                 </div>
 
                 <!-- Scope Assignment -->
@@ -315,7 +328,7 @@
             </div>
             <div class="pcb-dialog-footer">
                 <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
-                <button type="submit" class="pcb-btn pcb-btn-primary">
+                <button type="submit" class="pcb-btn pcb-btn-primary" id="uploadSubmit">
                     <i class="bi bi-upload"></i>
                     <span>شروع بارگذاری و استخراج</span>
                 </button>
@@ -413,28 +426,125 @@
         window.PcbUI.openDialog('catalogModal');
     }
 
+    /** Files waiting in the upload dialog. A second selection adds to the first one. */
+    let uploadFiles = [];
+    let uploading = false;
+
     function openUploadDialog() {
-        const input = document.getElementById('uploadFilesInput');
-        if (input) input.value = '';
-        document.getElementById('selectedFilesPreview').textContent = '';
-        const globalToggle = document.getElementById('uploadGlobalScope');
-        if (globalToggle) {
-            globalToggle.checked = false;
-            toggleBotChecklist('uploadGlobalScope', 'uploadBotsWrap');
+        if (!uploading) {
+            uploadFiles = [];
+            renderUploadFiles();
+            const globalToggle = document.getElementById('uploadGlobalScope');
+            if (globalToggle) {
+                globalToggle.checked = false;
+                toggleBotChecklist('uploadGlobalScope', 'uploadBotsWrap');
+            }
+            document.querySelectorAll('.upload-bot-check').forEach(cb => cb.checked = false);
         }
-        document.querySelectorAll('.upload-bot-check').forEach(cb => cb.checked = false);
         window.PcbUI.openDialog('uploadDocModal');
     }
 
-    function renderSelectedFilesList(input) {
-        const preview = document.getElementById('selectedFilesPreview');
-        if (!input.files || input.files.length === 0) {
-            preview.textContent = '';
-            return;
+    function addUploadFiles(files) {
+        if (uploading) return;
+        const limit = Number(document.getElementById('uploadDocForm').dataset.maxBytes);
+        for (const file of files) {
+            const known = uploadFiles.some(item => item.file.name === file.name
+                && item.file.size === file.size && item.file.lastModified === file.lastModified);
+            if (known) continue;
+            const tooLarge = limit > 0 && file.size > limit;
+            uploadFiles.push({file, blocked: tooLarge || file.size === 0,
+                note: tooLarge ? 'بزرگ‌تر از حد مجاز' : file.size === 0 ? 'فایل خالی' : ''});
         }
-        const names = Array.from(input.files).map(f => f.name);
-        preview.textContent = names.length + ' فایل انتخاب شد: ' + names.join(' ، ');
+        renderUploadFiles();
     }
+
+    /** File names are untrusted, so the list is built from text nodes only. */
+    function renderUploadFiles(message) {
+        const list = document.getElementById('selectedFilesPreview');
+        list.replaceChildren(...uploadFiles.map(item => {
+            const row = document.createElement('li');
+            row.style.cssText = 'display:flex;align-items:center;gap:.5rem;padding:.25rem 0;';
+            const name = document.createElement('span');
+            name.dir = 'auto';
+            name.style.cssText = 'flex:1;min-width:0;overflow-wrap:anywhere;';
+            name.textContent = item.file.name;
+            const note = document.createElement('span');
+            const large = item.file.size >= 1048576;
+            note.textContent = item.note || (large ? item.file.size / 1048576 : Math.max(1, Math.round(item.file.size / 1024)))
+                .toLocaleString('fa-IR', {maximumFractionDigits: 1}) + (large ? ' مگابایت' : ' کیلوبایت');
+            note.style.color = item.blocked || item.failed ? 'var(--danger)' : 'var(--text-muted)';
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'pcb-btn pcb-btn-icon sm pcb-btn-ghost';
+            remove.setAttribute('aria-label', 'حذف ' + item.file.name + ' از فهرست');
+            remove.innerHTML = '<i class="bi bi-x-lg"></i>';
+            remove.disabled = uploading;
+            remove.onclick = () => { uploadFiles = uploadFiles.filter(other => other !== item); renderUploadFiles(); };
+            row.append(name, note, remove);
+            return row;
+        }));
+        const count = uploadFiles.length;
+        document.getElementById('uploadSummary').textContent =
+            message || (count ? count.toLocaleString('fa-IR') + ' فایل انتخاب شد' : '');
+        document.getElementById('uploadSubmit').disabled = uploading;
+    }
+
+    /** Sends one stored selection entry and records its outcome on the entry. */
+    async function sendUploadFile(form, item) {
+        const data = new FormData(form);
+        data.delete('files');
+        data.append('file', item.file);
+        try {
+            const res = await fetch(form.dataset.fileUrl, {method: 'POST', body: data});
+            if (res.status === 413) throw new Error('بزرگ‌تر از حد مجاز');
+            if (res.status === 403) throw new Error('اجازهٔ بارگذاری ندارید');
+            if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) {
+                throw new Error('ارسال نشد. اتصال یا ورود خود را بررسی کنید');
+            }
+            const reply = await res.json();
+            if (reply.status === 'ERROR') throw new Error(reply.message);
+            // A duplicate was not stored, so it stays in the list instead of being counted as a success.
+            item.done = reply.status === 'ADDED';
+            item.blocked = !item.done;
+            item.note = item.done ? 'در صف پردازش' : 'تکراری است و ثبت نشد';
+        } catch (e) {
+            item.failed = true;
+            item.note = e instanceof TypeError ? 'ارتباط با سرور قطع شد' : e.message;
+        }
+    }
+
+    /** Uploads one file at a time. Finished files leave the list, failed ones stay for another attempt. */
+    async function startUpload(event) {
+        event.preventDefault();
+        if (uploading) return;
+        const form = event.target;
+        const pending = uploadFiles.filter(item => !item.blocked);
+        if (!pending.length) return renderUploadFiles('حداقل یک فایل قابل بارگذاری انتخاب کنید');
+        const global = document.getElementById('uploadGlobalScope')?.checked;
+        if (!global && !form.querySelector('.upload-bot-check:checked')) {
+            return renderUploadFiles('حداقل یک چت‌بات را انتخاب کنید');
+        }
+        uploading = true;
+        const warn = e => e.preventDefault();
+        window.addEventListener('beforeunload', warn);
+        const n = value => value.toLocaleString('fa-IR');
+        for (let i = 0; i < pending.length; i++) {
+            pending[i].failed = false;
+            pending[i].note = 'در حال ارسال';
+            renderUploadFiles('ارسال فایل ' + n(i + 1) + ' از ' + n(pending.length));
+            await sendUploadFile(form, pending[i]);
+        }
+        uploading = false;
+        window.removeEventListener('beforeunload', warn);
+        const added = pending.filter(item => item.done).length;
+        uploadFiles = uploadFiles.filter(item => !item.done);
+        if (!uploadFiles.length) return window.location.reload();
+        renderUploadFiles(n(added) + ' فایل ثبت شد و ' + n(uploadFiles.length) + ' فایل باقی ماند');
+        reloadAfterUpload = reloadAfterUpload || added > 0;
+    }
+
+    /** Set when some files were stored, so closing the dialog refreshes the table behind it. */
+    let reloadAfterUpload = false;
 
     function toggleBotChecklist(checkboxId, wrapId) {
         const cb = document.getElementById(checkboxId);
@@ -556,6 +666,10 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         window.PcbUI.bindTableSearch('docSearchInput', 'documentsTable');
+        window.PcbUI.bindBulkSelect('documentsTable', 'documentBulkForm', 'docSearchInput');
+        document.getElementById('uploadDocForm').addEventListener('submit', startUpload);
+        document.querySelectorAll('#uploadDocModal [data-close-dialog]').forEach(button =>
+            button.addEventListener('click', () => { if (reloadAfterUpload && !uploading) window.location.reload(); }));
 
         // Drag-and-drop file binding
         const dropzone = document.getElementById('uploadDropzone');
@@ -575,8 +689,7 @@
             });
             dropzone.addEventListener('drop', e => {
                 if (e.dataTransfer?.files?.length) {
-                    fileInput.files = e.dataTransfer.files;
-                    renderSelectedFilesList(fileInput);
+                    addUploadFiles(e.dataTransfer.files);
                 }
             });
         }

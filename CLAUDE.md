@@ -109,6 +109,12 @@ spring.autoconfigure.exclude=org.springframework.ai.model.ollama.autoconfigure.O
 - **Strict Grounding Rules (Phase R1.5):** Evidence instructions require inline `[source | location]` citations, single-sentence abstention when evidence is absent, numbered checklists for requirements/steps, verbatim amounts/dates, and strict separation of figures across distinct documents unless a comparison was requested.
 - **Offline Evaluation Runner (`RagEvaluationRunnerTest`, Phase R0.1):** Golden question fixtures live in `src/test/resources/rag-eval/golden-questions.json`; run against a live corpus with `-Drag.eval=true` to emit CSV and Markdown `Recall@K` / `MRR` reports under `target/rag-eval/`.
 
+- **Extraction order and page citations:** Both Tika lanes set `pdf-parser.sortByPosition=true`, because Persian PDFs often store right-to-left runs out of reading order. `SmartTextChunker` records page marks inside each section, so every slice cites only its own pages. `StructureDetector` ignores numbered table and contents rows. Changing any of these requires re-indexing.
+- **No evidence:** When retrieval runs and finds nothing, `RagRetrievalResult.notFound()` adds an instruction that forbids guessing organizational facts and still allows general chat.
+- **Spreadsheet rows:** `RagLookup.matchingRows` treats words found in the header as column names, keeps the closest records and passes the header separately as `sheet_header`. Long numbers next to currency, amount or date words are not identifiers.
+- **Filtered vector search:** Connections set `hnsw.iterative_scan=strict_order` (pgvector 0.8+), so scope filters do not empty the result of an HNSW scan.
+- **Prompt window:** `LlmService.contextTokensFor` is the single source for the model window. The oldest history turns are dropped before evidence or instructions.
+
 ### Document catalog
 
 CatalogQuery routes Persian inventory, count, number, comparison and document-specific requests before ordinary retrieval. DocumentCatalogRepository resolves current global and explicit assignments on INDEXED files before grouping. Preserve this boundary in both SQL and vector filters, including the final membership check. CatalogExtractor shares cover rules across ingestion and recovery. V8 owns the relational metadata and V9 indexes the existing PostgreSQL document ID expression. Preserve verified edits during automatic refresh. CatalogEnricher runs only for opt-in manual refreshes against loopback. Keep citation diagnostics behind ROLE_ADMIN, including history, streaming and audit views.
@@ -225,7 +231,7 @@ src/test/java/com/hnp/privatechatbot/
 | `AI_API_KEY`           | `changeme`                                       | Global chat API key. Use `apikey <key>` only if required by the OpenAI-compatible API. |
 | `AI_CHAT_MODEL`        | *(none — must set)*                              | Chat model name as returned by the provider |
 | `AI_MAX_TOKENS`        | `3000`                                           | Max completion tokens per response |
-| `AI_TEMPERATURE`       | `0.7`                                            | Sampling temperature (0=deterministic, 1=creative) |
+| `AI_TEMPERATURE`       | `0.2`                                            | Sampling temperature (0=deterministic, 1=creative) |
 | `AI_EMBEDDING_PROVIDER`| `OPENAI_COMPATIBLE`                              | Embedding backend: `OPENAI_COMPATIBLE` or `OLLAMA` |
 | `AI_EMBEDDING_BASE_URL`| *(falls back to `AI_BASE_URL` or `OLLAMA_BASE_URL`)* | Embedding API base URL. OpenAI-compatible must end with `/v1`. Ollama falls back to `OLLAMA_BASE_URL`. |
 | `AI_EMBEDDING_API_KEY` | *(falls back to `AI_API_KEY`)*                   | Embedding API key (OpenAI-compatible only). Same `apikey`/`Bearer` prefix rules. |
@@ -233,7 +239,9 @@ src/test/java/com/hnp/privatechatbot/
 | `PGVECTOR_DIMENSIONS`  | `1024`                                           | **Must match the output dimension of your embedding model.** Changing requires recreating `vector_store` table. |
 | `OLLAMA_BASE_URL`      | `http://localhost:11434`                         | Global Ollama base URL (per-chatbot URL overrides this) |
 | `OLLAMA_MODEL`         | `llama3`                                         | Default Ollama model |
+| `OLLAMA_CONTEXT_TOKENS` | `16384` | Context window sent to Ollama as `num_ctx`. Evidence, attachments and history are budgeted against it. `0` keeps the Ollama server setting |
 | `CHAT_HISTORY_LIMIT`   | `20`                                             | Max prior messages sent as LLM context per request |
+| `CHAT_ATTACHMENT_RETENTION_DAYS` | `0` | Days a private chat file is kept after upload. `0` disables automatic deletion. A value saved on `/admin/attachments` takes precedence |
 | `RAG_TOP_K`            | `5`                                              | Maximum authorized passages after merging search results |
 | `RAG_SIMILARITY_THRESHOLD` | `0.60`                                       | Minimum cosine similarity floor for semantic pgVector hits |
 | `RAG_CHUNKING`         | `STRUCTURED`                                     | Prose chunking strategy: `STRUCTURED` (clause/heading-aware) or `FIXED` |
@@ -283,6 +291,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 - **SSE Streaming (`POST /api/chat/stream`):** Uses short database transactions (`ChatService.prepareStreamingTurn` and `finalizeStreamingTurn`) around reactive `LlmService.streamChat` (`Flux<String>`), emitting `meta`, `citations`, `token`, and `done` SSE events. Aborting from the browser (`AbortController`) disposes the upstream LLM stream and persists any partial response.
 - **Local Disk Document Storage (`./data`):** `DocumentStorageService` streams uploaded files into `data/documents/<uuid>/<safeFilename>` while computing SHA-256 and preventing path traversal. `data/` is git-ignored and volume-mounted in `deploy/docker/app/docker-compose.yml`.
+- **Attachment retention:** `AttachmentRetentionService` runs hourly and deletes private chat files older than `AppSettingService.getAttachmentRetentionDays()`, counted from upload. It is off by default because deletion cannot be undone. Knowledge documents and message text are never affected.
 - **Private images:** PNG and JPEG stay under `data/chat-attachments` and out of `vector_store`. `CHAT_ATTACH_FILE` never implies PNG or JPEG. Header width, height and pixel count are rejected before decode. OCR uses the local Tika OCR lane. Pixels reach the model only with `CHAT_USE_IMAGE_VISION` and a model listed in `CHAT_IMAGE_VISION_MODELS`. Thumbnail and OCR routes are owner-scoped: `GET /api/chat/attachments/{id}/thumbnail` and `GET /api/chat/attachments/{id}/ocr`.
 - **Document processing** — Flyway V10 separates leased jobs from published document state. The shared Tika worker takes one ready item per instance in priority order. Preserve token checks on batch writes and atomic publication. Scope edits update live metadata immediately. Native file scanning via internal clamd requires explicit RAG_CLAMD_ENABLED=true and is disabled by default. Keep the optional Compose overlay offline. Catalog recovery and manual enrichment use low-priority jobs.
 
@@ -330,11 +339,16 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /admin/documents                | RAG Knowledge Base upload & per-chatbot scoping UI |
 | GET    | /admin/documents/status         | Live JSON status polling for background Tika/embedding jobs |
 | POST   | /admin/documents/upload         | Upload files to `data/` and queue extraction/embedding |
+| POST   | /admin/documents/upload-file    | Upload one file and return JSON. The dialog sends a multi-file selection through this route |
+| POST   | /admin/documents/delete         | Delete the selected documents. Access is checked for each document |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
 | POST   | /admin/documents/{id}/job       | Pause, resume or change an authorized job priority |
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
+| GET    | /admin/attachments              | Private files of all users (`ADMIN_MANAGE_ATTACHMENTS`) |
+| POST   | /admin/attachments/delete       | Delete the selected private files |
+| POST   | /admin/attachments/retention    | Set the retention period in days. `0` disables automatic deletion |
 | GET    | /admin/users                    | User list (`ROLE_ADMIN` only) |
 | POST   | /admin/users/create             | Create user (`ROLE_ADMIN` only) |
 | POST   | /admin/users/{id}/update        | Update user (`ROLE_ADMIN` only) |

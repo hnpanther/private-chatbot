@@ -55,8 +55,12 @@ public class AttachmentRetrievalService {
         this.transactions = transactions;
     }
 
-    /** Characters left for private passages after the question, history and organizational evidence. */
-    public int room(String question, List<com.hnp.privatechatbot.entity.ChatMessage> history, String ragText) {
+    /**
+     * Characters left for private passages after the question, history and organizational evidence.
+     * {@code modelTokens} is the window of the selected chatbot. Zero keeps the configured default.
+     */
+    public int room(String question, List<com.hnp.privatechatbot.entity.ChatMessage> history, String ragText,
+                    int modelTokens) {
         int occupied = question == null ? 0 : question.length();
         if (history != null) {
             for (var message : history) {
@@ -68,7 +72,8 @@ public class AttachmentRetrievalService {
         if (ragText != null) {
             occupied += ragText.length();
         }
-        return PromptBudget.room(contextTokens, occupied, promptChars);
+        int window = modelTokens > 0 ? Math.min(contextTokens, modelTokens) : contextTokens;
+        return PromptBudget.room(window, occupied, promptChars);
     }
 
     /**

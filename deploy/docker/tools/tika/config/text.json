@@ -6,6 +6,9 @@
   "text-recognizers": [],
 
   "parse-context": {
+    // Persian PDFs often store right-to-left runs out of reading order. Without position sorting the
+    // text layer joins words in the wrong order, which breaks headings, search and embeddings.
+    "pdf-parser": { "sortByPosition": true },
     "pages": { "text": "EXTRACT" },
     "timeout-limits": {
       "totalTaskTimeoutMillis": 300000,

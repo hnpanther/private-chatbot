@@ -39,6 +39,10 @@ public class DocumentAdminController {
     private final DocumentCatalogService catalog;
     private final UserService userService;
 
+    /** Shown to the browser, so an oversized file is refused before it is sent. */
+    @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:50MB}")
+    private org.springframework.util.unit.DataSize maxFileSize = org.springframework.util.unit.DataSize.ofMegabytes(50);
+
     /** Renders the RAG Knowledge Base management page with multi-file upload and per-chatbot scoping. */
     @GetMapping
     public String documentsPage(Authentication authentication, Model model) {
@@ -72,6 +76,7 @@ public class DocumentAdminController {
                 .filter(d -> d.getStatus() == KnowledgeDocument.Status.INDEXED)
                 .count();
         var jobs = documentService.jobViews(docs);
+        model.addAttribute("maxFileBytes", maxFileSize.toBytes());
         model.addAttribute("jobs",jobs);
         long activeQueueCount = jobs.values().stream()
                 .filter(j -> j.state().equals("RUNNING") || j.state().equals("QUEUED")).count();
@@ -137,6 +142,63 @@ public class DocumentAdminController {
         } catch (Exception e) {
             log.warn("Document upload failed: {}", e.getMessage());
             ra.addFlashAttribute("error", "خطا در بارگذاری سند: " + e.getMessage());
+        }
+        return "redirect:/admin/documents";
+    }
+
+    /**
+     * Stores one file and answers with JSON. The upload dialog sends its selection file by file, so the
+     * request size limit applies to each file and one bad file does not reject the rest.
+     */
+    @PostMapping("/upload-file")
+    @ResponseBody
+    public java.util.Map<String, String> uploadSingle(@RequestParam("file") MultipartFile file,
+                                                      @RequestParam(defaultValue = "false") boolean globalScope,
+                                                      @RequestParam(required = false) List<Long> chatbotIds,
+                                                      Authentication authentication) {
+        try {
+            boolean added = !documentService.uploadDocuments(new MultipartFile[]{file}, globalScope, chatbotIds,
+                    resolveActor(authentication), isFullAdmin(authentication)).isEmpty();
+            return java.util.Map.of("status", added ? "ADDED" : "DUPLICATE");
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        } catch (IllegalArgumentException e) {
+            return java.util.Map.of("status", "ERROR", "message", String.valueOf(e.getMessage()));
+        } catch (Exception e) {
+            log.warn("Document upload failed", e);
+            return java.util.Map.of("status", "ERROR", "message", "ذخیرهٔ فایل ممکن نشد");
+        }
+    }
+
+    /**
+     * Deletes the selected documents. Every document passes the same access check as a single deletion and
+     * uses its own transaction, so a refused document is reported without blocking the permitted ones.
+     */
+    @PostMapping("/delete")
+    public String deleteDocuments(@RequestParam List<Long> ids, Authentication authentication, RedirectAttributes ra) {
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        int deleted = 0;
+        int denied = 0;
+        int failed = 0;
+        for (Long id : new java.util.LinkedHashSet<>(ids)) {
+            try {
+                documentService.deleteDocument(id, actor, fullAdmin);
+                deleted++;
+            } catch (SecurityException e) {
+                denied++;
+                log.warn("Bulk deletion refused: documentId={}, actor={}", id, authentication.getName());
+            } catch (Exception e) {
+                failed++;
+                log.warn("Bulk deletion failed: documentId={}, reason={}", id, e.getMessage());
+            }
+        }
+        if (deleted > 0) {
+            ra.addFlashAttribute("success", deleted + " سند با فایل و قطعات برداری آن حذف شد.");
+        }
+        if (denied + failed > 0) {
+            ra.addFlashAttribute("error", (denied > 0 ? denied + " سند خارج از محدودهٔ دسترسی شما بود و حذف نشد. " : "")
+                    + (failed > 0 ? failed + " سند حذف نشد یا از قبل حذف شده بود." : ""));
         }
         return "redirect:/admin/documents";
     }

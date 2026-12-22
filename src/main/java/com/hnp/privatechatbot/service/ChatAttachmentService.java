@@ -416,7 +416,7 @@ public class ChatAttachmentService {
                 .orElseThrow(() -> new IllegalArgumentException("فایل پیدا نشد"));
         String owner = row.getOwner() != null ? row.getOwner().getUsername() : "unknown";
         Long sessionId = row.getSession() != null ? row.getSession().getId() : null;
-        log.info("Admin deleted private attachment: actor={}, owner={}, sessionId={}, name={}, bytes={}",
+        log.info("Deleted private attachment: actor={}, owner={}, sessionId={}, name={}, bytes={}",
                 actor, owner, sessionId, row.getDisplayName(), row.getSizeBytes());
         row.setState(AttachmentState.DELETING);
         row.setUpdatedAt(LocalDateTime.now());
@@ -519,8 +519,10 @@ public class ChatAttachmentService {
     /**
      * Rejects the turn when file text, history, the question and retrieved passages do not fit together.
      * A blank evidence string means this turn has no attachment and is left unchanged.
+     * {@code modelTokens} is the window of the selected chatbot. Zero keeps the configured default.
      */
-    public void requireTurnFits(String evidence, List<ChatMessage> history, String question, String ragText) {
+    public void requireTurnFits(String evidence, List<ChatMessage> history, String question, String ragText,
+                                int modelTokens) {
         if (evidence == null || evidence.isBlank()) {
             return;
         }
@@ -535,7 +537,8 @@ public class ChatAttachmentService {
         if (ragText != null) {
             occupied += ragText.length();
         }
-        PromptBudget.require(evidence, PromptBudget.room(contextTokens, occupied, promptChars));
+        int window = modelTokens > 0 ? Math.min(contextTokens, modelTokens) : contextTokens;
+        PromptBudget.require(evidence, PromptBudget.room(window, occupied, promptChars));
     }
 
     /** At most two chat turns rebuild a legacy spreadsheet extract at the same time. */

@@ -25,6 +25,9 @@ public class AppSettingService {
 
     public static final String KEY_GLOBAL_DAILY_TOKEN_LIMIT = "quota.global.daily-tokens";
     public static final String KEY_GLOBAL_MONTHLY_TOKEN_LIMIT = "quota.global.monthly-tokens";
+    public static final String KEY_ATTACHMENT_RETENTION_DAYS = "attachments.retention-days";
+    /** Ten years. Larger values are almost certainly a typing mistake. */
+    public static final int MAX_RETENTION_DAYS = 3_650;
     public static final String KEY_BRAND_TITLE = "brand.title";
     public static final String KEY_BRAND_SUBTITLE = "brand.subtitle";
     public static final String KEY_BRAND_LOGO = "brand.logo";
@@ -41,6 +44,9 @@ public class AppSettingService {
 
     @Value("${app.quota.global-monthly-tokens:0}")
     private long defaultGlobalMonthlyTokens = 0L;
+
+    @Value("${app.chat.attachment.retention-days:0}")
+    private int defaultAttachmentRetentionDays = 0;
 
     @Value("${app.storage.data-dir:./data}")
     private String dataDir = "./data";
@@ -68,6 +74,25 @@ public class AppSettingService {
         return repository.findBySettingKey(KEY_GLOBAL_MONTHLY_TOKEN_LIMIT)
                 .map(s -> parseLongOrDefault(s.getSettingValue(), defaultGlobalMonthlyTokens))
                 .orElse(defaultGlobalMonthlyTokens);
+    }
+
+    /** Days a private chat file is kept after upload. Zero keeps files until somebody deletes them. */
+    @Transactional(readOnly = true)
+    public int getAttachmentRetentionDays() {
+        long days = repository.findBySettingKey(KEY_ATTACHMENT_RETENTION_DAYS)
+                .map(s -> parseLongOrDefault(s.getSettingValue(), defaultAttachmentRetentionDays))
+                .orElse((long) defaultAttachmentRetentionDays);
+        return (int) Math.clamp(days, 0, MAX_RETENTION_DAYS);
+    }
+
+    /** Rejects an invalid period instead of correcting it, because a wrong value deletes files. */
+    @Transactional
+    public void updateAttachmentRetentionDays(int days, String actorUsername) {
+        if (days < 0 || days > MAX_RETENTION_DAYS) {
+            throw new IllegalArgumentException("مدت نگهداری باید بین ۰ تا ۳۶۵۰ روز باشد");
+        }
+        upsert(KEY_ATTACHMENT_RETENTION_DAYS, String.valueOf(days), actorUsername);
+        log.info("Updated attachment retention by {}: days={}", actorUsername, days);
     }
 
     /** Current product name and tagline. Missing values stay at the built-in Persian defaults. */

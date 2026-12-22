@@ -470,4 +470,42 @@ class DocumentAdminAndStreamingControllerTest {
         mockMvc.perform(post("/admin/documents/43/job").with(csrf()).param("action","pause"))
                 .andExpect(status().isForbidden());
     }
+
+    /** One refused document must neither be deleted nor block the permitted ones. */
+    @Test
+    @WithMockUser(username = "alice", roles = "DEPT_ADMIN")
+    void bulkDeleteChecksEveryDocumentSeparately() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        org.mockito.Mockito.doThrow(new SecurityException("denied"))
+                .when(documentService).deleteDocument(2L, alice, false);
+        mockMvc.perform(post("/admin/documents/delete").param("ids", "1,2,3").with(csrf()))
+                .andExpect(redirectedUrl("/admin/documents"))
+                .andExpect(flash().attribute("success", org.hamcrest.Matchers.startsWith("2 ")))
+                .andExpect(flash().attribute("error", org.hamcrest.Matchers.startsWith("1 ")));
+        verify(documentService).deleteDocument(1L, alice, false);
+        verify(documentService).deleteDocument(3L, alice, false);
+    }
+
+    @Test
+    @WithMockUser(username = "bob", roles = "USER")
+    void regularUserCannotBulkDeleteOrUploadDocuments() throws Exception {
+        mockMvc.perform(post("/admin/documents/delete").param("ids", "1").with(csrf())).andExpect(status().isForbidden());
+        mockMvc.perform(multipart("/admin/documents/upload-file")
+                .file(new MockMultipartFile("file", "a.txt", "text/plain", new byte[]{65})).with(csrf()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(username = "alice", roles = "DEPT_ADMIN")
+    void singleFileUploadReportsItsOwnOutcome() throws Exception {
+        when(userService.findByUsername("alice")).thenReturn(alice);
+        var file = new MockMultipartFile("file", "a.txt", "text/plain", new byte[]{65});
+        when(documentService.uploadDocuments(any(), eq(false), eq(List.of(5L)), eq(alice), eq(false)))
+                .thenReturn(List.of(new KnowledgeDocument())).thenReturn(List.of())
+                .thenThrow(new IllegalArgumentException("no bot"));
+        for (String expected : List.of("ADDED", "DUPLICATE", "ERROR")) {
+            mockMvc.perform(multipart("/admin/documents/upload-file").file(file).param("chatbotIds", "5").with(csrf()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(expected));
+        }
+    }
 }

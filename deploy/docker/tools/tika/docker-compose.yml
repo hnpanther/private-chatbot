@@ -81,5 +81,5 @@ volumes:
 networks:
   # Isolated network so untrusted document parsers cannot reach database or internal containers
   tika_net:
-    name: private-chatbot-tika-net
+    name: ${TIKA_NETWORK_NAME:-private-chatbot-tika-net}
     driver: bridge

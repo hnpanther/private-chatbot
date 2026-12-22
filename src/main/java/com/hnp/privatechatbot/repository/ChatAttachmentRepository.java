@@ -110,6 +110,10 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
             """)
     Page<ChatAttachment> searchForAdmin(@Param("q") String q, Pageable pageable);
 
+    /** Files of every user uploaded before the retention cutoff, oldest first. */
+    @Query("select a.id from ChatAttachment a where a.createdAt < :cutoff order by a.createdAt asc")
+    List<String> findIdsCreatedBefore(@Param("cutoff") java.time.LocalDateTime cutoff);
+
     /** Bytes still stored for every user, including drafts that were never sent. */
     @Query("select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a")
     long sumAllBytes();

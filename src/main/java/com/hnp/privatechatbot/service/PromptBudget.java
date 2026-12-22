@@ -16,10 +16,15 @@ public final class PromptBudget {
      * {@code directCap} is the configured ceiling for file text. The smaller of the two wins.
      */
     public static int room(int contextTokens, int occupiedChars, int directCap) {
-        int window = Math.max(8_000, (Math.max(8_000, contextTokens) - 4_500) * 2);
+        int window = window(contextTokens);
         int free = Math.max(0, window - Math.max(0, occupiedChars));
         int cap = directCap < 0 ? free : Math.max(0, directCap);
         return Math.min(free, cap);
+    }
+
+    /** Prompt characters that fit a model window after reserving the answer and a safety margin. */
+    public static int window(int contextTokens) {
+        return Math.max(8_000, (Math.max(8_000, contextTokens) - 4_500) * 2);
     }
 
     /** Refuses the turn when the evidence cannot be sent intact. */

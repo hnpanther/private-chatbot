@@ -16,6 +16,16 @@ record RagLookup(Pattern identifier, List<String> words) {
             "(?<![0-9])(?:(?:\\+?98|0098|0)[ -]?)?(9[0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{4})(?![0-9])");
     private static final Pattern NUMBER = Pattern.compile("(?<![0-9])[0-9]{6,20}(?![0-9])");
     private static final Pattern CODE = Pattern.compile("(?:کد|شماره|شناسه)\\s*(?:پرسنلی|ملی|کارمندی)\\s*[:#]?\\s*([0-9]{1,20})(?![0-9])");
+    /** A long number next to these words is an amount or a date, not a record identifier. */
+    private static final Pattern QUANTITY_BEFORE = Pattern.compile(
+            "(?:مبلغ|قیمت|بودجه|هزینه|ارزش|برآورد|سقف|معادل|بیش از|کمتر از|بیشتر از|تاریخ|مورخ|مهلت|amount|price|cost|budget|date)\\s*[:=]?\\s*$");
+    private static final Pattern QUANTITY_AFTER = Pattern.compile(
+            "^\\s*(?:ریال|تومان|تومن|دلار|یورو|درهم|هزار|میلیون|میلیارد|درصد|متر|کیلو|عدد|نفر|rials?|irr|usd|eur|dollars?|euros?)");
+    /** Labels written by {@link TabularTable#knowledgeChunks}. Row batches there always start with the header. */
+    private static final Pattern HEADED_ROWS = Pattern.compile("^کاربرگ \\d+ \\| ردیف .*");
+    private static final String TABLE_PROFILE = "خلاصه جدول";
+    /** Metadata key carrying the column names of the rows kept by {@link #matchingRows}. */
+    static final String SHEET_HEADER = "sheet_header";
     private static final Set<String> STOP = Set.of(("""
             از به در با که را رو من ما این آن هم یا بر تا یک هر برای درباره مورد لطفا توضیح بده بگو کن
             چیست چیه چی چه چگونه چطور می شود است هست دارد داره ها های میشه اطلاعات بیشتر بهم برام
@@ -37,7 +47,11 @@ record RagLookup(Pattern identifier, List<String> words) {
                     + "[ -]?" + digits.substring(3, 6) + "[ -]?" + digits.substring(6));
         }
         var number = NUMBER.matcher(normalized);
-        if (number.find()) return exact(number.group());
+        while (number.find()) {
+            boolean quantity = QUANTITY_BEFORE.matcher(normalized.substring(0, number.start())).find()
+                    || QUANTITY_AFTER.matcher(normalized.substring(number.end())).find();
+            if (!quantity) return exact(number.group());
+        }
         List<String> words = tokens(fold(query)).filter(w -> w.length() >= 2 && w.length() <= 64)
                 .filter(w -> !STOP.contains(w) && w.chars().anyMatch(Character::isLetter))
                 .distinct().limit(8).toList();
@@ -79,16 +93,56 @@ record RagLookup(Pattern identifier, List<String> words) {
         return matchingRows(doc);
     }
 
-    /** Never pass adjacent records to the model or the citation preview during a lookup. */
+    /**
+     * Never pass adjacent records to the model or the citation preview during a lookup.
+     * Questions name columns as well as values, so words found in the header count as answered by the layout.
+     */
     Document matchingRows(Document doc) {
         String source = String.valueOf(doc.getMetadata().get("source")).toLowerCase(Locale.ROOT);
         if (identifier == null && !source.endsWith(".xlsx") && !source.endsWith(".xls")) return doc;
-        String rows = doc.getText().lines().filter(line -> {
-            String value = fold(line);
-            if (identifier != null) return identifier.matcher(value).find();
-            return !words.isEmpty() && tokens(value).collect(Collectors.toSet()).containsAll(words);
-        }).collect(Collectors.joining("\n"));
-        if (rows.isBlank()) return null;
-        return Document.builder().id(doc.getId()).metadata(doc.getMetadata()).text(rows).build();
+        String label = String.valueOf(doc.getMetadata().getOrDefault("unit_label", ""));
+        // The profile holds sheet statistics rather than records, so filtering its lines would destroy it.
+        if (identifier == null && label.equals(TABLE_PROFILE)) return doc;
+        List<String> lines = doc.getText().lines().toList();
+        boolean headed = lines.size() > 1 && HEADED_ROWS.matcher(label).matches();
+        String header = headed ? lines.getFirst() : "";
+        List<String> records = headed ? lines.subList(1, lines.size()) : lines;
+
+        List<String> rows;
+        if (identifier != null) {
+            rows = records.stream().filter(line -> identifier.matcher(fold(line)).find()).toList();
+        } else {
+            if (words.isEmpty()) return null;
+            Set<String> columns = tokens(fold(header)).collect(Collectors.toSet());
+            List<String> values = words.stream().filter(word -> !columns.contains(word)).toList();
+            // Only column names were asked for, so every record in this batch is relevant.
+            if (values.isEmpty()) return doc;
+            rows = bestRows(records, values);
+        }
+        if (rows.isEmpty()) return null;
+        var metadata = new java.util.LinkedHashMap<>(doc.getMetadata());
+        if (headed) metadata.put(SHEET_HEADER, header);
+        return doc.mutate().metadata(metadata).text(String.join("\n", rows)).build();
+    }
+
+    /**
+     * Prefers records holding every requested value. Otherwise keeps the closest records, which must share
+     * at least two values and half of the request, so one common word never exposes unrelated records.
+     */
+    private static List<String> bestRows(List<String> records, List<String> values) {
+        int required = values.size() == 1 ? 1 : Math.max(2, (values.size() + 1) / 2);
+        int best = 0;
+        var kept = new java.util.ArrayList<String>();
+        for (String record : records) {
+            Set<String> present = tokens(fold(record)).collect(Collectors.toSet());
+            int shared = (int) values.stream().filter(present::contains).count();
+            if (shared < required || shared < best) continue;
+            if (shared > best) {
+                kept.clear();
+                best = shared;
+            }
+            kept.add(record);
+        }
+        return kept;
     }
 }

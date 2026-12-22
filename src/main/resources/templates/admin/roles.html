@@ -153,6 +153,38 @@
                 </table>
             </div>
         </div>
+
+        <!-- One line per group for the questions administrators ask most often about files. -->
+        <div class="pcb-card" style="margin-top:1rem;">
+            <div class="pcb-card-header"><strong>چه گروهی با فایل‌ها چه کاری می‌تواند بکند؟</strong></div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table" id="fileAccessTable">
+                    <thead>
+                        <tr>
+                            <th>گروه</th>
+                            <th>ارسال سند در گفتگو</th>
+                            <th>ارسال تصویر در گفتگو</th>
+                            <th>سقف حجم هر پیوست</th>
+                            <th>دیدن و حذف پیوست همهٔ کاربران</th>
+                            <th>بارگذاری و حذف اسناد دانش</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="r : ${roles}" th:with="perms=${r.effectivePermissions.![name()]}">
+                            <td style="font-weight:700;" th:text="${r.label}"></td>
+                            <td><span class="pcb-badge" th:with="ok=${#lists.contains(perms,'CHAT_ATTACH_FILE')}" th:classappend="${ok} ? 'pcb-badge-success' : 'pcb-badge-neutral'" th:text="${ok} ? 'مجاز' : 'غیرمجاز'"></span></td>
+                            <td><span class="pcb-badge" th:with="ok=${#lists.contains(perms,'CHAT_ATTACH_IMAGE')}" th:classappend="${ok} ? 'pcb-badge-success' : 'pcb-badge-neutral'" th:text="${ok} ? 'مجاز' : 'غیرمجاز'"></span></td>
+                            <td th:text="${!#lists.contains(perms,'CHAT_ATTACH_FILE') and !#lists.contains(perms,'CHAT_ATTACH_IMAGE') ? '—' : (r.attachmentMaxBytes == null or r.attachmentMaxBytes == 0 ? 'پیش‌فرض سامانه' : (r.attachmentMaxBytes < 0 ? 'حداکثر سامانه' : (r.attachmentMaxBytes / 1048576) + ' مگابایت'))}"></td>
+                            <td><span class="pcb-badge" th:with="ok=${#lists.contains(perms,'ADMIN_MANAGE_ATTACHMENTS')}" th:classappend="${ok} ? 'pcb-badge-success' : 'pcb-badge-neutral'" th:text="${ok} ? 'مجاز' : 'غیرمجاز'"></span></td>
+                            <td><span class="pcb-badge" th:with="ok=${#lists.contains(perms,'DEPT_MANAGE_DOCUMENTS')}, whole=${r.name == 'ROLE_ADMIN' or #lists.contains(perms,'ADMIN_ALL_DEPARTMENTS')}" th:classappend="${ok} ? 'pcb-badge-success' : 'pcb-badge-neutral'" th:text="${!ok ? 'غیرمجاز' : (whole ? 'همهٔ واحدها' : 'فقط واحد خود')}"></span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <p style="margin:0;padding:0.7rem 1rem;font-size:0.8rem;color:var(--text-muted);">
+                مجوز کاربری که عضو چند گروه است، مجموع مجوزهای آن گروه‌هاست. مجوزهای سه گروه پیش‌فرض ثابت است. برای تغییر، از گروه یک کپی بسازید، مجوزهای کپی را ویرایش کنید و کاربران را در گروه جدید بگذارید.
+            </p>
+        </div>
     </main>
 </div>
 

@@ -281,6 +281,7 @@ public class AccessAndSettingsAdminController {
         model.addAttribute("page", listing.page());
         model.addAttribute("totalPages", listing.totalPages());
         model.addAttribute("query", listing.query());
+        model.addAttribute("retentionDays", appSettingService.getAttachmentRetentionDays());
         return "admin/attachments";
     }
 
@@ -303,6 +304,57 @@ public class AccessAndSettingsAdminController {
         }
         if (page > 0) {
             ra.addAttribute("page", page);
+        }
+        return "redirect:/admin/attachments";
+    }
+
+    /** Deletes the selected private files. A file that is already gone does not stop the others. */
+    @PostMapping("/attachments/delete")
+    public String deleteAttachments(@RequestParam List<String> ids,
+                                    @RequestParam(required = false) String q,
+                                    @RequestParam(defaultValue = "0") int page,
+                                    Authentication authentication,
+                                    RedirectAttributes ra) {
+        String actor = authentication != null ? authentication.getName() : "admin";
+        int deleted = 0;
+        int failed = 0;
+        for (String id : new java.util.LinkedHashSet<>(ids)) {
+            try {
+                attachments.deleteByAdmin(id, actor);
+                deleted++;
+            } catch (RuntimeException ex) {
+                failed++;
+                log.warn("Selected attachment could not be deleted: id={}, reason={}", id, ex.getMessage());
+            }
+        }
+        if (deleted > 0) {
+            ra.addFlashAttribute("success", deleted + " فایل حذف شد. متن مکالمه‌ها باقی می‌ماند.");
+        }
+        if (failed > 0) {
+            ra.addFlashAttribute("error", failed + " فایل حذف نشد یا از قبل حذف شده بود.");
+        }
+        if (q != null && !q.isBlank()) {
+            ra.addAttribute("q", q);
+        }
+        if (page > 0) {
+            ra.addAttribute("page", page);
+        }
+        return "redirect:/admin/attachments";
+    }
+
+    /** Stores how long private files are kept. The scheduled cleanup applies the new period. */
+    @PostMapping("/attachments/retention")
+    public String saveAttachmentRetention(@RequestParam int days,
+                                          Authentication authentication,
+                                          RedirectAttributes ra) {
+        String actor = authentication != null ? authentication.getName() : "admin";
+        try {
+            appSettingService.updateAttachmentRetentionDays(days, actor);
+            ra.addFlashAttribute("success", days == 0
+                    ? "حذف خودکار خاموش شد. پیوست‌ها تا حذف دستی باقی می‌مانند."
+                    : "ذخیره شد. پیوست‌های قدیمی‌تر از " + days + " روز به‌طور خودکار حذف می‌شوند.");
+        } catch (IllegalArgumentException ex) {
+            ra.addFlashAttribute("error", ex.getMessage());
         }
         return "redirect:/admin/attachments";
     }

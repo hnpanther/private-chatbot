@@ -65,6 +65,13 @@ public final class StructureDetector {
     // Sentence-ending punctuation disqualifying a generic short line from being treated as a standalone heading
     private static final Pattern TERMINAL_PUNCTUATION = Pattern.compile(".*[.؟?!؛;،,]$");
 
+    /**
+     * Scoring tables and tables of contents also start with a decimal ("2.66 Chemicals 17", "3.2 Scope ..... 12").
+     * A short trailing number or a dotted leader marks such a row. Treating it as a heading would label
+     * every following page with that row.
+     */
+    private static final Pattern NUMBERED_ROW = Pattern.compile("^.*(?:\\s[" + DIGITS + "]{1,3}|\\.{4,}.*)$");
+
     private StructureDetector() {
     }
 
@@ -118,7 +125,7 @@ public final class StructureDetector {
 
         // 6. Level 3: Multi-segment numeric outline (3.2.1 / ۳-۲))
         Matcher outline = LEVEL3_OUTLINE.matcher(trimmed);
-        if (outline.matches() && trimmed.length() <= 110) {
+        if (outline.matches() && trimmed.length() <= 110 && !NUMBERED_ROW.matcher(trimmed).matches()) {
             return Optional.of(new Heading(3, compactLabel(trimmed)));
         }
 

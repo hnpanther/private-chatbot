@@ -630,7 +630,8 @@ public class ChatService {
                 : null;
         if (tooBig == null && chatAttachmentService != null) {
             try {
-                chatAttachmentService.requireTurnFits(inline, history, question, rag == null ? null : rag.contextText());
+                chatAttachmentService.requireTurnFits(inline, history, question,
+                        rag == null ? null : rag.contextText(), llmService.contextTokensFor(chatBot));
             } catch (AttachmentTooLargeException ex) {
                 tooBig = ex;
             }
@@ -643,7 +644,8 @@ public class ChatService {
         }
         var selection = attachmentRetrievalService.retrieve(user, sessionId, chatBot.getId(), attachmentIds,
                 RetrievalMode.parse(retrievalMode), question, retrievalQuery(question, history),
-                attachmentRetrievalService.room(question, history, rag == null ? null : rag.contextText()));
+                attachmentRetrievalService.room(question, history, rag == null ? null : rag.contextText(),
+                        llmService.contextTokensFor(chatBot)));
         boolean orgEmpty = rag == null || rag.contextText() == null || rag.contextText().isBlank();
         if (selection.directAnswer() != null && orgEmpty) {
             return new OpenedEvidence("", new LlmService.RagRetrievalResult("", selection.citations(), selection.directAnswer()),

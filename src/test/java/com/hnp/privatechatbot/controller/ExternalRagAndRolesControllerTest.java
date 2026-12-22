@@ -69,6 +69,8 @@ class ExternalRagAndRolesControllerTest {
     @Autowired ChatSessionRepository sessionRepository;
     @Autowired ChatMessageRepository messageRepository;
     @Autowired ChatAttachmentRepository attachmentRepository;
+    @Autowired com.hnp.privatechatbot.service.AttachmentRetentionService retention;
+    @Autowired com.hnp.privatechatbot.service.AppSettingService settings;
 
     /**
      * Mock the PostgreSQL-specific pgVector JDBC writer because the test suite runs on in-memory H2
@@ -318,11 +320,71 @@ class ExternalRagAndRolesControllerTest {
                 .andExpect(content().string(containsString("unsent-probe.txt")));
     }
 
+    /** Bulk deletion and the retention period need only the attachment permission, not the full administrator role. */
+    @Test
+    @WithMockUser(username = "cleaner", authorities = {"ROLE_CLEANER", "PERM_ADMIN_MANAGE_ATTACHMENTS"})
+    void attachmentManagerDeletesSelectionAndRetentionRemovesOnlyOldFiles() throws Exception {
+        Department department = new Department();
+        department.setName("Retention department");
+        department = departmentRepository.save(department);
+        User owner = new User();
+        owner.setUsername("retention-owner");
+        owner.setPassword("hash");
+        owner.setFullName("Retention owner");
+        owner = userRepository.save(owner);
+        ChatBot bot = new ChatBot();
+        bot.setName("Retention bot");
+        bot.setDepartment(department);
+        bot = chatBotRepository.save(bot);
+        for (String id : java.util.List.of("bulk-1", "bulk-2", "keep-new", "old-file")) {
+            ChatAttachment row = file(id, id + ".txt", AttachmentFormat.TXT, owner, bot);
+            if (id.equals("old-file")) row.setCreatedAt(java.time.LocalDateTime.now().minusDays(8));
+            attachmentRepository.save(row);
+        }
+
+        mockMvc.perform(post("/admin/attachments/delete").param("ids", "bulk-1,bulk-2,missing").with(csrf()))
+                .andExpect(redirectedUrl("/admin/attachments"))
+                .andExpect(flash().attributeExists("success", "error"));
+        assertThat(attachmentRepository.existsById("bulk-1") || attachmentRepository.existsById("bulk-2")).isFalse();
+
+        // Automatic deletion is off until somebody sets a period.
+        assertThat(settings.getAttachmentRetentionDays()).isZero();
+        assertThat(retention.purgeExpired()).isZero();
+        assertThat(attachmentRepository.existsById("old-file")).isTrue();
+
+        mockMvc.perform(post("/admin/attachments/retention").param("days", "-1").with(csrf()))
+                .andExpect(flash().attributeExists("error"));
+        assertThat(settings.getAttachmentRetentionDays()).isZero();
+        try {
+            mockMvc.perform(post("/admin/attachments/retention").param("days", "7").with(csrf()))
+                    .andExpect(flash().attributeExists("success"));
+            retention.purgeExpired();
+            assertThat(attachmentRepository.existsById("old-file")).isFalse();
+            assertThat(attachmentRepository.existsById("keep-new")).isTrue();
+            mockMvc.perform(get("/admin/attachments")).andExpect(status().isOk())
+                    .andExpect(content().string(containsString("data-bulk-item")));
+        } finally {
+            settings.updateAttachmentRetentionDays(0, "test");
+        }
+    }
+
     @Test
     @WithMockUser(username = "alice", roles = "USER")
     void regularUserCannotOpenAttachmentAdmin() throws Exception {
         mockMvc.perform(get("/admin/attachments"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(post("/admin/attachments/delete").param("ids", "x").with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/admin/attachments/retention").param("days", "1").with(csrf()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void groupsPageSummarizesFileAccess() throws Exception {
+        mockMvc.perform(get("/admin/roles")).andExpect(status().isOk())
+                .andExpect(content().string(containsString("fileAccessTable")))
+                .andExpect(content().string(containsString("غیرمجاز")));
     }
 
     private static ChatAttachment file(String id, String name, AttachmentFormat format, User owner, ChatBot bot) {

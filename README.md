@@ -147,7 +147,7 @@ Default credentials (change immediately in production):
 | `AI_API_KEY`            | `changeme`                                       | Global chat API key. For custom authorization, prefix with `apikey `: `apikey 283de96a-...`. For standard OpenAI-compatible APIs use the bare key or `Bearer <key>`. |
 | `AI_CHAT_MODEL`         | `DeepSeek-R1-qwen-7b-awq`                       | Chat model name as returned by the provider |
 | `AI_MAX_TOKENS`         | `3000`                                           | Maximum tokens the model can generate per response |
-| `AI_TEMPERATURE`        | `0.7`                                            | Sampling temperature (0 = deterministic, 1 = more creative) |
+| `AI_TEMPERATURE`        | `0.2`                                            | Sampling temperature (0 = deterministic, 1 = more creative) |
 | `AI_EMBEDDING_PROVIDER` | `OPENAI_COMPATIBLE`                              | Embedding backend: `OPENAI_COMPATIBLE` or `OLLAMA` |
 | `AI_EMBEDDING_BASE_URL` | *(falls back to `AI_BASE_URL` or `OLLAMA_BASE_URL`)* | Embedding API base URL. For OpenAI-compatible **must end with `/v1`**. For Ollama falls back to `OLLAMA_BASE_URL`. |
 | `AI_EMBEDDING_API_KEY`  | *(falls back to `AI_API_KEY`)*                   | Embedding API key (OpenAI-compatible only). Same `apikey`/`Bearer` prefix rules. |
@@ -156,9 +156,11 @@ Default credentials (change immediately in production):
 | `PGVECTOR_DIMENSIONS`   | `1024`                                           | **Must match the output dimension of your embedding model.** Common values: 1024, 1536, 3072. Changing this requires recreating the `vector_store` table. |
 | `OLLAMA_BASE_URL`       | `http://localhost:11434`                         | Base URL for the global Ollama instance (used when chatbot provider is OLLAMA and no per-bot URL is set) |
 | `OLLAMA_MODEL`          | `llama3`                                         | Default Ollama model name |
+| `OLLAMA_CONTEXT_TOKENS` | `16384` | Context window sent to Ollama as `num_ctx`. Evidence, attachments and history are budgeted against it. `0` keeps the Ollama server setting |
 | `LLM_QWEN_THINKING_MODE` | `CHAT_TEMPLATE` | For switchable Qwen3 and Qwen3.5 models on OpenAI-compatible endpoints, send `chat_template_kwargs.enable_thinking` per request. Use `TOP_LEVEL` for gateways expecting `enable_thinking` directly, or `DISABLED` to omit both fields. |
 | `LLM_MAX_CONCURRENT_REQUESTS` | `16` | Per-instance limit shared by REST and SSE chat turns, including retrieval. Excess requests and overlapping turns on the same conversation receive HTTP 429 with Retry-After. Size this for the local model server. |
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
+| `CHAT_ATTACHMENT_RETENTION_DAYS` | `0` | Days a private chat file is kept after upload. `0` disables automatic deletion. A value saved on `/admin/attachments` takes precedence |
 | `RAG_SIMILARITY_THRESHOLD` | `0.60` | Minimum cosine similarity for semantic results only. Calibrate on representative questions and documents for each embedding model. |
 | `RAG_TOP_K`             | `5`                                              | Maximum number of authorized passages after merging retrieval results |
 | `RAG_CHUNKING`          | `STRUCTURED`                                     | Prose chunking strategy: `STRUCTURED` (clause and IMS heading aware) or `FIXED` |
@@ -864,7 +866,7 @@ AI_BASE_URL=http://localhost:8001/v1   # must end with /v1
 AI_API_KEY=apikey 283de96a-...               # your key (see API key format below)
 AI_CHAT_MODEL=DeepSeek-R1-distill-qwen-32b   # exact model name from the provider
 AI_MAX_TOKENS=3000                            # max tokens per response (default: 3000)
-AI_TEMPERATURE=0.7                            # 0 = deterministic, 1 = creative (default: 0.7)
+AI_TEMPERATURE=0.2                            # 0 = deterministic, 1 = creative (default: 0.2)
 ```
 
 For **OLLAMA** chatbots, configure the default Ollama server:
@@ -1208,10 +1210,15 @@ private-chatbot/
 | GET    | /admin/documents                | RAG Knowledge Base upload & per-chatbot assignment UI |
 | GET    | /admin/documents/status         | Live JSON status polling for sequential Tika/embedding queue |
 | POST   | /admin/documents/upload         | Upload files to `data/` and enqueue RAG extraction |
+| POST   | /admin/documents/upload-file    | Upload one file and return JSON. The dialog sends a multi-file selection through this route |
+| POST   | /admin/documents/delete         | Delete the selected documents. Access is checked for each document |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG scope |
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
+| GET    | /admin/attachments              | Private files of all users (`ADMIN_MANAGE_ATTACHMENTS`) |
+| POST   | /admin/attachments/delete       | Delete the selected private files |
+| POST   | /admin/attachments/retention    | Set the retention period in days. `0` disables automatic deletion |
 | GET    | /admin/users                    | User management & per-user token quota overrides |
 | POST   | /admin/users/create             | Create a user |
 | POST   | /admin/users/{id}/update        | Update user roles, departments, login type, and token limits |

@@ -50,6 +50,12 @@ curl.exe -T mixed.pdf     http://127.0.0.1:9999/tika/preset/text-layer-only/text
 curl.exe -T scanned.pdf   http://127.0.0.1:9999/tika/preset/ocr-only/text
 ```
 
+## Persian PDF Reading Order
+
+Both lanes set `pdf-parser.sortByPosition=true` under `parse-context`. Many Persian PDFs store right-to-left runs out of reading order. Without this option the words of a line are joined in the wrong order, clause headings are not recognized and retrieval quality drops. After changing `config/*.json`, restart both containers and re-index existing documents from `/admin/documents`. Pages laid out in several columns are read line by line across the columns, so check such files after indexing.
+
+The application container reaches both lanes at port `9998` through `private-chatbot-tika-net`. Port `9999` exists only on the host.
+
 ## Security Hardening
 
 - **Loopback Binding (`127.0.0.1`):** `tika-server` has no built-in authentication; keep ports bound to `127.0.0.1` (or firewall-restricted to the application host only).

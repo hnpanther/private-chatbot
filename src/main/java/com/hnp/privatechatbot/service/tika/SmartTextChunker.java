@@ -123,14 +123,8 @@ public final class SmartTextChunker {
                     String combinedPath = !block.sectionPath.isBlank() && prev.text.length() < 90
                             ? block.sectionPath
                             : (!prev.sectionPath.isBlank() ? prev.sectionPath : block.sectionPath);
-                    int endPage = block.pageEnd > 0 ? block.pageEnd : prev.pageEnd;
                     mergedSections.set(mergedSections.size() - 1, new SectionBlock(
-                            combinedPath,
-                            prev.pageStart > 0 ? prev.pageStart : block.pageStart,
-                            Math.max(prev.pageStart, endPage),
-                            prev.startLabel.isBlank() ? block.startLabel : prev.startLabel,
-                            combinedText
-                    ));
+                            combinedPath, combinedText, joinMarks(prev, block)));
                     continue;
                 }
             }
@@ -140,45 +134,78 @@ public final class SmartTextChunker {
         List<TextChunk> out = new ArrayList<>();
         int globalIndex = 0;
         for (SectionBlock sec : mergedSections) {
-            String locationLabel = formatSectionLocation(sec.pageStart, sec.pageEnd, sec.startLabel);
-            if (sec.text.length() <= safeMax) {
+            // Each slice cites the pages it covers. A long section must not hand its whole range to every slice.
+            List<Slice> slices = sec.text.length() <= safeMax
+                    ? List.of(new Slice(0, sec.text.length()))
+                    : splitRanges(sec.text, safeTarget, safeOverlap);
+            for (Slice slice : slices) {
+                Location at = locate(sec.marks, slice);
                 out.add(new TextChunk(
                         globalIndex++,
-                        sec.text,
-                        Math.max(0, sec.pageStart),
-                        Math.max(0, sec.pageEnd),
-                        locationLabel,
+                        sec.text.substring(slice.start, slice.end),
+                        at.pageStart,
+                        at.pageEnd,
+                        at.label,
                         sec.sectionPath
                 ));
-            } else {
-                List<String> slices = splitSingleText(sec.text, safeTarget, safeOverlap);
-                for (String slice : slices) {
-                    if (!slice.isBlank()) {
-                        out.add(new TextChunk(
-                                globalIndex++,
-                                slice,
-                                Math.max(0, sec.pageStart),
-                                Math.max(0, sec.pageEnd),
-                                locationLabel,
-                                sec.sectionPath
-                        ));
-                    }
-                }
             }
         }
         return out;
     }
 
-    private record SectionBlock(String sectionPath, int pageStart, int pageEnd, String startLabel, String text) {}
+    /** Records that text from {@code offset} onward comes from the given page, slide or sheet. */
+    private record PageMark(int offset, int page, String label) {}
+
+    /** Half-open character range inside one section. */
+    private record Slice(int start, int end) {}
+
+    /** Page range and citation label of one slice. */
+    private record Location(int pageStart, int pageEnd, String label) {}
+
+    /** One structural section with the page boundaries that fall inside its text. */
+    private record SectionBlock(String sectionPath, String text, List<PageMark> marks) {}
+
+    /** Shifts the second block's page boundaries behind the first block and its blank separator line. */
+    private static List<PageMark> joinMarks(SectionBlock first, SectionBlock second) {
+        List<PageMark> joined = new ArrayList<>(first.marks);
+        int shift = first.text.length() + 2;
+        second.marks.forEach(m -> joined.add(new PageMark(m.offset + shift, m.page, m.label)));
+        return joined;
+    }
+
+    /** Resolves the numbered units covered by a slice. Unnumbered text (page 0) never hides a real page. */
+    private static Location locate(List<PageMark> marks, Slice slice) {
+        PageMark first = null;
+        PageMark last = null;
+        String fallbackLabel = "";
+        for (int i = 0; i < marks.size(); i++) {
+            PageMark mark = marks.get(i);
+            int markEnd = i + 1 < marks.size() ? marks.get(i + 1).offset : Integer.MAX_VALUE;
+            if (mark.offset >= slice.end || markEnd <= slice.start) {
+                continue;
+            }
+            if (fallbackLabel.isBlank()) {
+                fallbackLabel = mark.label;
+            }
+            if (mark.page > 0) {
+                first = first == null ? mark : first;
+                last = mark;
+            }
+        }
+        if (first == null) {
+            return new Location(0, 0, fallbackLabel);
+        }
+        return new Location(first.page, last.page, formatSectionLocation(first.page, last.page, first.label));
+    }
 
     private static List<SectionBlock> detectSections(List<SourceUnit> units) {
         List<SectionBlock> blocks = new ArrayList<>();
         String[] hierarchy = new String[3];
         StringBuilder currentBuf = new StringBuilder();
         String currentPath = "";
-        int sectionPageStart = 0;
-        int sectionPageEnd = 0;
-        String sectionStartLabel = "";
+        List<PageMark> marks = new ArrayList<>();
+        // In a paged file, text outside every page holds PDF bookmarks, not the headings of page 1.
+        boolean paged = units.stream().anyMatch(u -> u != null && u.unitNumber() > 0);
 
         for (SourceUnit unit : units) {
             if (unit == null || unit.text() == null) {
@@ -190,6 +217,13 @@ public final class SmartTextChunker {
             }
             int unitPage = Math.max(0, unit.unitNumber());
             String unitLabel = unit.unitLabel() != null ? unit.unitLabel() : "";
+            if (paged && unitPage == 0) {
+                String extra = withoutPageText(normalized, units);
+                if (!extra.isBlank()) {
+                    blocks.add(new SectionBlock("", extra, List.of(new PageMark(0, 0, unitLabel))));
+                }
+                continue;
+            }
             String[] lines = normalized.split("\\R", -1);
 
             for (int i = 0; i < lines.length; i++) {
@@ -209,10 +243,10 @@ public final class SmartTextChunker {
                 if (detected.isPresent()) {
                     String flushed = currentBuf.toString().strip();
                     if (!flushed.isEmpty()) {
-                        blocks.add(new SectionBlock(
-                                currentPath, sectionPageStart, sectionPageEnd, sectionStartLabel, flushed));
-                        currentBuf.setLength(0);
+                        blocks.add(new SectionBlock(currentPath, flushed, marks));
                     }
+                    currentBuf.setLength(0);
+                    marks = new ArrayList<>();
                     StructureDetector.Heading h = detected.get();
                     int idx = Math.max(0, Math.min(2, h.level() - 1));
                     hierarchy[idx] = h.label();
@@ -220,19 +254,13 @@ public final class SmartTextChunker {
                         hierarchy[clear] = null;
                     }
                     currentPath = StructureDetector.formatBreadcrumb(hierarchy);
-                    sectionPageStart = unitPage;
-                    sectionPageEnd = unitPage;
-                    sectionStartLabel = unitLabel;
-                } else if (currentBuf.isEmpty()) {
-                    sectionPageStart = unitPage;
-                    sectionPageEnd = unitPage;
-                    sectionStartLabel = unitLabel;
-                } else if (unitPage > 0) {
-                    sectionPageEnd = Math.max(sectionPageEnd, unitPage);
                 }
 
                 if (!currentBuf.isEmpty() && currentBuf.charAt(currentBuf.length() - 1) != '\n') {
                     currentBuf.append('\n');
+                }
+                if (marks.isEmpty() || marks.getLast().page != unitPage) {
+                    marks.add(new PageMark(currentBuf.length(), unitPage, unitLabel));
                 }
                 currentBuf.append(trimmed);
             }
@@ -240,9 +268,18 @@ public final class SmartTextChunker {
 
         String tail = currentBuf.toString().strip();
         if (!tail.isEmpty()) {
-            blocks.add(new SectionBlock(currentPath, sectionPageStart, sectionPageEnd, sectionStartLabel, tail));
+            blocks.add(new SectionBlock(currentPath, tail, marks));
         }
         return blocks;
+    }
+
+    /** Drops bookmark lines already printed on a page. Anything else, such as embedded text, is kept. */
+    private static String withoutPageText(String outside, List<SourceUnit> units) {
+        String pages = units.stream().filter(u -> u != null && u.unitNumber() > 0 && u.text() != null)
+                .map(u -> PersianTextNormalizer.normalize(u.text()))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        return outside.lines().map(String::strip).filter(line -> !line.isEmpty() && !pages.contains(line))
+                .collect(java.util.stream.Collectors.joining("\n"));
     }
 
     private static boolean endsWithDoubleNewline(StringBuilder sb) {
@@ -263,7 +300,8 @@ public final class SmartTextChunker {
 
     private static String formatSectionLocation(int pageStart, int pageEnd, String startLabel) {
         if (pageStart > 0 && pageEnd > pageStart) {
-            return "صفحه " + pageStart + " تا " + pageEnd;
+            String unit = startLabel != null && startLabel.startsWith("اسلاید") ? "اسلاید " : "صفحه ";
+            return unit + pageStart + " تا " + pageEnd;
         }
         if (startLabel != null && !startLabel.isBlank()) {
             return startLabel;
@@ -295,30 +333,32 @@ public final class SmartTextChunker {
         return chunkUnits(List.of(new SourceUnit(0, "", rawText)), chunkSize, chunkOverlap);
     }
 
+    /** Text of every range returned by {@link #splitRanges}. */
     private static List<String> splitSingleText(String text, int maxLen, int overlap) {
+        return splitRanges(text, maxLen, overlap).stream()
+                .map(slice -> text.substring(slice.start, slice.end))
+                .toList();
+    }
+
+    /** Splits on natural boundaries and keeps offsets, so callers can map each slice back to its pages. */
+    private static List<Slice> splitRanges(String text, int maxLen, int overlap) {
         if (text.length() <= maxLen) {
-            return List.of(text);
+            return List.of(new Slice(0, text.length()));
         }
 
-        List<String> chunks = new ArrayList<>();
+        List<Slice> slices = new ArrayList<>();
         int start = 0;
         int total = text.length();
 
         while (start < total) {
             int idealEnd = Math.min(start + maxLen, total);
             if (idealEnd == total) {
-                String tail = text.substring(start).strip();
-                if (!tail.isEmpty()) {
-                    chunks.add(tail);
-                }
+                addTrimmed(slices, text, start, total);
                 break;
             }
 
             int splitAt = findBestBreakpoint(text, start, idealEnd);
-            String piece = text.substring(start, splitAt).strip();
-            if (!piece.isEmpty()) {
-                chunks.add(piece);
-            }
+            addTrimmed(slices, text, start, splitAt);
 
             int nextStart = Math.max(start + 1, splitAt - overlap);
             // Snap overlap start forward to a clean word boundary when possible
@@ -330,7 +370,20 @@ public final class SmartTextChunker {
             }
             start = nextStart;
         }
-        return chunks;
+        return slices;
+    }
+
+    /** Drops surrounding whitespace from a range and skips it when nothing remains. */
+    private static void addTrimmed(List<Slice> slices, String text, int start, int end) {
+        while (start < end && Character.isWhitespace(text.charAt(start))) {
+            start++;
+        }
+        while (end > start && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        if (start < end) {
+            slices.add(new Slice(start, end));
+        }
     }
 
     private static int findBestBreakpoint(String text, int start, int maxEnd) {

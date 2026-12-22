@@ -539,6 +539,52 @@
         });
     }
 
+    /**
+     * Multi-row selection for an admin table. The form carries one hidden "ids" field and stays hidden until
+     * a row is selected. Rows hidden by the search box are never submitted, so only visible rows are affected.
+     */
+    function bindBulkSelect(tableId, formId, searchInputId) {
+        const table = document.getElementById(tableId);
+        const form = document.getElementById(formId);
+        if (!table || !form) return;
+        const all = table.querySelector('[data-bulk-all]');
+        const visible = () => Array.from(table.querySelectorAll('[data-bulk-item]'))
+            .filter((box) => box.closest('tr').style.display !== 'none');
+
+        function refresh() {
+            const boxes = visible();
+            const chosen = boxes.filter((box) => box.checked);
+            form.style.display = chosen.length ? 'flex' : 'none';
+            form.querySelector('[data-bulk-count]').textContent = chosen.length.toLocaleString('fa-IR');
+            form.elements.ids.value = chosen.map((box) => box.value).join(',');
+            if (all) {
+                all.checked = boxes.length > 0 && chosen.length === boxes.length;
+                all.indeterminate = chosen.length > 0 && chosen.length < boxes.length;
+            }
+            return chosen.length;
+        }
+
+        if (all) {
+            all.addEventListener('change', () => {
+                const state = all.checked;
+                visible().forEach((box) => { box.checked = state; });
+                refresh();
+            });
+        }
+        table.addEventListener('change', (event) => {
+            if (event.target.matches('[data-bulk-item]')) refresh();
+        });
+        // Registered after the table search, so row visibility is already current.
+        document.getElementById(searchInputId)?.addEventListener('input', refresh);
+        form.addEventListener('submit', (event) => {
+            const count = refresh();
+            const text = form.dataset.confirm.replace('{n}', count.toLocaleString('fa-IR'));
+            if (!count || !window.confirm(text)) event.preventDefault();
+        });
+        // Browsers may restore checked boxes after a reload.
+        refresh();
+    }
+
     // ── 6. Global Event Wiring (Dropdowns, Modals, Alerts, Ctrl+K Palette) ───
 
     let cmdSearchTimer = null;
@@ -699,6 +745,7 @@
         textDirection,
         copyCodeButton,
         copyMessageBubble,
-        bindTableSearch
+        bindTableSearch,
+        bindBulkSelect
     };
 })();
