@@ -18,8 +18,11 @@
 | **Phase 8** | Images, OCR and vision | **Delivered** | Interpret scans and images through approved internal services |
 | **Phase 9** | Chat-generated files | **9.1 and 9.2 delivered** | Export a saved reply, and build a workbook and PDF from one stored calculation. Later formats remain planned |
 | **Phase 10** | Scoped Chatbot Group Delegation & RAG Answer Quality (R0 + R1) | **Delivered** | Delegate per-chatbot RAG, safe operational settings, and chat audit to specific groups; golden RAG evaluation runner, SQL-scoped vector search, structured clause/IMS chunking, context headers, neighbor expansion, and strict grounding |
-| **Phase 11** | Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5) | **Planned** | Local cross-encoder reranker, LLM query rewriting & domain synonyms, whole-document/map-reduce answers, IMS revision lifecycle (`VALID`/`SUPERSEDED`), and cross-document structured facts (`document_facts`) |
+| **Phase 11** | Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5) | **Planned** | Local cross-encoder reranker, LLM query rewriting & domain synonyms, whole-document/map-reduce answers, IMS revision lifecycle (`VALID`/`SUPERSEDED`), cross-document structured facts (`document_facts`), and a document reference graph (`document_references`) |
 | **Phase 12** | Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities) | **Planned** | Slash-command prompt library, thumbs-up/down quality feedback & triage, conversation branching/forking, side-by-side artifact preview, personal folders & read-only sharing, custom user instructions, temporary chats, model comparison, and offline MCP/tool calling |
+| **Phase 13** | Read-Only Answers from Organizational Databases | **Planned** | Answer questions from live business systems through approved queries, then a restricted query builder, with per-user row access and dated sources |
+| **Phase 14** | One-Time Password Sign-In | **Planned** | Choose local password, Active Directory, one-time code or a combination per user, with codes delivered by an organization-owned webhook |
+| **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Planned** | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
 
 ---
 
@@ -366,6 +369,7 @@ These workstreams supplement the product phases above. They describe future deli
 ### P0 — Access and information governance
 
 - Resolve user, role, department subtree, bot, document classification and expiry in one authorization service. Migrate unscoped legacy vectors into a review queue. Apply the same decision to SQL, vector search, catalog counts, source previews, exports and cached results.
+- Phase 15 details the answer policies that build on these rules.
 - Classify personal, payroll, banking and contract data before inference. Configure allow, redact, block, local-only and audit rules per destination. Add an outbound endpoint allowlist, encrypted credential references, rotation, prompt-free production logs and restricted audit records for privileged reads and changes.
 - Require cross-department denial tests including reassignment during a session, revoked links, expired documents and attempted forwarding of restricted text to an unauthorized model. Verify no snippets, counts or keys leak through diagnostics.
 
@@ -388,6 +392,8 @@ Build a versioned set of 100–200 approved Persian questions with expected file
 - Extract orchestration, provider selection, authorization, retrieval, prompt assembly, evaluation and telemetry behind service interfaces. Preserve existing REST, SSE and stored-history contracts with characterization tests before moving responsibilities.
 
 ### Internal connectors and controlled actions
+
+Phase 13 details the first of these connectors, read-only database access.
 
 Start with read-only adapters for ERP, correspondence, HR, maintenance, IMS, weighing, tenders and help desk. Obtain each system's actual API contract, test tenant and least-privilege credentials. Register typed operations with explicit input, output, timeout, row limit, allowed roles and field masking. Propagate caller identity and check row scope at the source. Prevent arbitrary URLs or SQL. Return dated evidence and a clear unavailable state on timeout.
 
@@ -439,6 +445,17 @@ Detailed technical design and acceptance gates live in [`RAG_IMPROVEMENT_PLAN.md
 ### 11.4. Phase R4 — Structured Facts for Cross-Document Questions
 - **Typed Document Facts (`R4.1`–`R4.2`):** Persist verified structured facts (`document_facts` with verbatim quotes, locations, normalized numbers, and Gregorian/Shamsi dates) and route filter/rank questions (e.g., upcoming deadlines, largest guarantees, employer filters) through a whitelisted query builder with per-row citations.
 
+### 11.5. Phase R6 — Document Reference Graph
+Regulated documents point to each other: a procedure names a work instruction, which names a form. Similarity search can miss the last document because its text does not resemble the question.
+
+- **Check the need first (`R6.0`):** Count the references in the indexed documents and how many resolve to an uploaded file. Continue only if the documents refer to each other often enough to affect answers.
+- **Typed references (`R6.1`):** Store `document_references` in PostgreSQL with the source document, cited number, resolved target if any, type (`REFERS_TO`, `SUPERSEDES`, `ATTACHMENT_OF`), verbatim quote and location. Extract them during indexing with the identifier rules of 11.3. Keep unresolved references and resolve them when the target is uploaded. No graph database is needed.
+- **Bounded expansion (`R6.2`):** After ordinary retrieval, follow references from the selected passages for at most two steps, rank the passages of the target documents against the question, and add only a few within `PromptBudget`. Cite each passage from its own document.
+- **Direct questions and gaps (`R6.3`):** Answer questions such as "which documents refer to WI-12?" from the table, and give administrators a list of cited documents that are not uploaded.
+- **Acceptance gate:** Every step applies the same scope, chatbot assignment and `enabled` checks as retrieval. A reference to a document the chatbot cannot use must not reveal its title or content. Multi-document questions in the golden set must improve without lowering the results of the others.
+
+A full entity graph built by a language model (GraphRAG) is out of scope. It costs one or more model calls per passage, must be rebuilt when documents change, and can store relations that the text does not state.
+
 ---
 
 ## Phase 12 — Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities)
@@ -456,3 +473,124 @@ All capabilities below must remain **100% offline / air-gapped**, respect existi
 | **Medium** | **User Custom Instructions / Memory** | Allow each user to define persistent personal preferences (tone, role context, preferred output structure) appended safely under system and security boundaries. |
 | **Optional** | **Temporary (Incognito) Chat Mode** | Ephemeral chat sessions that are not persisted to conversation history tables for quick or sensitive ad-hoc queries (still subject to token quotas and access policies). |
 | **Optional** | **Side-by-Side Model Comparison** | Send one prompt concurrently to two authorized local models (e.g., Qwen vs. Gemma) to compare answer quality, grounding, and latency during model selection and evaluation. |
+
+---
+
+## Phase 13 — Read-Only Answers from Organizational Databases
+
+Let a chatbot answer questions such as "how much cement is in warehouse 2?" from a live business system. The model chooses what to ask. The application decides what may run, and the database does the arithmetic.
+
+### 13.1. Approved queries
+- An administrator registers a connection and a set of named queries. Each query has a description for the model, typed parameters, allowed roles and chatbots, a time limit and a row limit.
+- The model selects a query and fills its parameters. The server validates the values and binds them as prepared-statement parameters. The model never sends SQL.
+- When a required value is missing or ambiguous, the chatbot asks the user instead of guessing.
+- Start with one system and about ten frequent questions collected from its users.
+
+### 13.2. Restricted query builder
+- For questions without an approved query, the model returns a typed plan with columns, filters, grouping, aggregates, sorting and a limit, chosen from an allowlist. The server builds the SQL. This is the approach of phase 7 for spreadsheets, applied to approved views.
+- Show the interpreted filters beside the answer, so the user can notice a misunderstood question.
+
+Free SQL written by the model is out of scope. Besides the security risk, a valid query can return a wrong number that nobody notices.
+
+### 13.3. Required safeguards
+- **Source access:** Use a database account that can only read approved views without sensitive columns, preferably on a replica. Prefer the system's own API when it has a suitable one.
+- **User access:** Apply the caller's identity and department inside the query. Never rely on an instruction to the model. Refuse the query when the caller cannot be mapped to a permitted scope.
+- **Credentials:** Store connection secrets encrypted or as external references, and never show them in the UI, logs or prompts.
+- **Limits:** Use a small separate connection pool, a statement timeout, a row limit and a per-user rate limit. A slow or unavailable source must not block ordinary chat, and the reply must say that the source is unavailable.
+- **Data destination:** Returned rows go to the chat model. Allow each connection only for chatbots whose model endpoint is approved for that data.
+- **Untrusted values:** Treat text from the database as data, not as instructions to the model.
+- **Evidence and audit:** Show the source name and the time of the data beside the answer. Record who ran which query, with its duration and row count, but not the returned rows.
+
+### 13.4. Acceptance gate
+- Compare the answers to the approved questions with the reference system, including empty results, Persian and Latin digits, Shamsi dates and units.
+- Prove that a user cannot read another department's rows by rephrasing the question or changing a parameter.
+- Test injection attempts in parameters and stored text, timeouts, a lost connection and a result above the row limit.
+- The new drivers and settings must work offline. Confirm the driver license before bundling it.
+
+---
+
+## Phase 14 — One-Time Password Sign-In
+
+Today `users.login_type` selects local password, Active Directory or either one. This phase adds a one-time code (OTP), alone or after the password. The application creates and verifies the code. An organization-owned webhook delivers it by SMS or email.
+
+### 14.1. Sign-in methods
+Keep `login_type` for the first step and add `otp_mode` in a new migration. The default is `NONE`, so existing accounts do not change.
+
+| `otp_mode` | Local password | Active Directory | Either one |
+|---|---|---|---|
+| `NONE` | Password | AD password | Password or AD password |
+| `SECOND_STEP` | Password, then code | AD password, then code | Password or AD password, then code |
+| `ONLY` | Code without a password | Not offered | Code without a password |
+
+- `ONLY` is not offered for AD-only accounts, because a code alone does not show whether the account is still active in the directory. For an `Either one` account, warn the administrator about the same gap.
+- Set the mode per user, and allow a group to require a second step. The stricter setting wins. Recommend it for administrators.
+- Add a normalized mobile number to `users`. Only an administrator or a directory sync may change the number or email used for codes. A change cancels outstanding codes.
+
+### 14.2. Webhook contract
+- An administrator with settings access configures the URL, signing secret, timeout and a test action. Store the secret encrypted and never show it again.
+- Send `POST` with JSON fields `requestId`, `code`, `mobile`, `email`, `expiresInSeconds` and `purpose`. Send only the contact fields that the receiver needs.
+- Sign the timestamp and body with HMAC-SHA256 in a header, so the receiver can reject forged and replayed requests. Require HTTPS except for an explicitly approved internal host, limit the target to an allowlist and do not follow redirects.
+- A `2xx` reply means accepted, not delivered. A retry keeps the same `requestId`, so the receiver can avoid a duplicate message.
+- The receiver may be an internal SMS gateway or n8n. The application stays offline and depends on no SMS provider.
+
+### 14.3. Code and session rules
+- Generate six digits with `SecureRandom`. Store only a keyed hash in PostgreSQL, so every instance can verify it. A plain hash of six digits is easy to reverse.
+- Suggested limits: two minutes of validity, five attempts, one use, and 60 seconds between requests. A new code cancels the previous one. Limit requests per account and per address to prevent SMS flooding.
+- Bind the code to the browser session that requested it. After the password step the session has no authorities. Grant them and change the session ID only after the code is correct.
+- Show the same message and similar timing for unknown accounts, accounts without a number and failed delivery. Show only a masked destination, and only after a correct password.
+- Never write the code, full number or secret to logs, audit records or error pages. Audit request, success, failure and lockout.
+- Wrong codes count towards the existing lockout. API keys are not affected.
+
+### 14.4. Outage and recovery
+- When the webhook is down, refuse the sign-in. Never skip the second step silently.
+- Keep one named emergency administrator with a strong local password and no webhook dependency. Alert on each use and test it regularly.
+- Consider an authenticator app (TOTP) as a later option. It works offline and needs no message delivery.
+
+### 14.5. Acceptance gate
+Test every row of the table, expiry, reuse, parallel attempts, resend, a second browser, a disabled user, an unreachable directory, a slow or failing webhook, a forged signature and two application instances. Confirm that no protected page or API opens between the two steps.
+
+---
+
+## Phase 15 — Guardrails: What the Chatbot May Say, and to Whom
+
+A system prompt is guidance, not a security boundary, because a user can talk a model out of it. The main rule is therefore: **the model must never receive what the user may not see.** Checks on questions and answers reduce the remaining risk.
+
+### 15.1. Layer 1 — Access before the model
+- Give documents and database sources a level: `PUBLIC`, `INTERNAL`, `CONFIDENTIAL` or `RESTRICTED`. Give groups a maximum level, and optionally limit a source to named groups or departments.
+- Today documents are scoped to chatbots, so all users of one chatbot can reach the same documents. Add the user's level and groups to the filter of every path that feeds an answer: vector, full-text, catalog, neighbor, reference and database queries.
+- Recheck access when earlier messages are reused as history, because permissions may have changed.
+- Never put passwords, keys or confidential facts in a system prompt.
+
+### 15.2. Layer 2 — Answer policies
+An administrator defines rules without code. Each rule has a subject, an audience (groups, departments, chatbots), an action and a Persian message. The strictest matching rule wins.
+
+| Action | Meaning | Example |
+|---|---|---|
+| `ALLOW` | Answer normally | General procedures |
+| `SOURCE_ONLY` | Answer only from cited documents, otherwise say that no source was found | Regulations, amounts, deadlines |
+| `REDACT` | Hide the sensitive part | National ID, card and account numbers |
+| `REFER` | Do not answer, name the responsible unit | Legal opinions, medical or disciplinary cases |
+| `REFUSE` | Do not answer | Another person's salary, credentials |
+
+- Provide a tested starting set for all chatbots. A chatbot may add stricter rules but cannot weaken the organization's rules.
+- A refusal does not reveal that a restricted document exists.
+
+### 15.3. Layer 3 — Checks around the model
+- **Question:** Use deterministic patterns with checksum validation for identifiers, then an optional local classifier for subjects and attempts to override instructions. Normalize Persian and Arabic letters, digits and hidden characters first.
+- **Documents and tools:** Keep treating retrieved text as data. Text inside a document must not change rules or start an action.
+- **Answer:** Check sensitive patterns, required citations and whether amounts, dates and numbers appear in the evidence. Hold streamed text in short segments and release each one after its check, because displayed text cannot be recalled.
+- Apply the same checks to REST, streaming, regenerated answers, exports, thinking text and session titles.
+- A local guard model is optional. Select it only after measuring its Persian accuracy and added delay. It never replaces layer 1.
+- When a required check is unavailable, a chatbot with confidential sources refuses. Other chatbots follow a configured choice.
+
+### 15.4. Operation
+- Start each rule in observe mode, which records matches without changing answers. Review false matches, then enforce it.
+- Provide a test page where an administrator enters a question, selects a group and sees the matching rule and the result.
+- Record the rule, action, user and time in a restricted log. Do not copy the sensitive text.
+- Let users report a wrong refusal through the existing feedback queue.
+
+### 15.5. Acceptance gate
+- Keep a versioned Persian test set with permitted questions, forbidden questions, rephrasing, role-play, split requests over several turns, mixed scripts and instructions hidden in documents.
+- Run each question as different groups. A restricted passage must never appear in the prompt of a user without access. Check this in the assembled prompt, not only in the answer.
+- Measure missed violations, wrong refusals and added delay separately. Changing the model, prompt or rules requires a new run.
+- State the remaining risk in the user guide. These checks reduce harmful or incorrect answers but cannot guarantee their absence.
