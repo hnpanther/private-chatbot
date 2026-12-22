@@ -153,7 +153,7 @@
                             <td>
                                 <form th:action="@{/admin/attachments/{id}/delete(id=${file.id})}" method="post"
                                       style="margin:0;"
-                                      onsubmit="return confirm('این فایل از دیسک حذف می‌شود. متن گفتگو باقی می‌ماند. ادامه می‌دهید؟')">
+                                      data-confirm-submit="این فایل از دیسک حذف می‌شود. متن گفتگو باقی می‌ماند. ادامه می‌دهید؟">
                                     <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                                     <input type="hidden" name="q" th:value="${query}">
                                     <input type="hidden" name="page" th:value="${page}">
@@ -185,17 +185,6 @@
 </div>
 
 <script th:src="@{/js/app.js}"></script>
-<script>
-    document.addEventListener('DOMContentLoaded', () => {
-        window.PcbUI.bindBulkSelect('attachmentsTable', 'attachmentBulkForm');
-        document.getElementById('retentionForm').addEventListener('submit', (event) => {
-            const days = Number(document.getElementById('retentionDays').value);
-            if (days > 0 && !window.confirm('پیوست‌های همهٔ کاربران که بیش از ' + days.toLocaleString('fa-IR')
-                    + ' روز از بارگذاری آن‌ها گذشته برای همیشه حذف می‌شوند. ادامه می‌دهید؟')) {
-                event.preventDefault();
-            }
-        });
-    });
-</script>
+<script th:src="@{/js/pages/attachments.js}"></script>
 </body>
 </html>

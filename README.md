@@ -120,6 +120,12 @@ flowchart TD
 - REST returns `blocks` alongside the original `answer`. SSE preserves raw `token` events and sends `blocks` increments followed by a complete snapshot when widgets exist. Each range is half-open and uses UTF-16 offsets after removing carriage returns. PostgreSQL stores the ordered array in `chat_messages.rich_blocks` (JSONB). Plain replies leave the column null.
 - Vendored npm distributions live under `static/js/vendor` with their licenses. Apache ECharts 6.1.0, Tabulator 6.7.1 and Mermaid 11.17.2 load locally on demand. The stylesheet and Persian font are served locally. The browser only constructs chart options from validated data.
 
+#### Content security policy
+
+Every response carries an enforced `Content-Security-Policy` header. Scripts, images, fonts and requests are limited to this application, so injected markup cannot run code or send data to another host. No configuration is needed. When extending the UI, put scripts in `static/js/pages/` and use `data-click` instead of `onclick`, because the browser blocks inline code. `CLAUDE.md` describes the rules.
+
+Behind an HTTPS reverse proxy, forward `X-Forwarded-Proto` and `X-Forwarded-Host`, and do not let the proxy add a second policy. Without the forwarded headers the application redirects to `http://`, and the browser may block sign-in.
+
 #### Database migrations
 
 On startup Flyway applies migrations from the single unified location `classpath:db/migration` (`V1__relational_schema.sql` as the baseline and `V2__PlatformSchema.java` for all subsequent relational and PostgreSQL/pgVector objects). Hibernate then validates the entity mappings. Use a new versioned migration (`V3+`) for future schema changes. H2 tests run the same unified location and skip PostgreSQL-only vector DDL automatically.

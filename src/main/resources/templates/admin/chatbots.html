@@ -28,7 +28,7 @@
                 <p class="page-subtitle">پیکربندی دستیارهای واحدها، دستورالعمل سیستمی، کلید فعال‌سازی RAG، حالت استدلال و اتصال به Ollama یا vLLM</p>
             </div>
             <button th:if="${canCreateOrDeleteBots == null or canCreateOrDeleteBots}"
-                    class="pcb-btn pcb-btn-primary" type="button" onclick="openNewBotModal()">
+                    class="pcb-btn pcb-btn-primary" type="button" data-click="openNewBotModal">
                 <i class="bi bi-plus-lg"></i>
                 <span>ساخت چت‌بات جدید</span>
             </button>
@@ -149,7 +149,7 @@
                                             th:data-llmprespenalty="${b.llmPresencePenalty}"
                                             th:data-active="${b.active}"
                                             th:data-restricted="${restrictedSettingsBotIds != null and restrictedSettingsBotIds.contains(b.id)}"
-                                            onclick="editBot(this)">
+                                            data-click="editBot">
                                         <i class="bi bi-pencil-square"></i>
                                     </button>
                                     <form th:action="@{/admin/chatbots/{id}/toggle(id=${b.id})}" method="post" style="margin:0;">
@@ -162,7 +162,7 @@
                                     <form th:if="${canCreateOrDeleteBots}"
                                           th:action="@{/admin/chatbots/{id}/delete(id=${b.id})}" method="post"
                                           style="margin:0;"
-                                          onsubmit="return confirm('آیا از حذف این چت‌بات و تمام جلسات گفتگوی آن اطمینان دارید؟')">
+                                          data-confirm-submit="آیا از حذف این چت‌بات و تمام جلسات گفتگوی آن اطمینان دارید؟">
                                         <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                                         <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف چت‌بات">
                                             <i class="bi bi-trash3"></i>
@@ -224,7 +224,7 @@
                                 <i id="botIconPreview" class="bi bi-robot" style="color:var(--brand);"></i>
                             </span>
                             <input type="text" class="pcb-input mono" dir="ltr" name="icon" id="botIcon"
-                                   placeholder="bi bi-robot" oninput="updateBotIconPreview(this.value)">
+                                   placeholder="bi bi-robot" data-input="updateBotIconPreview">
                         </div>
                     </div>
                     <div class="pcb-field" id="botRagKeyGroup">
@@ -252,7 +252,7 @@
                         <i class="bi bi-cpu" style="color:var(--brand);"></i>
                         <span>تنظیمات سرویس هوش مصنوعی (LLM Provider)</span>
                     </label>
-                    <select class="pcb-select" name="llmProvider" id="llmProviderSelect" onchange="toggleLlmFields(this)">
+                    <select class="pcb-select" name="llmProvider" id="llmProviderSelect" data-change="toggleLlmFields">
                         <option value="GLOBAL">تنظیمات سراسری سیستم (Global)</option>
                         <option value="OPENAI_COMPATIBLE">سرویس اختصاصی سازگار با OpenAI</option>
                         <option value="OLLAMA">سرور محلی Ollama</option>
@@ -370,111 +370,6 @@
 </div>
 
 <script th:src="@{/js/app.js}"></script>
-<script>
-    function updateBotIconPreview(val) {
-        const preview = document.getElementById('botIconPreview');
-        if (!preview) return;
-        const clean = (val || '').trim();
-        preview.className = clean ? clean : 'bi bi-robot';
-    }
-
-    function toggleLlmFields(select) {
-        const customFields  = document.getElementById('llmCustomFields');
-        const apiKeyGroup   = document.getElementById('llmApiKeyGroup');
-        const penaltyFields = document.getElementById('llmPenaltyFields');
-        const isGlobal = select.value === 'GLOBAL';
-        const isOllama = select.value === 'OLLAMA';
-        customFields.style.display = isGlobal ? 'none' : 'block';
-        apiKeyGroup.style.display = isOllama ? 'none' : 'block';
-        if (penaltyFields) {
-            penaltyFields.style.display = isOllama ? 'none' : '';
-        }
-    }
-
-    function resetModal() {
-        document.getElementById('botId').value = '';
-        document.getElementById('botName').value = '';
-        document.getElementById('botDesc').value = '';
-        document.getElementById('botSystemPrompt').value = '';
-        document.getElementById('botIcon').value = '';
-        document.getElementById('botRagKey').value = '';
-        document.getElementById('botDeptId').value = '';
-        document.getElementById('llmProviderSelect').value = 'GLOBAL';
-        document.getElementById('botLlmBaseUrl').value = '';
-        document.getElementById('botLlmApiKey').value = '';
-        document.getElementById('botLlmModel').value = '';
-        document.getElementById('botLlmMaxTokens').value = '';
-        document.getElementById('botLlmTemperature').value = '';
-        document.getElementById('botLlmTopP').value = '';
-        document.getElementById('botLlmFreqPenalty').value = '';
-        document.getElementById('botLlmPresPenalty').value = '';
-        document.getElementById('botRagEnabled').checked = true;
-        document.getElementById('botThinkingEnabled').checked = true;
-        document.getElementById('botDiagramsEnabled').checked = true;
-        document.getElementById('botTablesEnabled').checked = true;
-        document.getElementById('botChartsEnabled').checked = true;
-        document.getElementById('botActive').checked = true;
-        setDelegatedMode(false);
-        updateBotIconPreview('');
-        toggleLlmFields(document.getElementById('llmProviderSelect'));
-    }
-
-    function setDelegatedMode(restricted) {
-        document.getElementById('delegatedBotNotice').style.display = restricted ? 'flex' : 'none';
-        document.getElementById('botName').readOnly = restricted;
-        document.getElementById('botDeptId').disabled = restricted;
-        document.getElementById('botRagKeyGroup').style.display = restricted ? 'none' : '';
-        document.getElementById('llmProviderGroup').style.display = restricted ? 'none' : '';
-        document.getElementById('llmSamplingGroup').style.display = restricted ? 'none' : '';
-        if (restricted) {
-            document.getElementById('llmCustomFields').style.display = 'none';
-        }
-    }
-
-    function openNewBotModal() {
-        resetModal();
-        document.getElementById('botModalTitle').textContent = 'ساخت چت‌بات جدید';
-        window.PcbUI.openDialog('botModal');
-    }
-
-    function editBot(btn) {
-        resetModal();
-        document.getElementById('botId').value              = btn.dataset.id || '';
-        document.getElementById('botName').value            = btn.dataset.name || '';
-        document.getElementById('botDesc').value            = btn.dataset.description || '';
-        document.getElementById('botSystemPrompt').value    = btn.dataset.systemprompt || '';
-        document.getElementById('botIcon').value            = btn.dataset.icon || '';
-        document.getElementById('botRagKey').value          = btn.dataset.ragfilterkey || '';
-        document.getElementById('botLlmBaseUrl').value      = btn.dataset.llmbaseurl || '';
-        document.getElementById('botLlmModel').value        = btn.dataset.llmmodel || '';
-        document.getElementById('botLlmMaxTokens').value    = btn.dataset.llmmaxtokens || '';
-        document.getElementById('botLlmTemperature').value  = btn.dataset.llmtemperature || '';
-        document.getElementById('botLlmTopP').value         = btn.dataset.llmtopp || '';
-        document.getElementById('botLlmFreqPenalty').value  = btn.dataset.llmfreqpenalty || '';
-        document.getElementById('botLlmPresPenalty').value  = btn.dataset.llmprespenalty || '';
-        document.getElementById('botRagEnabled').checked    = btn.dataset.ragenabled !== 'false';
-        document.getElementById('botThinkingEnabled').checked = btn.dataset.thinkingenabled !== 'false';
-        document.getElementById('botDiagramsEnabled').checked = btn.dataset.diagrams !== 'false';
-        document.getElementById('botTablesEnabled').checked = btn.dataset.tables !== 'false';
-        document.getElementById('botChartsEnabled').checked = btn.dataset.charts !== 'false';
-        document.getElementById('botActive').checked        = btn.dataset.active === 'true';
-
-        updateBotIconPreview(btn.dataset.icon || '');
-        document.getElementById('botDeptId').value = btn.dataset.departmentid || '';
-
-        const llmSelect = document.getElementById('llmProviderSelect');
-        llmSelect.value = btn.dataset.llmprovider || 'GLOBAL';
-        toggleLlmFields(llmSelect);
-        setDelegatedMode(btn.dataset.restricted === 'true');
-
-        document.getElementById('botLlmApiKey').placeholder = 'خالی بگذارید تا کلید فعلی حفظ شود';
-        document.getElementById('botModalTitle').textContent = 'ویرایش چت‌بات';
-        window.PcbUI.openDialog('botModal');
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-        window.PcbUI.bindTableSearch('botTableSearchInput', 'chatbotsTable');
-    });
-</script>
+<script th:src="@{/js/pages/chatbots.js}"></script>
 </body>
 </html>

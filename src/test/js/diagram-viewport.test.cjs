@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const script = fs.readFileSync(require.resolve('../../main/resources/static/js/rich-reply.js'), 'utf8');
+const script = fs.readFileSync(require.resolve('../../main/resources/static/js/diagram-frame.js'), 'utf8');
 const start = script.indexOf('function diagramViewport(');
 const end = script.indexOf('async function diagramPng(', start);
 

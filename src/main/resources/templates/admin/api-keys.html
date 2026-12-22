@@ -30,7 +30,7 @@
                     صدور کلید امن (<code class="mono">pck_...</code>) برای سامانه‌های بیرونی که فایل‌ها و قطعات امبدشده آماده را به پایگاه دانش تزریق یا حذف می‌کنند
                 </p>
             </div>
-            <button type="button" class="pcb-btn pcb-btn-primary" onclick="window.PcbUI.openDialog('createApiKeyModal')">
+            <button type="button" class="pcb-btn pcb-btn-primary" data-click="openDialog" data-target="createApiKeyModal">
                 <i class="bi bi-plus-lg"></i>
                 <span>صدور کلید API جدید</span>
             </button>
@@ -50,7 +50,7 @@
                 <code id="oneTimeApiKeyText" class="mono" dir="ltr"
                       style="flex:1;padding:0.65rem 0.9rem;border-radius:var(--radius-md);background:var(--bg-surface);border:1px solid var(--border-default);font-size:0.86rem;word-break:break-all;"
                       th:text="${newlyCreatedToken}"></code>
-                <button type="button" class="pcb-btn pcb-btn-primary" onclick="copyIssuedKey()">
+                <button type="button" class="pcb-btn pcb-btn-primary" data-click="copyIssuedKey">
                     <i class="bi bi-clipboard"></i>
                     <span>کپی کلید</span>
                 </button>
@@ -129,7 +129,7 @@
                                         </button>
                                     </form>
                                     <form th:action="@{/admin/api-keys/{id}/revoke(id=${k.id})}" method="post" style="margin:0;"
-                                          onsubmit="return confirm('آیا از ابطال دائمی این کلید اطمینان دارید؟ کلید ابطال‌شده دیگر هرگز قابل بازگردانی نیست.')">
+                                          data-confirm-submit="آیا از ابطال دائمی این کلید اطمینان دارید؟ کلید ابطال‌شده دیگر هرگز قابل بازگردانی نیست.">
                                         <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                                         <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-sm">
                                             <i class="bi bi-x-octagon"></i>
@@ -187,15 +187,6 @@
 </div>
 
 <script th:src="@{/js/app.js}"></script>
-<script>
-    async function copyIssuedKey() {
-        const el = document.getElementById('oneTimeApiKeyText');
-        if (!el) return;
-        const ok = await window.PcbUI.copyToClipboard(el.textContent.trim());
-        if (ok) {
-            window.PcbUI.toast('کلید API در حافظه کپی شد', 'success');
-        }
-    }
-</script>
+<script th:src="@{/js/pages/api-keys.js}"></script>
 </body>
 </html>

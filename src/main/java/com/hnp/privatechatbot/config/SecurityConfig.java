@@ -26,6 +26,12 @@ import org.springframework.security.web.authentication.AuthenticationFailureHand
 import org.springframework.security.web.authentication.ExceptionMappingAuthenticationFailureHandler;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.HeaderWriter;
+import org.springframework.security.web.header.writers.CompositeHeaderWriter;
+import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
+import java.util.List;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 import org.springframework.security.web.savedrequest.RequestCache;
@@ -51,6 +57,42 @@ import java.util.Map;
 @EnableWebSecurity
 @EnableMethodSecurity
 public class SecurityConfig {
+
+    /**
+     * Enforced on every response. Scripts run only from this application's own files, so markup that slips
+     * through escaping cannot execute. Inline styles stay allowed because the templates and widgets use
+     * style attributes. {@code data:} images are the small SVG icons inside the Bootstrap stylesheet.
+     * Only {@link #DIAGRAM_FRAME} is served with a different, stricter policy.
+     */
+    static final String CONTENT_SECURITY_POLICY = String.join("; ",
+            "default-src 'self'",
+            "script-src 'self'",
+            "script-src-attr 'none'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data:",
+            "font-src 'self'",
+            "connect-src 'self'",
+            "worker-src 'none'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+            "frame-ancestors 'none'");
+
+    /** Static page that renders untrusted Mermaid text. Only this application may embed it. */
+    static final String DIAGRAM_FRAME = "/js/diagram-frame.html";
+
+    /** The sandbox gives the frame an opaque origin: no cookies, network requests, forms or navigation of the page. */
+    static final String DIAGRAM_FRAME_POLICY = String.join("; ",
+            "default-src 'none'",
+            "script-src 'self'",
+            "script-src-attr 'none'",
+            "style-src 'unsafe-inline'",
+            "img-src data:",
+            "font-src data:",
+            "base-uri 'none'",
+            "form-action 'none'",
+            "frame-ancestors 'self'",
+            "sandbox allow-scripts");
 
     private final boolean activeDirectoryEnabled;
     private final UserService userService;
@@ -96,6 +138,7 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http, AuthenticationManager authenticationManager) throws Exception {
+        RequestMatcher diagramFrame = PathPatternRequestMatcher.pathPattern(DIAGRAM_FRAME);
         http
             .authenticationManager(authenticationManager)
             .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService), UsernamePasswordAuthenticationFilter.class)
@@ -185,12 +228,24 @@ public class SecurityConfig {
             .requestCache(cache -> cache.requestCache(pageOnlyRequestCache()))
             .headers(headers -> headers
                 .referrerPolicy(referrer -> referrer.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN))
+                // Replaced by the path-aware writers below, which also cover the diagram frame.
+                .frameOptions(frame -> frame.disable())
+                .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(diagramFrame,
+                        framePolicy(DIAGRAM_FRAME_POLICY, XFrameOptionsHeaderWriter.XFrameOptionsMode.SAMEORIGIN)))
+                .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(new NegatedRequestMatcher(diagramFrame),
+                        framePolicy(CONTENT_SECURITY_POLICY, XFrameOptionsHeaderWriter.XFrameOptionsMode.DENY)))
             )
             .csrf(csrf -> csrf
                 .ignoringRequestMatchers("/api/**")
             );
 
         return http.build();
+    }
+
+    /** Content policy together with the matching header for browsers that predate frame-ancestors. */
+    private static HeaderWriter framePolicy(String policy, XFrameOptionsHeaderWriter.XFrameOptionsMode mode) {
+        return new CompositeHeaderWriter(List.of(
+                new ContentSecurityPolicyHeaderWriter(policy), new XFrameOptionsHeaderWriter(mode)));
     }
 
     private static AuthenticationFailureHandler loginFailureHandler() {

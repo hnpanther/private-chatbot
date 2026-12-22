@@ -70,8 +70,17 @@ New (correct):    `spring.ai.openai.chat.model`
 Same pattern for `temperature`, `max-completion-tokens`, `embedding.model`.
 
 ### Thymeleaf 3.1 — Security Restriction
-String variables are blocked in `th:onclick` expressions.
-Fix: use `th:data-*` attributes + plain `onclick="fn(this)"` JavaScript.
+String variables are blocked in `th:onclick` expressions, and the content security policy blocks every inline handler.
+Fix: put values in `th:data-*` attributes and name the handler with `data-click`, `data-change`, `data-input` or `data-submit`.
+
+### Content Security Policy
+`SecurityConfig.CONTENT_SECURITY_POLICY` is enforced on every response, with `script-src 'self'` and no `unsafe-inline` for scripts. A page therefore cannot contain a script body or an `on*` attribute, and the browser ignores such code without a visible error.
+- Page code lives in `static/js/pages/<page>.js`. It registers its handlers with `window.PcbUI.actions({ name })`, and markup refers to them as `data-click="name"`. Handlers receive `(element, event)`. This also covers markup added later through `innerHTML`.
+- A form that needs confirmation carries the question in `data-confirm-submit`.
+- Server values reach scripts through `data-*` attributes or the JSON block `#chatConfig` in `chat/index.html`.
+- Inline `style` attributes are still allowed.
+- Mermaid runs in `/js/diagram-frame.html`, a sandboxed page with the stricter `DIAGRAM_FRAME_POLICY`. It is the only page that may be framed, and only by this application.
+- `ContentSecurityPolicyTest` fails when a template or script contains inline code or uses an unregistered action.
 
 ### AppConfig — Three Beans
 `AppConfig` provides three beans:

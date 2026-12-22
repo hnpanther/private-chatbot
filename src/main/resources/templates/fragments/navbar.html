@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   Shared Enterprise Layout Fragments (100% Offline Bespoke RTL Design System):
-    1. themeInit    — Early inline theme bootstrap preventing flash of unstyled theme
+    1. themeInit    — Early blocking theme script preventing flash of unstyled theme
     2. navbar       — Top application bar + global Ctrl+K Quick Switcher dialog
     3. adminSidebar — Permission-aware sidebar navigation across all Admin modules
 -->
@@ -15,18 +15,7 @@
         <link rel="stylesheet" th:href="@{/css/style.css}">
         <link th:if="${brandLogo}" rel="icon" th:href="@{/brand/logo}">
     </th:block>
-    <script th:fragment="themeInit">
-        (function () {
-            try {
-                var saved = localStorage.getItem('pcb-theme');
-                var dark = saved ? saved === 'dark'
-                    : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-                var mode = dark ? 'dark' : 'light';
-                document.documentElement.setAttribute('data-theme', mode);
-                document.documentElement.setAttribute('data-bs-theme', mode);
-            } catch (e) {}
-        })();
-    </script>
+    <script th:fragment="themeInit" th:src="@{/js/theme-init.js}"></script>
 </head>
 <body>
 

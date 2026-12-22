@@ -6,6 +6,7 @@ import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.UserService;
 import com.hnp.privatechatbot.storage.StorageUnavailableException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -14,7 +15,6 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -67,6 +67,10 @@ public class ChatAttachmentController {
         }
     }
 
+    /**
+     * Streams the stored file. The body is a Resource because these methods return {@code ResponseEntity<?>}, and
+     * Spring accepts a StreamingResponseBody only when the declared type names it. Spring closes the stream.
+     */
     @GetMapping("/{id}/download")
     public ResponseEntity<?> download(@PathVariable String id,
                                       @AuthenticationPrincipal UserDetails principal) {
@@ -81,11 +85,6 @@ public class ChatAttachmentController {
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("errorMessage", ex.getMessage()));
         }
-        StreamingResponseBody body = output -> {
-            try (var in = file.body()) {
-                in.transferTo(output);
-            }
-        };
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(file.filename(), StandardCharsets.UTF_8)
                 .build();
@@ -95,7 +94,7 @@ public class ChatAttachmentController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                .body(body);
+                .body(new InputStreamResource(file.body()));
     }
 
     @GetMapping("/{id}/thumbnail")
@@ -109,11 +108,7 @@ public class ChatAttachmentController {
                     .contentLength(file.sizeBytes())
                     .header("X-Content-Type-Options", "nosniff")
                     .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                    .body((StreamingResponseBody) output -> {
-                        try (var in = file.body()) {
-                            in.transferTo(output);
-                        }
-                    });
+                    .body(new InputStreamResource(file.body()));
         } catch (StorageUnavailableException ex) {
             return storageDown();
         } catch (SecurityException ex) {

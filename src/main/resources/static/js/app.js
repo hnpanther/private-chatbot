@@ -305,7 +305,7 @@
                     `<div class="code-block-header">` +
                         `<span class="mono">${label}</span>` +
                         (allowCopy
-                            ? `<button type="button" class="code-copy-btn" data-raw-code="${encodedRaw}" onclick="window.PcbUI.copyCodeButton(this)">` +
+                            ? `<button type="button" class="code-copy-btn" data-raw-code="${encodedRaw}" data-click="copyCodeButton">` +
                                 `<i class="bi bi-clipboard"></i> کپی</button>`
                             : '') +
                     `</div>` +
@@ -750,7 +750,40 @@
         });
     });
 
+    /**
+     * Named handlers for data-click, data-change, data-input and data-submit attributes.
+     * The content security policy forbids inline handlers. Only names registered here can run,
+     * and one listener per event also covers elements that are added later.
+     */
+    const registeredActions = new Map();
+
+    function actions(handlers) {
+        Object.entries(handlers).forEach(([name, handler]) => registeredActions.set(name, handler));
+    }
+
+    ['click', 'change', 'input', 'submit'].forEach((type) => {
+        const attribute = 'data-' + type;
+        document.addEventListener(type, (event) => {
+            const el = event.target.closest?.('[' + attribute + ']');
+            if (el) registeredActions.get(el.getAttribute(attribute))?.(el, event);
+        });
+    });
+
+    // Destructive forms carry their question in data-confirm-submit.
+    document.addEventListener('submit', (event) => {
+        const question = event.target.dataset?.confirmSubmit;
+        if (question && !window.confirm(question)) event.preventDefault();
+    }, true);
+
+    actions({
+        copyCodeButton,
+        copyMessageBubble,
+        openDialog: (el) => openDialog(el.dataset.target),
+        print: () => window.print()
+    });
+
     window.PcbUI = {
+        actions,
         toggleTheme,
         openDialog,
         closeDialog,
