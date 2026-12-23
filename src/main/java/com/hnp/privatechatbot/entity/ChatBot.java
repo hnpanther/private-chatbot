@@ -117,6 +117,10 @@ public class ChatBot {
     @Column(name = "llm_max_tokens")
     private Integer llmMaxTokens;
 
+    /** Context window of this chatbot's model in tokens. {@code null} uses the global setting of the provider. */
+    @Column(name = "llm_context_tokens")
+    private Integer llmContextTokens;
+
     /** Optional per-chatbot sampling temperature ({@code 0.0 .. 2.0}); {@code null} keeps model/server default. */
     @Column(name = "llm_temperature")
     private Double llmTemperature;

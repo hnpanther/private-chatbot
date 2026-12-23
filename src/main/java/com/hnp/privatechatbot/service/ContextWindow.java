@@ -1,5 +1,7 @@
 package com.hnp.privatechatbot.service;
 
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,6 +39,11 @@ final class ContextWindow {
         return new Fit(window, 0, RETRY_OUTPUT);
     }
 
+    /** Ollama answers 400 when thinking is requested from a model without this capability. */
+    static boolean refusesThinking(Throwable error) {
+        return messages(error).contains("does not support thinking");
+    }
+
     private static String messages(Throwable error) {
         StringBuilder out = new StringBuilder();
         Throwable current = error;
@@ -44,6 +51,10 @@ final class ContextWindow {
         while (current != null && guard++ < 8) {
             if (current.getMessage() != null) {
                 out.append(current.getMessage()).append('\n');
+            }
+            // The streaming client reports only the status in its message and keeps the reason in the body.
+            if (current instanceof WebClientResponseException http) {
+                out.append(http.getResponseBodyAsString()).append('\n');
             }
             current = current.getCause();
         }

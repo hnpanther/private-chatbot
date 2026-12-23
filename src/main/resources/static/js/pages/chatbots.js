@@ -9,14 +9,10 @@ function updateBotIconPreview(val) {
 function toggleLlmFields(select) {
     const customFields  = document.getElementById('llmCustomFields');
     const apiKeyGroup   = document.getElementById('llmApiKeyGroup');
-    const penaltyFields = document.getElementById('llmPenaltyFields');
     const isGlobal = select.value === 'GLOBAL';
     const isOllama = select.value === 'OLLAMA';
     customFields.style.display = isGlobal ? 'none' : 'block';
     apiKeyGroup.style.display = isOllama ? 'none' : 'block';
-    if (penaltyFields) {
-        penaltyFields.style.display = isOllama ? 'none' : '';
-    }
 }
 
 function resetModal() {
@@ -32,6 +28,7 @@ function resetModal() {
     document.getElementById('botLlmApiKey').value = '';
     document.getElementById('botLlmModel').value = '';
     document.getElementById('botLlmMaxTokens').value = '';
+    document.getElementById('botLlmContextTokens').value = '';
     document.getElementById('botLlmTemperature').value = '';
     document.getElementById('botLlmTopP').value = '';
     document.getElementById('botLlmFreqPenalty').value = '';
@@ -76,6 +73,7 @@ function editBot(btn) {
     document.getElementById('botLlmBaseUrl').value      = btn.dataset.llmbaseurl || '';
     document.getElementById('botLlmModel').value        = btn.dataset.llmmodel || '';
     document.getElementById('botLlmMaxTokens').value    = btn.dataset.llmmaxtokens || '';
+    document.getElementById('botLlmContextTokens').value = btn.dataset.llmcontexttokens || '';
     document.getElementById('botLlmTemperature').value  = btn.dataset.llmtemperature || '';
     document.getElementById('botLlmTopP').value         = btn.dataset.llmtopp || '';
     document.getElementById('botLlmFreqPenalty').value  = btn.dataset.llmfreqpenalty || '';

@@ -155,15 +155,16 @@ Default credentials (change immediately in production):
 | `AI_CHAT_MODEL`         | `DeepSeek-R1-qwen-7b-awq`                       | Chat model name as returned by the provider |
 | `AI_MAX_TOKENS`         | `3000`                                           | Maximum tokens the model can generate per response |
 | `AI_TEMPERATURE`        | `0.2`                                            | Sampling temperature (0 = deterministic, 1 = more creative) |
+| `AI_CONTEXT_TOKENS` | `64000` | Context window of the OpenAI-compatible chat models in tokens. Set it to the real limit of the model, for example `max_model_len` in vLLM. Documents, files and history are budgeted against it, and a value above the real limit causes errors on long prompts. A chatbot can have its own value |
 | `AI_EMBEDDING_PROVIDER` | `OPENAI_COMPATIBLE`                              | Embedding backend: `OPENAI_COMPATIBLE` or `OLLAMA` |
 | `AI_EMBEDDING_BASE_URL` | *(falls back to `AI_BASE_URL` or `OLLAMA_BASE_URL`)* | Embedding API base URL. For OpenAI-compatible **must end with `/v1`**. For Ollama falls back to `OLLAMA_BASE_URL`. |
 | `AI_EMBEDDING_API_KEY`  | *(falls back to `AI_API_KEY`)*                   | Embedding API key (OpenAI-compatible only). Same `apikey`/`Bearer` prefix rules. |
 | `AI_EMBEDDING_MODEL`    | `text-embedding-ada-002`                         | Embedding model name. For Ollama use e.g. `nomic-embed-text`. |
 | `AI_EMBEDDING_SEND_DIMENSIONS` | `false` | Enable only for OpenAI-compatible endpoints that accept an explicit `dimensions` field. Set to `true` if an existing deployment depends on requesting a reduced output width. |
-| `PGVECTOR_DIMENSIONS`   | `1024`                                           | **Must match the output dimension of your embedding model.** Common values: 1024, 1536, 3072. Changing this requires recreating the `vector_store` table. |
+| `PGVECTOR_DIMENSIONS`   | `1024`                                           | **Must match the output dimension of your embedding model.** At most `2000`, the limit of the pgvector HNSW index. Common values: 768, 1024, 1536. To change it later, see [Changing the embedding model](#changing-the-embedding-model). |
 | `OLLAMA_BASE_URL`       | `http://localhost:11434`                         | Base URL for the global Ollama instance (used when chatbot provider is OLLAMA and no per-bot URL is set) |
 | `OLLAMA_MODEL`          | `llama3`                                         | Default Ollama model name |
-| `OLLAMA_CONTEXT_TOKENS` | `16384` | Context window sent to Ollama as `num_ctx`. Evidence, attachments and history are budgeted against it. `0` keeps the Ollama server setting |
+| `OLLAMA_CONTEXT_TOKENS` | `16384` | Context window sent to Ollama as `num_ctx`. Evidence, attachments and history are budgeted against it. `0` keeps the Ollama server setting. A chatbot can have its own value |
 | `LLM_QWEN_THINKING_MODE` | `CHAT_TEMPLATE` | For switchable Qwen3 and Qwen3.5 models on OpenAI-compatible endpoints, send `chat_template_kwargs.enable_thinking` per request. Use `TOP_LEVEL` for gateways expecting `enable_thinking` directly, or `DISABLED` to omit both fields. |
 | `LLM_MAX_CONCURRENT_REQUESTS` | `16` | Per-instance limit shared by REST and SSE chat turns, including retrieval. Excess requests and overlapping turns on the same conversation receive HTTP 429 with Retry-After. Size this for the local model server. |
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
@@ -978,7 +979,21 @@ The app supports multiple Authorization header formats. Store the **full value**
 | Standard OpenAI / OpenAI-compatible | bare key | `sk-proj-...` |
 | Explicit Bearer | `Bearer <key>` | `Bearer sk-proj-...` |
 
-A bare key without a prefix is automatically sent as `Bearer <key>`.
+A bare key without a prefix is automatically sent as `Bearer <key>`. The same rules apply to the global chat key, the key of a chatbot and the embedding key.
+
+---
+
+### Matching the settings to the model
+
+| Setting | Where | Rule |
+|---|---|---|
+| Context window | **Context Window** on the chatbot, otherwise `AI_CONTEXT_TOKENS` or, for Ollama, `OLLAMA_CONTEXT_TOKENS` | Use the real limit of the model, at least 8000. For Ollama the value is sent as `num_ctx`, and a larger one needs more GPU memory |
+| Output limit | **Max Tokens** on the chatbot. `AI_MAX_TOKENS` applies to `GLOBAL` chatbots only | Sent as `max_completion_tokens`, or `num_predict` for Ollama. Some older servers ignore or refuse `max_completion_tokens`. Leave the field blank for a chatbot with its own endpoint |
+| Temperature | **Temperature** on the chatbot. `AI_TEMPERATURE` is always sent for `GLOBAL` chatbots | Some models refuse any temperature. Give such a model its own endpoint and leave the field blank |
+| Top-P and penalties | On the chatbot | Sent to all providers. A model or server may ignore them |
+| Thinking | On the chatbot and per message | When an Ollama model answers that it does not support thinking, the request is repeated without the option, and the chatbot stops sending it until it is saved again or the application restarts |
+
+Token statistics and quotas are estimates based on the length of the text. They limit usage, but they are not a basis for exact costs.
 
 ---
 
@@ -990,7 +1005,7 @@ A very common pitfall when configuring LLM backends is **when to include `/v1` i
 
 | Setting | `OPENAI_COMPATIBLE` (vLLM, OpenAI, LiteLLM, LM Studio) | `OLLAMA` (Native Ollama Server) |
 |---|---|---|
-| **Requires `/v1` in Base URL?** | **YES — MUST end with `/v1`** | **NO — MUST NOT include `/v1` or any path** |
+| **Requires `/v1` in Base URL?** | **YES — MUST end with `/v1`** | **NO — host and port only** |
 | **Correct Base URL (Host)** | `http://localhost:8000/v1` | `http://localhost:11434` |
 | **Correct Base URL (App in Docker)** | `http://host.docker.internal:8000/v1` | `http://host.docker.internal:11434` |
 | **Path automatically appended by SDK** | `/chat/completions` (chat) & `/embeddings` (RAG) | `/api/chat` (chat) & `/api/embed` (RAG) |
@@ -998,7 +1013,7 @@ A very common pitfall when configuring LLM backends is **when to include `/v1` i
 | **Model Name** | Exact `"model"` string expected by `/v1/models` | Exact `NAME` shown by `ollama list` (e.g., `qwen3.5:4b`) |
 
 > **Why does Ollama NOT use `/v1` here?**
-> When you choose **`OLLAMA`** as the provider, Spring AI uses Ollama's native API (`/api/chat` and `/api/embed`), which supports native Ollama controls such as `think` toggling and model keep-alive. If you accidentally enter `http://localhost:11434/v1` under the `OLLAMA` provider, Spring AI will request `http://localhost:11434/v1/api/chat` and fail with `404 Not Found`. Always enter **`http://localhost:11434`** (host + port only) for `OLLAMA`.
+> When you choose **`OLLAMA`** as the provider, Spring AI uses Ollama's native API (`/api/chat` and `/api/embed`), which supports native Ollama controls such as `think` toggling and model keep-alive. Enter **`http://localhost:11434`** (host + port only). A trailing `/`, `/v1` or `/api` is removed automatically. To use the OpenAI-compatible API of Ollama instead, select `OPENAI_COMPATIBLE` and keep `/v1`.
 
 ---
 
@@ -1094,7 +1109,7 @@ Multilingual **`bge-m3`** (`1024` dimensions) provides strong Persian + English 
    PGVECTOR_DIMENSIONS=1024
    ```
 
-> **URL rule for `OLLAMA`:** Provide **only `http://host:port`** (or `http://host.docker.internal:11434` when the app runs in Docker). Do **not** append `/v1`, `/api/embed`, or `/api/embeddings` — Spring AI appends `/api/embed` automatically.
+> **URL rule for `OLLAMA`:** Provide **only `http://host:port`** (or `http://host.docker.internal:11434` when the app runs in Docker). Spring AI appends `/api/embed` automatically. A trailing `/v1` or `/api` is removed, but longer paths such as `/api/embed` are not.
 
 Common Ollama embedding models and their exact dimensions:
 
@@ -1104,6 +1119,8 @@ Common Ollama embedding models and their exact dimensions:
 | `mxbai-embed-large` | `1024` | High quality (primarily English) |
 | `nomic-embed-text` | `768` | Fast, small memory footprint |
 | `all-minilm` | `384` | Ultra-lightweight CPU model |
+
+> **Input length:** A document section has 1800 to 2600 characters by default. Models with an input limit of 512 tokens, such as the `e5` family and `all-minilm`, refuse or silently shorten such sections. `mxbai-embed-large` also has this limit. Prefer a model with a longer input such as `bge-m3`, or lower `RAG_CHUNK_SIZE` and `RAG_CHUNK_MAX_SIZE` before indexing.
 
 ---
 
@@ -1142,8 +1159,25 @@ PGVECTOR_DIMENSIONS=1024
 
 *(If `AI_EMBEDDING_BASE_URL` or `AI_EMBEDDING_API_KEY` is left blank in `OPENAI_COMPATIBLE` mode, it falls back to `AI_BASE_URL` / `AI_API_KEY`.)*
 
-> **Important — Changing `PGVECTOR_DIMENSIONS` Later:**
-> `PGVECTOR_DIMENSIONS` must match the exact vector length produced by `AI_EMBEDDING_MODEL`. If the `vector_store` table was already created with a different dimension (e.g., `1024`) and you switch to a model with another dimension (e.g., `768`), run `DROP TABLE IF EXISTS vector_store;` once in PostgreSQL so Spring AI recreates the table with the new dimension on startup, then click **Re-index** on your documents in `/admin/documents`.
+#### Changing the embedding model
+
+Vectors of different models cannot be compared, even with the same width. After every change of the model, re-index all documents with **Re-index all** on `/admin/documents`.
+
+If the width changes too, the two vector columns must be changed by hand, because the migrations that created them do not run again:
+
+1. Create a backup and stop the application.
+2. Run this SQL with the new width. It removes all stored passages and vectors. The document files stay.
+   ```sql
+   BEGIN;
+   TRUNCATE vector_store;
+   ALTER TABLE vector_store ALTER COLUMN embedding TYPE vector(768);
+   UPDATE attachment_chunks SET embedding = NULL;
+   ALTER TABLE attachment_chunks ALTER COLUMN embedding TYPE vector(768);
+   COMMIT;
+   ```
+3. Set `AI_EMBEDDING_MODEL` and `PGVECTOR_DIMENSIONS`, start the application and re-index all documents. Until this is finished, the chatbots find only the documents that are already done.
+4. Send documents again that another system ingested with its own vectors. Existing private chat files stay searchable by words. Upload them again for semantic search.
+
 
 ---
 

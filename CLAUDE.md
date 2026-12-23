@@ -110,6 +110,11 @@ Store the full prefixed value in the `llmApiKey` field: e.g. `apikey 283de96a-..
 The OkHttp interceptor in `LlmService.buildOpenAiClient()` detects the prefix and sets the header correctly.
 Same logic applies to the embedding client in `AppConfig.embeddingModel()`.
 
+`LlmEndpoint.authorization` holds this rule for all clients. The global chat client is auto-configured by Spring AI, so `AppConfig.openAiHttpClient()` sets the header with an interceptor. `LlmEndpoint.ollamaBaseUrl` removes a trailing `/v1` or `/api`.
+
+### Model Options and Context Window
+`LlmService.contextTokensFor` uses `ChatBot.llmContextTokens` (Flyway V8) first, then `AI_CONTEXT_TOKENS` or `OLLAMA_CONTEXT_TOKENS`. Never cap it with the global value elsewhere. `LlmService.retryFor` decides whether a refused request is repeated once: with a smaller output limit, or without `think` for an Ollama model that does not support it.
+
 ### Bean Ambiguity (OpenAI vs Ollama)
 Ollama auto-configurations (both chat AND embedding) are excluded in `application.properties`:
 ```
@@ -260,11 +265,12 @@ src/test/java/com/hnp/privatechatbot/
 | `AI_CHAT_MODEL`        | *(none — must set)*                              | Chat model name as returned by the provider |
 | `AI_MAX_TOKENS`        | `3000`                                           | Max completion tokens per response |
 | `AI_TEMPERATURE`       | `0.2`                                            | Sampling temperature (0=deterministic, 1=creative) |
+| `AI_CONTEXT_TOKENS`    | `64000`                                          | Context window of the OpenAI-compatible chat models. Must not exceed the real limit. A chatbot can have its own value |
 | `AI_EMBEDDING_PROVIDER`| `OPENAI_COMPATIBLE`                              | Embedding backend: `OPENAI_COMPATIBLE` or `OLLAMA` |
 | `AI_EMBEDDING_BASE_URL`| *(falls back to `AI_BASE_URL` or `OLLAMA_BASE_URL`)* | Embedding API base URL. OpenAI-compatible must end with `/v1`. Ollama falls back to `OLLAMA_BASE_URL`. |
 | `AI_EMBEDDING_API_KEY` | *(falls back to `AI_API_KEY`)*                   | Embedding API key (OpenAI-compatible only). Same `apikey`/`Bearer` prefix rules. |
 | `AI_EMBEDDING_MODEL`   | `text-embedding-ada-002`                         | Embedding model name. For Ollama use e.g. `nomic-embed-text`. |
-| `PGVECTOR_DIMENSIONS`  | `1024`                                           | **Must match the output dimension of your embedding model.** Changing requires recreating `vector_store` table. |
+| `PGVECTOR_DIMENSIONS`  | `1024`                                           | **Must match the output dimension of your embedding model**, at most 2000 (HNSW limit). See "Changing the embedding model" in the README. |
 | `OLLAMA_BASE_URL`      | `http://localhost:11434`                         | Global Ollama base URL (per-chatbot URL overrides this) |
 | `OLLAMA_MODEL`         | `llama3`                                         | Default Ollama model |
 | `OLLAMA_CONTEXT_TOKENS` | `16384` | Context window sent to Ollama as `num_ctx`. Evidence, attachments and history are budgeted against it. `0` keeps the Ollama server setting |

@@ -533,7 +533,7 @@ public class ChatAttachmentService {
         if (ragText != null) {
             occupied += ragText.length();
         }
-        int window = modelTokens > 0 ? Math.min(contextTokens, modelTokens) : contextTokens;
+        int window = modelTokens > 0 ? modelTokens : contextTokens;
         PromptBudget.require(evidence, PromptBudget.room(window, occupied, promptChars));
     }
 

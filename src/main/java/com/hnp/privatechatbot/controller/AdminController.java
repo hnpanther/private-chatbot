@@ -443,6 +443,11 @@ public class AdminController {
         if (chatBot.getLlmMaxTokens() != null && chatBot.getLlmMaxTokens() <= 0) {
             chatBot.setLlmMaxTokens(null);
         }
+        // PromptBudget needs at least 8000 tokens for instructions, evidence and an answer.
+        if (chatBot.getLlmContextTokens() != null
+                && (chatBot.getLlmContextTokens() < 8_000 || chatBot.getLlmContextTokens() > 2_000_000)) {
+            throw new IllegalArgumentException("پنجرهٔ متن مدل باید بین ۸۰۰۰ تا ۲۰۰۰۰۰۰ توکن باشد");
+        }
         if (chatBot.getLlmTemperature() != null
                 && (!Double.isFinite(chatBot.getLlmTemperature())
                     || chatBot.getLlmTemperature() < 0.0 || chatBot.getLlmTemperature() > 2.0)) {

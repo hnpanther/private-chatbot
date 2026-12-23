@@ -72,7 +72,7 @@ public class AttachmentRetrievalService {
         if (ragText != null) {
             occupied += ragText.length();
         }
-        int window = modelTokens > 0 ? Math.min(contextTokens, modelTokens) : contextTokens;
+        int window = modelTokens > 0 ? modelTokens : contextTokens;
         return PromptBudget.room(window, occupied, promptChars);
     }
 

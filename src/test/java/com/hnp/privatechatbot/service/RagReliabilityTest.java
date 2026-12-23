@@ -158,6 +158,14 @@ class RagReliabilityTest {
         ChatBot bot = bot(ChatBot.LlmProvider.OLLAMA);
         assertThat(llm.contextTokensFor(bot)).isEqualTo(8_500);
         assertThat(llm.contextTokensFor(bot(ChatBot.LlmProvider.GLOBAL))).isEqualTo(64_000);
+        // The chatbot's own window wins in both directions, for every provider.
+        for (var provider : ChatBot.LlmProvider.values()) {
+            for (int own : new int[] {8_192, 128_000}) {
+                ChatBot custom = bot(provider);
+                custom.setLlmContextTokens(own);
+                assertThat(llm.contextTokensFor(custom)).isEqualTo(own);
+            }
+        }
 
         List<ChatMessage> history = new ArrayList<>();
         for (int i = 0; i < 10; i++) {

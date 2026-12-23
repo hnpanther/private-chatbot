@@ -220,6 +220,24 @@ class AdminControllerTest {
 
     @Test
     @WithMockUser(roles = "ADMIN")
+    void contextWindowIsSavedAndChecked() throws Exception {
+        Department dept = new Department();
+        dept.setId(1L);
+        when(adminService.getAllDepartments()).thenReturn(List.of(dept));
+        when(adminService.saveChatBot(any())).thenAnswer(call -> call.getArgument(0));
+        for (String tokens : List.of("32768", "", "4096")) {
+            mockMvc.perform(post("/admin/chatbots/save").with(csrf()).param("name", "Bot").param("departmentId", "1")
+                    .param("llmProvider", "OLLAMA").param("llmContextTokens", tokens)).andExpect(status().is3xxRedirection());
+        }
+        var saved = org.mockito.ArgumentCaptor.forClass(ChatBot.class);
+        // 4096 is refused, because instructions, evidence and an answer do not fit.
+        org.mockito.Mockito.verify(adminService, org.mockito.Mockito.times(2)).saveChatBot(saved.capture());
+        org.assertj.core.api.Assertions.assertThat(saved.getAllValues()).extracting(ChatBot::getLlmContextTokens)
+                .containsExactly(32_768, null);
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
     void toggleChatBot_admin_redirectsToChatbots() throws Exception {
         mockMvc.perform(post("/admin/chatbots/10/toggle").with(csrf()))
                 .andExpect(status().is3xxRedirection())

@@ -142,6 +142,7 @@
                                             th:data-llmbaseurl="${b.llmBaseUrl}"
                                             th:data-llmmodel="${b.llmModel}"
                                             th:data-llmmaxtokens="${b.llmMaxTokens}"
+                                            th:data-llmcontexttokens="${b.llmContextTokens}"
                                             th:data-llmtemperature="${b.llmTemperature}"
                                             th:data-llmtopp="${b.llmTopP}"
                                             th:data-llmfreqpenalty="${b.llmFrequencyPenalty}"
@@ -265,6 +266,7 @@
                         <label class="pcb-label" for="botLlmBaseUrl">آدرس سرویس (Base URL)</label>
                         <input type="text" class="pcb-input mono" dir="ltr" name="llmBaseUrl" id="botLlmBaseUrl"
                                placeholder="http://localhost:11434  یا  http://localhost:8000/v1">
+                        <span class="pcb-hint">آدرس سرویس سازگار با OpenAI باید به <code>/v1</code> ختم شود. برای Ollama فقط آدرس و پورت کافی است.</span>
                     </div>
                     <div class="form-grid-2">
                         <div class="pcb-field" id="llmApiKeyGroup" style="margin-bottom:0;">
@@ -301,7 +303,7 @@
                                    placeholder="مثلاً 0.9 یا 0.95">
                         </div>
                     </div>
-                    <div class="form-grid-2" id="llmPenaltyFields">
+                    <div class="form-grid-2">
                         <div class="pcb-field">
                             <label class="pcb-label" for="botLlmFreqPenalty">جریمه تکرار (Frequency Penalty: -2 تا 2)</label>
                             <input type="number" min="-2" max="2" step="0.1" class="pcb-input mono" dir="ltr"
@@ -314,6 +316,12 @@
                                    name="llmPresencePenalty" id="botLlmPresPenalty"
                                    placeholder="مثلاً 0.0">
                         </div>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="botLlmContextTokens">پنجرهٔ متن مدل به توکن (Context Window — اختیاری)</label>
+                        <input type="number" min="8000" max="2000000" step="1" class="pcb-input mono" dir="ltr"
+                               name="llmContextTokens" id="botLlmContextTokens" placeholder="مثلاً 32768 (خالی = تنظیم سراسری)">
+                        <span class="pcb-hint">برابر ظرفیت واقعی مدل بگذارید (مثلاً <code>max_model_len</code> در vLLM). اسناد، فایل‌ها و سابقهٔ گفتگو با این عدد تنظیم می‌شوند و عدد بزرگ‌تر از ظرفیت مدل باعث خطا می‌شود. در Ollama عدد بزرگ‌تر حافظهٔ گرافیکی بیشتری می‌خواهد.</span>
                     </div>
                     <div class="pcb-field" style="margin-bottom:0;">
                         <label class="pcb-label" for="botLlmMaxTokens">حداکثر توکن خروجی پاسخ (Max Tokens — اختیاری)</label>

@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.config;
 
+import com.hnp.privatechatbot.util.LlmEndpoint;
 import com.openai.client.OpenAIClientImpl;
 import com.openai.core.ClientOptions;
 import jakarta.annotation.PostConstruct;
@@ -108,10 +109,13 @@ public class AppConfig {
                 .read(generation).write(generation).request(generation).build();
     }
 
-    /** Apply the same timeout policy to Spring AI's auto-configured client. */
+    /** Apply the same timeouts and Authorization scheme to Spring AI's auto-configured global chat client. */
     @Bean
-    public OpenAiHttpClientBuilderCustomizer openAiHttpTimeouts() {
-        return builder -> builder.timeout(openAiTimeout(llmConnectTimeoutSeconds, llmReadTimeoutSeconds));
+    public OpenAiHttpClientBuilderCustomizer openAiHttpClient() {
+        String header = LlmEndpoint.authorization(globalApiKey).header();
+        return builder -> builder.timeout(openAiTimeout(llmConnectTimeoutSeconds, llmReadTimeoutSeconds))
+                // The SDK always adds "Bearer", also in front of a key that already has a scheme.
+                .interceptor(chain -> chain.proceed(chain.request().newBuilder().header("Authorization", header).build()));
     }
 
     @PostConstruct
@@ -200,24 +204,13 @@ public class AppConfig {
         String baseUrl   = nonBlank(embeddingBaseUrl, globalBaseUrl);
         String storedKey = nonBlank(embeddingApiKey,  globalApiKey);
 
-        final String authHeaderValue;
-        final String bareKey;
-        if (storedKey.startsWith("apikey ")) {
-            authHeaderValue = storedKey;
-            bareKey = storedKey.substring("apikey ".length()).trim();
-        } else if (storedKey.startsWith("Bearer ")) {
-            authHeaderValue = storedKey;
-            bareKey = storedKey.substring("Bearer ".length()).trim();
-        } else {
-            authHeaderValue = "Bearer " + storedKey;
-            bareKey = storedKey;
-        }
+        LlmEndpoint.Authorization auth = LlmEndpoint.authorization(storedKey);
 
         SpringAiOpenAiHttpClient httpClient = SpringAiOpenAiHttpClient.builder()
                 .timeout(openAiTimeout(llmConnectTimeoutSeconds, llmReadTimeoutSeconds))
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
-                            .header("Authorization", authHeaderValue)
+                            .header("Authorization", auth.header())
                             .build();
                     return chain.proceed(req);
                 })
@@ -226,7 +219,7 @@ public class AppConfig {
         ClientOptions clientOptions = ClientOptions.builder()
                 .httpClient(httpClient)
                 .baseUrl(baseUrl)
-                .apiKey(bareKey)
+                .apiKey(auth.key())
                 .build();
 
         OpenAIClientImpl impl = new OpenAIClientImpl(clientOptions);
@@ -243,7 +236,7 @@ public class AppConfig {
 
     // AI_EMBEDDING_BASE_URL falls back to OLLAMA_BASE_URL; model comes from AI_EMBEDDING_MODEL
     private EmbeddingModel buildOllamaEmbeddingModel() {
-        String baseUrl = nonBlank(embeddingBaseUrl, globalOllamaBaseUrl);
+        String baseUrl = LlmEndpoint.ollamaBaseUrl(nonBlank(embeddingBaseUrl, globalOllamaBaseUrl));
 
         HttpClient jdkHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(llmConnectTimeoutSeconds))

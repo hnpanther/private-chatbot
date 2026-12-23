@@ -2,6 +2,7 @@ package com.hnp.privatechatbot.service;
 
 import com.hnp.privatechatbot.config.AppConfig;
 import com.hnp.privatechatbot.util.AnswerText;
+import com.hnp.privatechatbot.util.LlmEndpoint;
 import com.hnp.privatechatbot.repository.RagTextRepository;
 import com.hnp.privatechatbot.repository.ScopedVectorSearch;
 import com.hnp.privatechatbot.dto.RagCitationDto;
@@ -287,6 +288,9 @@ public class LlmService {
     /** Lazily-built, thread-safe cache of dedicated ChatClient instances keyed by chatbot ID. */
     private final ConcurrentHashMap<Long, ChatClient> clientCache = new ConcurrentHashMap<>();
 
+    /** Chatbots whose Ollama model refused the thinking option. Cleared together with the client cache. */
+    private final Set<Long> withoutThinkingOption = ConcurrentHashMap.newKeySet();
+
     /**
      * Primary Spring constructor. {@link VectorStore} is wired optionally via {@link #setVectorStore}
      * so H2 test contexts that exclude {@code PgVectorStoreAutoConfiguration} start cleanly.
@@ -356,22 +360,7 @@ public class LlmService {
         ChatClient client = resolveChatClient(chatBot);
 
         try {
-            String response;
-            try {
-                response = request(client, chatBot, messages, allowThinking, null)
-                        .call()
-                        .content();
-            } catch (RuntimeException first) {
-                ContextWindow.Fit fit = ContextWindow.fit(first);
-                if (fit == null) {
-                    throw first;
-                }
-                log.warn("LLM context is {} tokens and this prompt uses about {}. Retrying with at most {} output tokens. chatbotId={}",
-                        fit.contextTokens(), fit.inputTokens(), fit.maxOutputTokens(), chatBot.getId());
-                response = request(client, chatBot, messages, allowThinking, fit.maxOutputTokens())
-                        .call()
-                        .content();
-            }
+            String response = call(client, chatBot, messages, allowThinking);
             String safeResponse = AnswerText.clean(response).strip();
             if (rag != null && rag.appendix() != null && !safeResponse.isEmpty()) safeResponse += rag.appendix();
             log.debug("LLM response received: chatbotId={}, responseLength={}", chatBot.getId(), safeResponse.length());
@@ -423,17 +412,41 @@ public class LlmService {
                 rag != null ? rag.citations().size() : 0);
 
         var first = request(client, chatBot, messages, allowThinking, null).stream().chatResponse();
-        var fitted = first.onErrorResume(error -> {
-            ContextWindow.Fit fit = ContextWindow.fit(error);
-            if (fit == null) {
-                return Flux.error(error);
-            }
-            log.warn("LLM context is {} tokens and this prompt uses about {}. Retrying with at most {} output tokens. chatbotId={}",
-                    fit.contextTokens(), fit.inputTokens(), fit.maxOutputTokens(), chatBot.getId());
-            return request(client, chatBot, messages, allowThinking, fit.maxOutputTokens()).stream().chatResponse();
+        var adjusted = first.onErrorResume(error -> {
+            Retry retry = retryFor(chatBot, error);
+            return retry == null ? Flux.error(error)
+                    : request(client, chatBot, messages, allowThinking, retry.maxOutputTokens()).stream().chatResponse();
         });
-        Flux<String> text = AnswerText.visible(ChatStream.text(fitted, chatBot.getId()));
+        Flux<String> text = AnswerText.visible(ChatStream.text(adjusted, chatBot.getId()));
         return rag == null || rag.appendix() == null ? text : withAppendix(text, rag.appendix());
+    }
+
+    /** One blocking request, repeated once when the server refuses an option that can be changed. */
+    private String call(ChatClient client, ChatBot chatBot, List<Message> messages, boolean thinking) {
+        try {
+            return request(client, chatBot, messages, thinking, null).call().content();
+        } catch (RuntimeException first) {
+            Retry retry = retryFor(chatBot, first);
+            if (retry == null) throw first;
+            return request(client, chatBot, messages, thinking, retry.maxOutputTokens()).call().content();
+        }
+    }
+
+    /** What the second attempt changes. {@code null} keeps the configured output limit. */
+    private record Retry(Integer maxOutputTokens) {}
+
+    /** Decides whether a refused request can succeed with other options, or returns null. */
+    private Retry retryFor(ChatBot chatBot, Throwable error) {
+        if (chatBot.getLlmProvider() == ChatBot.LlmProvider.OLLAMA && ContextWindow.refusesThinking(error)) {
+            log.warn("The Ollama model has no thinking mode. Repeating without the option. chatbotId={}", chatBot.getId());
+            withoutThinkingOption.add(chatBot.getId());
+            return new Retry(null);
+        }
+        ContextWindow.Fit fit = ContextWindow.fit(error);
+        if (fit == null) return null;
+        log.warn("LLM context is {} tokens and this prompt uses about {}. Retrying with at most {} output tokens. chatbotId={}",
+                fit.contextTokens(), fit.inputTokens(), fit.maxOutputTokens(), chatBot.getId());
+        return new Retry(fit.maxOutputTokens());
     }
 
     /** An empty reply stays empty, because {@link ChatStream#recover} must still see it and try again. */
@@ -452,7 +465,7 @@ public class LlmService {
      */
     public String ask(ChatBot chatBot, String instructions, String question) {
         List<Message> messages = List.of(new SystemMessage(instructions), new UserMessage(question));
-        return AnswerText.clean(request(resolveChatClient(chatBot), chatBot, messages, false, null).call().content()).strip();
+        return AnswerText.clean(call(resolveChatClient(chatBot), chatBot, messages, false)).strip();
     }
 
     /**
@@ -491,10 +504,18 @@ public class LlmService {
         return retrieveRagResult(chatBot, history, ragQuery, userMessage);
     }
 
-    /** Model window for this chatbot. Attachments and evidence must use the same limit. */
+    /**
+     * Model window for this chatbot. Attachments and evidence must use the same limit.
+     * A value set on the chatbot wins over the global settings.
+     */
     public int contextTokensFor(ChatBot chatBot) {
+        if (hasOwnContextTokens(chatBot)) return chatBot.getLlmContextTokens();
         boolean ollama = chatBot != null && chatBot.getLlmProvider() == ChatBot.LlmProvider.OLLAMA;
         return ollama && ollamaContextTokens > 0 ? Math.min(contextTokens, ollamaContextTokens) : contextTokens;
+    }
+
+    private static boolean hasOwnContextTokens(ChatBot chatBot) {
+        return chatBot != null && chatBot.getLlmContextTokens() != null && chatBot.getLlmContextTokens() > 0;
     }
 
     /**
@@ -503,6 +524,7 @@ public class LlmService {
     public void evictCache(Long chatBotId) {
         if (chatBotId != null) {
             clientCache.remove(chatBotId);
+            withoutThinkingOption.remove(chatBotId);
             log.debug("LLM client cache evicted for chatbot id={}", chatBotId);
         }
     }
@@ -540,24 +562,13 @@ public class LlmService {
         log.debug("Building OpenAI-compatible client: chatbotId={}, baseUrl={}, model={}",
                 chatBot.getId(), baseUrl, model);
 
-        final String authHeaderValue;
-        final String bareKey;
-        if (storedKey.startsWith("apikey ")) {
-            authHeaderValue = storedKey;
-            bareKey = storedKey.substring("apikey ".length()).trim();
-        } else if (storedKey.startsWith("Bearer ")) {
-            authHeaderValue = storedKey;
-            bareKey = storedKey.substring("Bearer ".length()).trim();
-        } else {
-            authHeaderValue = "Bearer " + storedKey;
-            bareKey = storedKey;
-        }
+        LlmEndpoint.Authorization auth = LlmEndpoint.authorization(storedKey);
 
         SpringAiOpenAiHttpClient springHttpClient = SpringAiOpenAiHttpClient.builder()
                 .timeout(AppConfig.openAiTimeout(connectTimeoutSeconds, readTimeoutSeconds))
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
-                            .header("Authorization", authHeaderValue)
+                            .header("Authorization", auth.header())
                             .build();
                     return chain.proceed(req);
                 })
@@ -566,7 +577,7 @@ public class LlmService {
         ClientOptions clientOptions = ClientOptions.builder()
                 .httpClient(springHttpClient)
                 .baseUrl(baseUrl)
-                .apiKey(bareKey)
+                .apiKey(auth.key())
                 .build();
 
         OpenAIClientImpl openAiClientImpl = new OpenAIClientImpl(clientOptions);
@@ -591,7 +602,7 @@ public class LlmService {
      * synchronous calls and streaming connections honor the configured timeouts.
      */
     private ChatClient buildOllamaClient(ChatBot chatBot) {
-        String baseUrl = nonBlank(chatBot.getLlmBaseUrl(), globalOllamaBaseUrl);
+        String baseUrl = LlmEndpoint.ollamaBaseUrl(nonBlank(chatBot.getLlmBaseUrl(), globalOllamaBaseUrl));
         String model   = nonBlank(chatBot.getLlmModel(),   globalOllamaModel);
 
         log.debug("Building Ollama client: chatbotId={}, baseUrl={}, model={}, readTimeout={}s",
@@ -1218,12 +1229,13 @@ public class LlmService {
         if (bot.getLlmProvider() == ChatBot.LlmProvider.OLLAMA) {
             String name = model != null ? model.toLowerCase(java.util.Locale.ROOT) : "";
             boolean qwen = name.contains("qwen3") && !name.contains("-thinking") && !name.contains("-instruct");
-            boolean reasoningToggle = qwen || name.contains("deepseek-r1");
-            if (!reasoningToggle && maxOutputTokens == null && !hasCustomTuning && ollamaContextTokens <= 0) {
+            boolean reasoningToggle = (qwen || name.contains("deepseek-r1")) && !withoutThinkingOption.contains(bot.getId());
+            boolean sendWindow = ollamaContextTokens > 0 || hasOwnContextTokens(bot);
+            if (!reasoningToggle && maxOutputTokens == null && !hasCustomTuning && !sendWindow) {
                 return spec;
             }
             var options = OllamaChatOptions.builder();
-            if (ollamaContextTokens > 0) options.numCtx(contextTokensFor(bot));
+            if (sendWindow) options.numCtx(contextTokensFor(bot));
             if (reasoningToggle) {
                 if (thinking) options.enableThinking();
                 else options.disableThinking();
@@ -1302,6 +1314,12 @@ public class LlmService {
         }
         if (bot.getLlmTopP() != null) {
             builder.topP(bot.getLlmTopP());
+        }
+        if (bot.getLlmFrequencyPenalty() != null) {
+            builder.frequencyPenalty(bot.getLlmFrequencyPenalty());
+        }
+        if (bot.getLlmPresencePenalty() != null) {
+            builder.presencePenalty(bot.getLlmPresencePenalty());
         }
     }
 

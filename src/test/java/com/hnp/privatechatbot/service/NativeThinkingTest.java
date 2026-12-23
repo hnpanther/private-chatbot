@@ -23,6 +23,8 @@ class NativeThinkingTest {
     private final LinkedBlockingQueue<JsonNode> requests = new LinkedBlockingQueue<>();
     private final LlmService service = new LlmService(null, null);
     private final ChatBot bot = new ChatBot();
+    private final LinkedBlockingQueue<String> paths = new LinkedBlockingQueue<>();
+    private volatile boolean refuseThinking;
     private HttpServer server;
 
     @BeforeEach
@@ -32,6 +34,14 @@ class NativeThinkingTest {
             try (exchange) {
                 JsonNode request = json.readTree(exchange.getRequestBody());
                 requests.add(request);
+                paths.add(exchange.getRequestURI().getPath());
+                if (refuseThinking && request.path("think").asBoolean()) {
+                    byte[] refusal = "{\"error\":\"\\\"qwen3\\\" does not support thinking\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(400, refusal.length);
+                    exchange.getResponseBody().write(refusal);
+                    return;
+                }
                 boolean stream = request.path("stream").asBoolean();
                 boolean ollama = exchange.getRequestURI().getPath().equals("/api/chat");
                 String message = "{\"role\":\"assistant\",\"content\":\"ok\"}";
@@ -101,6 +111,44 @@ class NativeThinkingTest {
         assertThat(first.at("/options/num_ctx").asInt()).isEqualTo(16_384);
         assertThat(first.path("think")).isEqualTo(json.valueToTree(true));
         assertThat(send(true, false).path("think")).isEqualTo(json.valueToTree(false));
+    }
+
+    /** The first refusal is repeated without the option, and later turns do not ask again. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void ollamaModelWithoutThinkingStillAnswers(boolean stream) {
+        bot.setLlmProvider(ChatBot.LlmProvider.OLLAMA);
+        refuseThinking = true;
+        assertThat(send(stream, true).path("think").asBoolean()).isTrue();
+        assertThat(requests.remove().has("think")).isFalse();
+        assertThat(send(stream, true).has("think")).isFalse();
+        assertThat(requests).isEmpty();
+        // Saving the chatbot may select another model, so the option is tried again.
+        service.evictCache(bot.getId());
+        assertThat(send(stream, true).path("think").asBoolean()).isTrue();
+    }
+
+    @Test
+    void ollamaReceivesPenaltiesOwnWindowAndACorrectPath() {
+        bot.setLlmProvider(ChatBot.LlmProvider.OLLAMA);
+        bot.setLlmFrequencyPenalty(0.5);
+        bot.setLlmPresencePenalty(0.4);
+        bot.setLlmContextTokens(32_768);
+        String address = bot.getLlmBaseUrl();
+        for (String suffix : List.of("", "/", "/v1", "/v1/", "/api")) {
+            bot.setLlmBaseUrl(address + suffix);
+            service.evictCache(bot.getId());
+            JsonNode options = send(false, false).path("options");
+            assertThat(paths.remove()).as(suffix).isEqualTo("/api/chat");
+            assertThat(options.path("num_ctx").asInt()).isEqualTo(32_768);
+            assertThat(options.path("frequency_penalty").asDouble()).isEqualTo(0.5);
+            assertThat(options.path("presence_penalty").asDouble()).isEqualTo(0.4);
+        }
+        // The chatbot's own value is also sent when the global value is left to the server.
+        ReflectionTestUtils.setField(service, "ollamaContextTokens", 0);
+        assertThat(send(true, false).at("/options/num_ctx").asInt()).isEqualTo(32_768);
+        bot.setLlmContextTokens(null);
+        assertThat(send(true, false).path("options").has("num_ctx")).isFalse();
     }
 
     @Test
