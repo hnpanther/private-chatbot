@@ -94,6 +94,11 @@ public class DocumentCatalogService {
         return repository.all().stream().collect(Collectors.toMap(CatalogEntry::id, Function.identity()));
     }
 
+    /** The same projection for one page of the document list. */
+    public Map<Long,CatalogEntry> entries(java.util.Collection<Long> ids) {
+        return repository.forDocuments(ids).stream().collect(Collectors.toMap(CatalogEntry::id, Function.identity()));
+    }
+
     /** A human correction takes precedence over subsequent extraction and reindexing. */
     public void verify(long id, String type, String number, String title, String subject, String revision,
                        String location, String summary, String keywords, String attributes) {

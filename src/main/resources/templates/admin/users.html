@@ -43,13 +43,17 @@
 
         <div class="pcb-card">
             <div class="pcb-card-header">
-                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
-                    <i class="bi bi-search"></i>
-                    <input type="text" id="userSearchInput" class="pcb-input"
-                           placeholder="جستجوی نام کاربری، نام کامل، ایمیل، نقش یا واحد...">
-                </div>
+                <form method="get" id="listFilter" th:action="@{/admin/users}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${users}, 'نام، نام کاربری، ایمیل، گروه یا واحد...')}"></th:block>
+                    <select name="state" class="pcb-select" aria-label="وضعیت" data-change="submitListFilter">
+                        <option value="" th:selected="${state == ''}">همهٔ کاربران</option>
+                        <option value="active" th:selected="${state == 'active'}">فعال</option>
+                        <option value="disabled" th:selected="${state == 'disabled'}">غیرفعال</option>
+                    </select>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
                 <span style="font-size:0.82rem;color:var(--text-muted);">
-                    تعداد کل: <strong th:text="${users != null ? users.size() : 0}">0</strong> کاربر
+                    تعداد کل: <strong th:text="${users.total}">0</strong> کاربر
                 </span>
             </div>
 
@@ -69,8 +73,8 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="u, stat : ${users}">
-                            <td th:text="${stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
+                        <tr th:each="u, stat : ${users.rows}">
+                            <td th:text="${users.offset + stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
                             <td>
                                 <div class="mono" style="font-weight:700;" dir="ltr" th:text="${u.username}"></div>
                                 <div class="mono" style="font-size:0.74rem;color:var(--text-muted);" dir="ltr"
@@ -156,15 +160,16 @@
                                 </div>
                             </td>
                         </tr>
-                        <tr th:if="${users.isEmpty()}" data-empty-row>
+                        <tr th:if="${users.rows.isEmpty()}" data-empty-row>
                             <td colspan="9" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
                                 <i class="bi bi-people" style="font-size:2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
-                                هیچ کاربری ثبت نشده است
+                                <span th:text="${users.query.isEmpty() and state.isEmpty() ? 'هیچ کاربری ثبت نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <th:block th:replace="~{fragments/pager :: pages(${users})}"></th:block>
         </div>
     </main>
 </div>

@@ -1,8 +1,10 @@
 package com.hnp.privatechatbot.controller;
 
+import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.KnowledgeDocument;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.DocumentFilters;
 import com.hnp.privatechatbot.service.AdminService;
 import com.hnp.privatechatbot.service.DocumentCatalogService;
 import com.hnp.privatechatbot.service.KnowledgeDocumentService;
@@ -45,11 +47,15 @@ public class DocumentAdminController {
 
     /** Renders the RAG Knowledge Base management page with multi-file upload and per-chatbot scoping. */
     @GetMapping
-    public String documentsPage(Authentication authentication, Model model) {
+    public String documentsPage(@RequestParam(defaultValue = "") String q,
+                                @RequestParam(required = false) Long botId,
+                                @RequestParam(defaultValue = "ALL") DocumentFilters.State state,
+                                @RequestParam(defaultValue = "0") int page,
+                                Authentication authentication, Model model) {
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
 
-        List<KnowledgeDocument> docs = documentService.listDocumentsForUser(actor, fullAdmin);
+        var docs = documentService.searchDocuments(actor, fullAdmin, q, botId, state, page);
         List<ChatBot> bots;
         if (fullAdmin) {
             bots = adminService.getAllChatBots();
@@ -72,42 +78,37 @@ public class DocumentAdminController {
             }
         }
 
-        long indexedCount = docs.stream()
-                .filter(d -> d.getStatus() == KnowledgeDocument.Status.INDEXED)
-                .count();
-        var jobs = documentService.jobViews(docs);
         model.addAttribute("maxFileBytes", maxFileSize.toBytes());
-        model.addAttribute("jobs",jobs);
-        long activeQueueCount = jobs.values().stream()
-                .filter(j -> j.state().equals("RUNNING") || j.state().equals("QUEUED")).count();
-        long failedCount = docs.stream().filter(doc -> jobs.containsKey(doc.getId())
-                ? jobs.get(doc.getId()).state().equals("FAILED") : doc.getStatus()==KnowledgeDocument.Status.FAILED).count();
+        model.addAttribute("jobs", documentService.jobViews(docs.rows()));
 
         if (canEditCatalog(authentication)) {
-            model.addAttribute("catalogEntries", catalog.entries());
+            model.addAttribute("catalogEntries", catalog.entries(
+                    docs.rows().stream().map(KnowledgeDocument::getId).toList()));
             model.addAttribute("catalogTypes", catalog.types());
         }
         model.addAttribute("documents", docs);
         model.addAttribute("chatbots", bots);
         model.addAttribute("isFullAdmin", fullAdmin);
-        model.addAttribute("indexedCount", indexedCount);
-        model.addAttribute("activeQueueCount", activeQueueCount);
-        model.addAttribute("failedCount", failedCount);
+        model.addAttribute("counts", documentService.countDocuments(actor, fullAdmin));
+        model.addAttribute("botId", botId);
+        model.addAttribute("state", state.name());
         return "admin/documents";
     }
 
     /**
      * Lightweight JSON polling endpoint consumed by the Knowledge Base page while background
-     * Apache Tika extraction or vector embedding jobs are in progress.
+     * Apache Tika extraction or vector embedding jobs are in progress. The totals cover every document of
+     * the caller, and the rows only the documents shown on the page.
      */
     @GetMapping("/status")
     @ResponseBody
-    public List<Map<String, Object>> documentStatuses(Authentication authentication) {
+    public Map<String, Object> documentStatuses(@RequestParam(defaultValue = "") List<Long> ids,
+                                                Authentication authentication) {
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
-        var docs = documentService.listDocumentsForUser(actor, fullAdmin);
+        var docs = documentService.findDocuments(actor, fullAdmin, ids.stream().limit(PageView.SIZE).toList());
         var jobs = documentService.jobViews(docs);
-        return docs.stream()
+        List<Map<String, Object>> rows = docs.stream()
                 .map(d -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("id", d.getId());
@@ -120,6 +121,7 @@ public class DocumentAdminController {
                     return m;
                 })
                 .toList();
+        return Map.of("counts", documentService.countDocuments(actor, fullAdmin), "documents", rows);
     }
 
     /** Uploads one or multiple files to local {@code data/} storage and queues RAG indexing. */

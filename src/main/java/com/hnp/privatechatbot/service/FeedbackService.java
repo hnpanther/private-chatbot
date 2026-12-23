@@ -90,20 +90,19 @@ public class FeedbackService {
     /**
      * Lists ratings for review.
      *
+     * @param q        text to find in the question, answer, notes or user
      * @param helpful  only this rating, or null for both
      * @param reviewed only this state, or null for both
      */
     @Transactional(readOnly = true)
-    public Queue queue(Boolean helpful, Boolean reviewed, Long chatbotId, int page) {
-        List<Boolean> ratings = helpful == null ? List.of(true, false) : List.of(helpful);
-        List<Boolean> states = reviewed == null ? List.of(true, false) : List.of(reviewed);
-        long botId = chatbotId == null ? 0 : chatbotId;
+    public Queue queue(String q, Boolean helpful, Boolean reviewed, Long chatbotId, int page) {
         int current = Math.max(page, 0);
-        Page<MessageFeedback> rows = feedbackRepository.findQueue(ratings, states, botId, PageRequest.of(current, PAGE_SIZE));
+        Page<MessageFeedback> rows = feedbackRepository.searchQueue(q, helpful, reviewed, chatbotId,
+                PageRequest.of(current, PAGE_SIZE));
         // Reviewing the last item of the last page would otherwise leave an empty page.
         if (rows.getTotalPages() > 0 && current >= rows.getTotalPages()) {
             current = rows.getTotalPages() - 1;
-            rows = feedbackRepository.findQueue(ratings, states, botId, PageRequest.of(current, PAGE_SIZE));
+            rows = feedbackRepository.searchQueue(q, helpful, reviewed, chatbotId, PageRequest.of(current, PAGE_SIZE));
         }
         return new Queue(rows.getContent().stream().map(this::toItem).toList(),
                 rows.getTotalElements(), current, rows.getTotalPages(),

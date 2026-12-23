@@ -1,6 +1,7 @@
 package com.hnp.privatechatbot.controller;
 
 import com.hnp.privatechatbot.service.ApiKeyService;
+import com.hnp.privatechatbot.dto.PageView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -26,8 +27,12 @@ public class ApiKeyAdminController {
     private final ApiKeyService apiKeyService;
 
     @GetMapping
-    public String apiKeysPage(Model model) {
-        model.addAttribute("apiKeys", apiKeyService.findAll());
+    public String apiKeysPage(@RequestParam(defaultValue = "") String q,
+                              @RequestParam(defaultValue = "0") int page,
+                              Model model) {
+        model.addAttribute("apiKeys", PageView.of(apiKeyService.findAll(), q, page, key -> String.join(" ",
+                String.valueOf(key.getTitle()), String.valueOf(key.getDescription()), key.getKeyId(),
+                String.valueOf(key.getCreatedBy()))));
         model.addAttribute("now", LocalDateTime.now());
         return "admin/api-keys";
     }

@@ -100,10 +100,6 @@ function editBot(btn) {
     window.PcbUI.openDialog('botModal');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    window.PcbUI.bindTableSearch('botTableSearchInput', 'chatbotsTable');
-});
-
 window.PcbUI.actions({
     openNewBotModal,
     editBot,

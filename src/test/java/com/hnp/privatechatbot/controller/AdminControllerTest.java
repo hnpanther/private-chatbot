@@ -83,7 +83,7 @@ class AdminControllerTest {
     @Test
     @WithMockUser(roles = "ADMIN")
     void getUsers_admin_returns200WithModel() throws Exception {
-        when(userService.findAll()).thenReturn(List.of());
+        when(userService.search("", null, 0)).thenReturn(com.hnp.privatechatbot.dto.PageView.of(List.of(), "", 0, u -> ""));
         when(roleRepository.findAll()).thenReturn(List.of());
         when(adminService.getAllDepartments()).thenReturn(List.of());
 
@@ -134,6 +134,19 @@ class AdminControllerTest {
     void toggleUser_admin_redirectsToUsers() throws Exception {
         mockMvc.perform(post("/admin/users/1/toggle").with(csrf()))
                 .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/admin/users"));
+    }
+
+    /** The list state is copied by name only, so a form cannot add other parameters or another target. */
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void rowActionReturnsToTheSameSearchAndPage() throws Exception {
+        mockMvc.perform(post("/admin/users/1/toggle").with(csrf())
+                        .param("listState", "?q=%D8%B9%D9%84%DB%8C+a%26b&page=2&state=active&evil=1"))
+                .andExpect(redirectedUrl("/admin/users?page=2&q=%D8%B9%D9%84%DB%8C%20a%26b&state=active"));
+        mockMvc.perform(post("/admin/users/1/toggle").with(csrf()).param("listState", "https://example.com/?q=1"))
+                .andExpect(redirectedUrl("/admin/users"));
+        mockMvc.perform(post("/admin/users/1/toggle").with(csrf()).param("listState", "?q=%zz"))
                 .andExpect(redirectedUrl("/admin/users"));
     }
 

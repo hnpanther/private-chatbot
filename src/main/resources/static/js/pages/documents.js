@@ -100,6 +100,11 @@ async function sendUploadFile(form, item) {
     }
 }
 
+/** New documents are on the first page, which an active search or a later page would hide. */
+function showNewDocuments() {
+    window.location.assign(window.location.pathname);
+}
+
 /** Uploads one file at a time. Finished files leave the list, failed ones stay for another attempt. */
 async function startUpload(event) {
     event.preventDefault();
@@ -125,7 +130,7 @@ async function startUpload(event) {
     window.removeEventListener('beforeunload', warn);
     const added = pending.filter(item => item.done).length;
     uploadFiles = uploadFiles.filter(item => !item.done);
-    if (!uploadFiles.length) return window.location.reload();
+    if (!uploadFiles.length) return showNewDocuments();
     renderUploadFiles(n(added) + ' فایل ثبت شد و ' + n(uploadFiles.length) + ' فایل باقی ماند');
     reloadAfterUpload = reloadAfterUpload || added > 0;
 }
@@ -201,20 +206,18 @@ function paintJob(panel, job) {
     }
 }
 
-/** Polls GET /admin/documents/status while any background ingestion job is active. */
+/**
+ * Polls GET /admin/documents/status while any background job is active, including jobs of documents on
+ * other pages. The totals cover all documents and the rows only those on this page.
+ */
 async function pollIngestionStatuses() {
-    if (!document.querySelector('[data-active-job]')) return;
+    const ids = Array.from(document.querySelectorAll('[data-doc-row]'), row => row.dataset.docRow);
     try {
-        const res = await fetch(contextPath + 'admin/documents/status');
+        const res = await fetch(contextPath + 'admin/documents/status?ids=' + ids.join(','));
         if (!res.ok) throw new Error('Status unavailable');
-        const list = await res.json();
-        let indexed = 0, active = 0, failed = 0;
+        const {counts, documents} = await res.json();
 
-        list.forEach(item => {
-            if (item.status === 'INDEXED') indexed++;
-            if (item.job?.state === 'FAILED' || (!item.job && item.status === 'FAILED')) failed++;
-            if (['QUEUED','RUNNING'].includes(item.job?.state)) active++;
-
+        documents.forEach(item => {
             const statusCell = document.querySelector(`[data-doc-status-cell="${item.id}"]`);
             if (statusCell) statusCell.innerHTML = !item.job || item.status === 'INDEXED' ? renderStatusBadge(item.status) : '';
             const panel = document.querySelector('[data-job="' + item.id + '"]');
@@ -241,22 +244,21 @@ async function pollIngestionStatuses() {
         const idxStat = document.getElementById('statIndexedCount');
         const qStat   = document.getElementById('statQueueCount');
         const fStat   = document.getElementById('statFailedCount');
-        if (idxStat) idxStat.textContent = indexed;
-        if (qStat)   qStat.textContent   = active;
-        if (fStat)   fStat.textContent   = failed;
+        if (idxStat) idxStat.textContent = counts.indexed;
+        if (qStat)   qStat.textContent   = counts.active;
+        if (fStat)   fStat.textContent   = counts.failed;
 
-        if (active > 0) {
+        if (counts.active > 0) {
             setTimeout(pollIngestionStatuses, 2400);
         }
     } catch (e) { setTimeout(pollIngestionStatuses, 5000); }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    window.PcbUI.bindTableSearch('docSearchInput', 'documentsTable');
-    window.PcbUI.bindBulkSelect('documentsTable', 'documentBulkForm', 'docSearchInput');
+    window.PcbUI.bindBulkSelect('documentsTable', 'documentBulkForm');
     document.getElementById('uploadDocForm').addEventListener('submit', startUpload);
     document.querySelectorAll('#uploadDocModal [data-close-dialog]').forEach(button =>
-        button.addEventListener('click', () => { if (reloadAfterUpload && !uploading) window.location.reload(); }));
+        button.addEventListener('click', () => { if (reloadAfterUpload && !uploading) showNewDocuments(); }));
 
     // Drag-and-drop file binding
     const dropzone = document.getElementById('uploadDropzone');
@@ -283,7 +285,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.querySelectorAll('[data-job]').forEach(panel =>
         paintJob(panel, {...panel.dataset, progress:panel.querySelector('progress').value}));
-    if (document.querySelector('[data-active-job]')) {
+    if (Number(document.getElementById('statQueueCount').textContent) > 0) {
         setTimeout(pollIngestionStatuses, 1800);
     }
 });

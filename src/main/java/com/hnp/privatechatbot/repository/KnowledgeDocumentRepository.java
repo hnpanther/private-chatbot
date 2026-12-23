@@ -4,6 +4,7 @@ import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.KnowledgeDocument;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -13,7 +14,8 @@ import java.util.List;
 /**
  * Data access interface for {@link KnowledgeDocument} entities managed in the RAG knowledge base.
  */
-public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocument, Long> {
+public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocument, Long>,
+        JpaSpecificationExecutor<KnowledgeDocument> {
 
     /** Compare duplicates within the requested assignment set only. */
     List<KnowledgeDocument> findBySha256AndGlobalScope(String sha256, boolean globalScope);

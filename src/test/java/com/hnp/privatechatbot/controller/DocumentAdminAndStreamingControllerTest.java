@@ -324,13 +324,22 @@ class DocumentAdminAndStreamingControllerTest {
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("conversation-42.md")));
     }
 
+    /** Stubs the page and totals read by the document list. */
+    private void listDocuments(boolean fullAdmin, KnowledgeDocument... rows) {
+        when(documentService.searchDocuments(alice, fullAdmin, "", null,
+                com.hnp.privatechatbot.repository.DocumentFilters.State.ALL, 0))
+                .thenReturn(com.hnp.privatechatbot.dto.PageView.of(List.of(rows), "", 0, d -> ""));
+        when(documentService.countDocuments(alice, fullAdmin))
+                .thenReturn(new KnowledgeDocumentService.DocumentCounts(rows.length, 0, 0, 0));
+    }
+
     // ── ROLE_DEPT_ADMIN Authorization & Knowledge Base Endpoints ──────────────
 
     @Test
     @WithMockUser(username = "alice", roles = "DEPT_ADMIN")
     void deptAdmin_canAccessDocumentsAndChatbots_butDeniedUsersAndDepartments() throws Exception {
         when(userService.findByUsername("alice")).thenReturn(alice);
-        when(documentService.listDocumentsForUser(alice, false)).thenReturn(List.of());
+        listDocuments(false);
         when(adminService.getChatBotsForDepartments(any())).thenReturn(List.of(hrBot));
 
         mockMvc.perform(get("/admin/documents"))
@@ -410,7 +419,7 @@ class DocumentAdminAndStreamingControllerTest {
         doc.setOriginalFilename("TE-03015.pdf");
         doc.setCreatedAt(java.time.LocalDateTime.now());
         when(userService.findByUsername("alice")).thenReturn(alice);
-        when(documentService.listDocumentsForUser(alice, true)).thenReturn(List.of(doc));
+        listDocuments(true, doc);
         var chunks = List.of(new org.springframework.ai.document.Document("موضوع: خرید تجهیزات"));
         catalogService.indexed(doc, chunks);
         assertThat(catalog.visible(8001,"TENDER")).hasSize(1);
@@ -458,7 +467,8 @@ class DocumentAdminAndStreamingControllerTest {
         doc.setId(42L);
         doc.setOriginalFilename("project.txt");
         var docs = List.of(doc);
-        when(documentService.listDocumentsForUser(alice,false)).thenReturn(docs);
+        listDocuments(false, doc);
+        when(documentService.findDocuments(alice, false, List.of(42L))).thenReturn(docs);
         when(documentService.jobViews(docs)).thenReturn(java.util.Map.of(42L,
                 new com.hnp.privatechatbot.repository.DocumentJobRepository.View(
                         "RUNNING","EMBEDDING",1,63,2,null,java.time.LocalDateTime.now())));
@@ -466,7 +476,9 @@ class DocumentAdminAndStreamingControllerTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("data-job=\"42\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/admin/documents/reindex-all"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("/admin/documents/42/reindex"))));
-        mockMvc.perform(get("/admin/documents/status")).andExpect(jsonPath("$[0].job.progress").value(63));
+        mockMvc.perform(get("/admin/documents/status").param("ids", "42"))
+                .andExpect(jsonPath("$.documents[0].job.progress").value(63))
+                .andExpect(jsonPath("$.counts.total").value(1));
         when(documentService.controlJob(42L,"pause",alice,false)).thenReturn(true);
         mockMvc.perform(post("/admin/documents/42/job").with(csrf()).param("action","pause"))
                 .andExpect(flash().attributeExists("success"));

@@ -46,13 +46,12 @@
 
         <div class="pcb-card">
             <div class="pcb-card-header">
-                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
-                    <i class="bi bi-search"></i>
-                    <input type="text" id="deptSearchInput" class="pcb-input"
-                           placeholder="جستجوی نام واحد، واحد والد، نام انگلیسی یا توضیحات...">
-                </div>
+                <form method="get" id="listFilter" th:action="@{/admin/departments}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${list}, 'نام واحد، واحد والد یا توضیحات...')}"></th:block>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
                 <span style="font-size:0.82rem;color:var(--text-muted);">
-                    تعداد کل: <strong th:text="${departments != null ? departments.size() : 0}">0</strong> واحد
+                    تعداد کل: <strong th:text="${list.total}">0</strong> واحد
                 </span>
             </div>
 
@@ -70,8 +69,8 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="d, stat : ${departments}">
-                            <td th:text="${stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
+                        <tr th:each="d, stat : ${list.rows}">
+                            <td th:text="${list.offset + stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
                             <td>
                                 <div th:style="${'display:flex;align-items:center;gap:0.45rem;padding-right:' + (d.hierarchyDepth * 1.15) + 'rem;'}">
                                     <i th:if="${d.parent != null}" class="bi bi-arrow-return-left" style="color:var(--brand);font-size:0.85rem;"></i>
@@ -122,15 +121,16 @@
                                 </div>
                             </td>
                         </tr>
-                        <tr th:if="${departments.isEmpty()}" data-empty-row>
+                        <tr th:if="${list.rows.isEmpty()}" data-empty-row>
                             <td colspan="7" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
                                 <i class="bi bi-diagram-3" style="font-size:2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
-                                هنوز هیچ واحد سازمانی ثبت نشده است
+                                <span th:text="${list.query.isEmpty() ? 'هنوز هیچ واحد سازمانی ثبت نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <th:block th:replace="~{fragments/pager :: pages(${list})}"></th:block>
         </div>
     </main>
 </div>

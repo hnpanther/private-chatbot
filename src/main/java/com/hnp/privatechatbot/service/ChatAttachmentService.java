@@ -382,12 +382,8 @@ public class ChatAttachmentService {
      */
     @Transactional(readOnly = true)
     public AdminAttachmentListing listForAdmin(String query, int page) {
-        String q = query == null ? "" : query.trim().replace("%", "").replace("_", "");
-        if (q.length() > 80) {
-            q = q.substring(0, 80);
-        }
+        String q = com.hnp.privatechatbot.util.TextSearch.clean(query);
         int safePage = Math.max(page, 0);
-        // Pass the empty string, not null. PostgreSQL types a null bind as bytea and lower() then fails.
         Page<ChatAttachment> result = attachmentRepository.searchForAdmin(
                 q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
         if (result.getTotalPages() > 0 && safePage >= result.getTotalPages()) {

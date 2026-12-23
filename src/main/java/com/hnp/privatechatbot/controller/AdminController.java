@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.controller;
 
+import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.dto.UserCreateRequest;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.Department;
@@ -62,13 +63,22 @@ public class AdminController {
 
     /** Renders the user management table along with assignable roles, departments, and active lockouts. */
     @GetMapping("/users")
-    public String users(Model model) {
+    public String users(@RequestParam(defaultValue = "") String q,
+                        @RequestParam(defaultValue = "") String state,
+                        @RequestParam(defaultValue = "0") int page,
+                        Model model) {
         log.debug("GET /admin/users");
         Set<String> lockedUserKeys = loginAttempts.current().stream()
                 .filter(e -> loginAttempts.isLocked(e.key()))
                 .map(e -> e.key().toLowerCase(Locale.ROOT))
                 .collect(Collectors.toSet());
-        model.addAttribute("users", userService.findAll());
+        Boolean enabled = switch (state) {
+            case "active" -> Boolean.TRUE;
+            case "disabled" -> Boolean.FALSE;
+            default -> null;
+        };
+        model.addAttribute("users", userService.search(q, enabled, page));
+        model.addAttribute("state", state);
         model.addAttribute("roles", roleRepository.findAll());
         model.addAttribute("departments", adminService.getAllDepartments());
         model.addAttribute("lockedUserKeys", lockedUserKeys);
@@ -138,9 +148,15 @@ public class AdminController {
 
     /** Renders the organizational departments management table. */
     @GetMapping("/departments")
-    public String departments(Model model) {
+    public String departments(@RequestParam(defaultValue = "") String q,
+                              @RequestParam(defaultValue = "0") int page,
+                              Model model) {
         log.debug("GET /admin/departments");
-        model.addAttribute("departments", adminService.getAllDepartments());
+        List<Department> all = adminService.getAllDepartments();
+        // The dialog needs every department as a possible parent, so only the table is paged.
+        model.addAttribute("departments", all);
+        model.addAttribute("list", PageView.of(all, q, page, d -> d.getFullHierarchyName() + " " + d.getNameEn()
+                + " " + d.getDescription()));
         model.addAttribute("newDept", new Department());
         return "admin/departments";
     }
@@ -185,7 +201,9 @@ public class AdminController {
 
     /** Renders the chatbots management view scoped to the administrator's permitted departments. */
     @GetMapping("/chatbots")
-    public String chatbots(Authentication authentication, Model model) {
+    public String chatbots(@RequestParam(defaultValue = "") String q,
+                           @RequestParam(defaultValue = "0") int page,
+                           Authentication authentication, Model model) {
         log.debug("GET /admin/chatbots");
         boolean fullAdmin = isFullAdmin(authentication);
         boolean deptBotAdmin = hasDeptBotManageAuthority(authentication);
@@ -228,7 +246,10 @@ public class AdminController {
             visibleDepts = new ArrayList<>(deptMap.values());
         }
 
-        model.addAttribute("chatbots", visibleBots);
+        model.addAttribute("chatbots", PageView.of(visibleBots, q, page, b -> String.join(" ",
+                String.valueOf(b.getName()), String.valueOf(b.getDescription()), String.valueOf(b.getLlmModel()),
+                String.valueOf(b.getLlmProvider()), String.valueOf(b.getRagFilterKey()),
+                b.getDepartment() == null ? "" : b.getDepartment().getFullHierarchyName())));
         model.addAttribute("departments", visibleDepts);
         model.addAttribute("canCreateOrDeleteBots", canCreateOrDelete);
         model.addAttribute("canEditChatBots", fullAdmin);

@@ -208,7 +208,7 @@ class ChatAndAuthControllerTest {
                 .andExpect(content().string(not(containsString("&quot;semanticScore&quot;"))))
                 .andExpect(content().string(not(containsString("&quot;methods&quot;"))));
 
-        when(sessions.findRecentForAudit(any())).thenReturn(List.of());
+        when(sessions.searchForAudit(any(), any(), any(), any())).thenReturn(org.springframework.data.domain.Page.empty());
         when(sessions.findForAuditById(42L)).thenReturn(Optional.of(session));
         when(messages.findBySessionOrderByCreatedAtAsc(session)).thenReturn(List.of(aiMsg));
         mockMvc.perform(get("/admin/chats").param("sessionId", "42").with(user("admin").roles("ADMIN")))

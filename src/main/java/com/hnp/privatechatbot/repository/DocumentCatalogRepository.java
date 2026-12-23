@@ -60,6 +60,13 @@ public class DocumentCatalogRepository {
         return db.query(SELECT, ROW);
     }
 
+    /** Rows of the given documents, for one page of the administrator list. */
+    public List<CatalogEntry> forDocuments(java.util.Collection<Long> ids) {
+        if (ids.isEmpty()) return List.of();
+        return db.query(SELECT + " AND d.id IN (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")",
+                ROW, ids.toArray());
+    }
+
     /** Candidate for backfill using existing passages only. */
     public record Pending(long id, String filename, int count) {}
 

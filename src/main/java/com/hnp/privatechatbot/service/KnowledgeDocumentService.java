@@ -14,6 +14,8 @@ import com.hnp.privatechatbot.service.tika.TextQuality;
 import com.hnp.privatechatbot.service.tika.TikaClient;
 import com.hnp.privatechatbot.service.tika.TikaReading;
 import com.hnp.privatechatbot.storage.StorageUnavailableException;
+import com.hnp.privatechatbot.dto.PageView;
+import com.hnp.privatechatbot.repository.DocumentFilters;
 import com.hnp.privatechatbot.repository.DocumentJobRepository;
 import com.hnp.privatechatbot.repository.DocumentJobRepository.Ticket;
 import jakarta.annotation.PreDestroy;
@@ -26,6 +28,9 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -247,6 +252,56 @@ public class KnowledgeDocumentService {
         list.sort(Comparator.comparing(KnowledgeDocument::getCreatedAt,
                 Comparator.nullsLast(Comparator.reverseOrder())));
         return list;
+    }
+
+    /** Totals of the caller's documents. They ignore the search text and filters of the list. */
+    public record DocumentCounts(long total, long indexed, long active, long failed) {
+    }
+
+    /** Counts the caller's documents for the tiles above the list. */
+    @Transactional(readOnly = true)
+    public DocumentCounts countDocuments(User actor, boolean isFullAdmin) {
+        var visible = visibleDocuments(actor, isFullAdmin);
+        return new DocumentCounts(documentRepository.count(visible),
+                documentRepository.count(visible.and(DocumentFilters.state(DocumentFilters.State.INDEXED))),
+                documentRepository.count(visible.and(DocumentFilters.state(DocumentFilters.State.ACTIVE))),
+                documentRepository.count(visible.and(DocumentFilters.state(DocumentFilters.State.FAILED))));
+    }
+
+    /**
+     * One page of the documents the caller may manage, newest first.
+     *
+     * @param q     text to find in the file name, catalog title or number, chatbots, department or uploader
+     * @param botId only documents this chatbot can answer from, including shared ones, or null for all
+     */
+    @Transactional(readOnly = true)
+    public PageView<KnowledgeDocument> searchDocuments(User actor, boolean isFullAdmin, String q, Long botId,
+                                                       DocumentFilters.State state, int page) {
+        var filter = visibleDocuments(actor, isFullAdmin)
+                .and(DocumentFilters.state(state)).and(DocumentFilters.text(q));
+        if (botId != null) {
+            filter = filter.and(DocumentFilters.usedBy(botId));
+        }
+        var wanted = filter;
+        Sort newest = Sort.by(Sort.Direction.DESC, "createdAt", "id");
+        return PageView.load(q, page, pageable -> documentRepository.findAll(wanted,
+                PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), newest)));
+    }
+
+    /** The requested documents, without those the caller may not manage. Used by the status poll of one page. */
+    @Transactional(readOnly = true)
+    public List<KnowledgeDocument> findDocuments(User actor, boolean isFullAdmin, Collection<Long> ids) {
+        return ids.isEmpty() ? List.of() : documentRepository.findAll(
+                visibleDocuments(actor, isFullAdmin).and((doc, query, cb) -> doc.get("id").in(ids)));
+    }
+
+    /** Database form of the access rule in {@link #listDocumentsForUser}. */
+    private Specification<KnowledgeDocument> visibleDocuments(User actor, boolean isFullAdmin) {
+        if (isFullAdmin) {
+            return Specification.unrestricted();
+        }
+        return DocumentFilters.visibleTo(hasDepartmentDocumentPermission(actor)
+                ? resolveEffectiveActorDepartments(actor) : Set.of(), resolveDelegatedRagBotIds(actor));
     }
 
     /** Returns all chatbots for which the caller is authorized to upload or assign RAG documents. */

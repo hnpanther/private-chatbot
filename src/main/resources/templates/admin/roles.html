@@ -47,6 +47,13 @@
         </div>
 
         <div class="pcb-card">
+            <div class="pcb-card-header">
+                <form method="get" id="listFilter" th:action="@{/admin/roles}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${list}, 'عنوان یا کد گروه...')}"></th:block>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
+                <span style="font-size:0.82rem;color:var(--text-muted);">تعداد: <strong th:text="${list.total}">0</strong> گروه</span>
+            </div>
             <div class="pcb-table-wrap">
                 <table class="pcb-table">
                     <thead>
@@ -59,7 +66,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="r : ${roles}">
+                        <tr th:each="r : ${list.rows}">
                             <td>
                                 <div style="font-weight:700;" th:text="${r.label}"></div>
                                 <div class="mono" style="font-size:0.72rem;color:var(--text-muted);" dir="ltr" th:text="${r.name}"></div>
@@ -152,6 +159,7 @@
                     </tbody>
                 </table>
             </div>
+            <th:block th:replace="~{fragments/pager :: pages(${list})}"></th:block>
         </div>
 
         <!-- One line per group for the questions administrators ask most often about files. -->

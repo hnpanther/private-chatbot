@@ -5,9 +5,11 @@ import com.hnp.privatechatbot.entity.ChatAttachment;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatSession;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.util.TextSearch;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -16,7 +18,8 @@ import java.util.List;
 import java.util.Optional;
 
 /** Owner-scoped queries for private chat files. */
-public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, String> {
+public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, String>,
+        JpaSpecificationExecutor<ChatAttachment> {
 
     Optional<ChatAttachment> findByIdAndOwner(String id, User owner);
 
@@ -91,24 +94,21 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
     long sumBytes(@Param("owner") User owner, @Param("states") Collection<AttachmentState> states);
 
     /**
-     * Every private file, newest first. A blank query matches all rows.
-     * The search text is cast to string because PostgreSQL binds a null parameter as bytea,
-     * and {@code lower(bytea)} then fails even when the administrator opens the unfiltered list.
+     * Private files of every user, newest first. The text is searched in the file name, owner, chatbot and
+     * conversation title. A blank text matches all rows.
      */
-    @Query("""
-            select a from ChatAttachment a
-            join a.owner o
-            join a.chatBot b
-            left join a.session s
-            where coalesce(cast(:q as string), '') = ''
-               or lower(a.displayName) like lower(concat('%', cast(:q as string), '%'))
-               or lower(o.username) like lower(concat('%', cast(:q as string), '%'))
-               or lower(o.fullName) like lower(concat('%', cast(:q as string), '%'))
-               or lower(b.name) like lower(concat('%', cast(:q as string), '%'))
-               or lower(s.title) like lower(concat('%', cast(:q as string), '%'))
-            order by a.createdAt desc
-            """)
-    Page<ChatAttachment> searchForAdmin(@Param("q") String q, Pageable pageable);
+    default Page<ChatAttachment> searchForAdmin(String q, Pageable pageable) {
+        return findAll((file, query, cb) -> {
+            if (query.getResultType() != Long.class) {
+                query.orderBy(cb.desc(file.get("createdAt")), cb.desc(file.get("id")));
+            }
+            var owner = file.join("owner");
+            // A draft has no conversation yet and must still be listed.
+            var session = file.join("session", jakarta.persistence.criteria.JoinType.LEFT);
+            return TextSearch.matches(cb, q, List.of(file.get("displayName"), owner.get("username"),
+                    owner.get("fullName"), file.join("chatBot").get("name"), session.get("title")));
+        }, pageable);
+    }
 
     /** Files of every user uploaded before the retention cutoff, oldest first. */
     @Query("select a.id from ChatAttachment a where a.createdAt < :cutoff order by a.createdAt asc")

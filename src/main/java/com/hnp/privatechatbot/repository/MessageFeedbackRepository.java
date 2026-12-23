@@ -1,18 +1,20 @@
 package com.hnp.privatechatbot.repository;
 
 import com.hnp.privatechatbot.entity.MessageFeedback;
+import com.hnp.privatechatbot.util.TextSearch;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 /** Data access for {@link MessageFeedback}. */
-public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback, Long> {
+public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback, Long>,
+        JpaSpecificationExecutor<MessageFeedback> {
 
     Optional<MessageFeedback> findByMessageId(Long messageId);
 
@@ -22,22 +24,32 @@ public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback
 
     long countByHelpfulAndReviewed(boolean helpful, boolean reviewed);
 
+    /** The review view runs without a database session, so its associations are loaded here. */
+    @Override
+    @EntityGraph(type = EntityGraph.EntityGraphType.LOAD, attributePaths = {"session", "session.user", "session.chatBot"})
+    Page<MessageFeedback> findAll(Specification<MessageFeedback> filter, Pageable pageable);
+
     /**
-     * Review queue, newest first. Filters are collections and a zero id instead of null binds,
-     * because PostgreSQL cannot infer the type of a null parameter.
+     * Review queue, newest first. Null filters match everything. The text is searched in the question,
+     * answer, comment, review note and user.
      */
-    @Query(value = """
-            SELECT f FROM MessageFeedback f
-            JOIN FETCH f.session s JOIN FETCH s.user JOIN FETCH s.chatBot b
-            WHERE f.helpful IN :ratings AND f.reviewed IN :states AND (:botId = 0L OR b.id = :botId)
-            ORDER BY f.updatedAt DESC, f.id DESC
-            """,
-            countQuery = """
-            SELECT COUNT(f) FROM MessageFeedback f
-            WHERE f.helpful IN :ratings AND f.reviewed IN :states
-              AND (:botId = 0L OR f.session.chatBot.id = :botId)
-            """)
-    Page<MessageFeedback> findQueue(@Param("ratings") Collection<Boolean> ratings,
-                                    @Param("states") Collection<Boolean> states,
-                                    @Param("botId") long botId, Pageable pageable);
+    default Page<MessageFeedback> searchQueue(String q, Boolean helpful, Boolean reviewed, Long botId,
+                                              Pageable pageable) {
+        return findAll((row, query, cb) -> {
+            if (query.getResultType() != Long.class) {
+                query.orderBy(cb.desc(row.get("updatedAt")), cb.desc(row.get("id")));
+            }
+            var session = row.join("session");
+            var user = session.join("user");
+            var filter = TextSearch.matches(cb, q, List.of(row.get("question"), row.get("answer"),
+                    row.get("comment"), row.get("reviewNote"), user.get("username"), user.get("fullName")));
+            if (helpful != null) {
+                filter = cb.and(filter, cb.equal(row.get("helpful"), helpful));
+            }
+            if (reviewed != null) {
+                filter = cb.and(filter, cb.equal(row.get("reviewed"), reviewed));
+            }
+            return botId == null ? filter : cb.and(filter, cb.equal(session.get("chatBot").get("id"), botId));
+        }, pageable);
+    }
 }

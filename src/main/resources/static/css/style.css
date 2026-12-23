@@ -520,6 +520,32 @@ button, input, select, textarea {
     background-color: var(--bg-subtle);
 }
 
+/* Search, filters and page buttons of the admin lists */
+.list-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1 1 560px;
+    min-width: 260px;
+    margin: 0;
+}
+
+.list-filter .list-search { flex: 1 1 240px; max-width: 420px; }
+.list-filter .pcb-select { width: auto; max-width: 15rem; }
+
+.list-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.8rem 1rem;
+}
+
+.list-pager-number { min-width: 2.2rem; justify-content: center; }
+.list-pager-gap { color: var(--text-muted); }
+
 /* Toggle Switch */
 .pcb-switch-row {
     display: flex;
@@ -2048,7 +2074,8 @@ body.workspace-body { height: 100dvh; }
     .stat-tile { padding: .8rem; gap: .5rem; }
     .stat-tile-val { font-size: 1.4rem; }
     .pcb-card-header .search-box, .pcb-card-header form { min-width: 0 !important; max-width: none !important; flex: 1 1 100% !important; }
-    .feedback-filter .pcb-select { flex: 1 1 100%; }
+    .feedback-filter .pcb-select, .list-filter .pcb-select { flex: 1 1 100%; max-width: none; }
+    .list-filter .list-search { flex-basis: 100%; max-width: none; }
 
     /* Table rows become cards: the column title sits beside each value and nothing scrolls sideways. */
     .pcb-table-wrap { overflow-x: visible; }

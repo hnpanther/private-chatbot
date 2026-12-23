@@ -534,44 +534,27 @@
         }
     }
 
-    // ── 5. Client-Side Admin Table Search ────────────────────────────────────
-
-    function bindTableSearch(inputId, tableId) {
-        const input = document.getElementById(inputId);
-        const table = document.getElementById(tableId);
-        if (!input || !table) return;
-
-        input.addEventListener('input', () => {
-            const query = input.value.trim().toLowerCase();
-            const rows = table.querySelectorAll('tbody tr:not([data-empty-row])');
-            rows.forEach((row) => {
-                const text = row.textContent.toLowerCase();
-                row.style.display = !query || text.includes(query) ? '' : 'none';
-            });
-        });
-    }
+    // ── 5. Admin Lists ───────────────────────────────────────────────────────
 
     /**
      * Multi-row selection for an admin table. The form carries one hidden "ids" field and stays hidden until
-     * a row is selected. A submit button marked data-reversible skips the confirmation. Rows hidden by the search box are never submitted, so only visible rows are affected.
+     * a row is selected. A submit button marked data-reversible skips the confirmation. Only rows of the current page can be selected.
      */
-    function bindBulkSelect(tableId, formId, searchInputId) {
+    function bindBulkSelect(tableId, formId) {
         const table = document.getElementById(tableId);
         const form = document.getElementById(formId);
         if (!table || !form) return;
         const all = table.querySelector('[data-bulk-all]');
-        const visible = () => Array.from(table.querySelectorAll('[data-bulk-item]'))
-            .filter((box) => box.closest('tr').style.display !== 'none');
+        const items = Array.from(table.querySelectorAll('[data-bulk-item]'));
 
         function refresh() {
-            const boxes = visible();
-            const chosen = boxes.filter((box) => box.checked);
+            const chosen = items.filter((box) => box.checked);
             form.style.display = chosen.length ? 'flex' : 'none';
             form.querySelector('[data-bulk-count]').textContent = chosen.length.toLocaleString('fa-IR');
             form.elements.ids.value = chosen.map((box) => box.value).join(',');
             if (all) {
-                all.checked = boxes.length > 0 && chosen.length === boxes.length;
-                all.indeterminate = chosen.length > 0 && chosen.length < boxes.length;
+                all.checked = items.length > 0 && chosen.length === items.length;
+                all.indeterminate = chosen.length > 0 && chosen.length < items.length;
             }
             return chosen.length;
         }
@@ -579,15 +562,13 @@
         if (all) {
             all.addEventListener('change', () => {
                 const state = all.checked;
-                visible().forEach((box) => { box.checked = state; });
+                items.forEach((box) => { box.checked = state; });
                 refresh();
             });
         }
         table.addEventListener('change', (event) => {
             if (event.target.matches('[data-bulk-item]')) refresh();
         });
-        // Registered after the table search, so row visibility is already current.
-        document.getElementById(searchInputId)?.addEventListener('input', refresh);
         form.addEventListener('submit', (event) => {
             const count = refresh();
             const text = form.dataset.confirm.replace('{n}', count.toLocaleString('fa-IR'));
@@ -775,11 +756,26 @@
         if (question && !window.confirm(question)) event.preventDefault();
     }, true);
 
+    // An action on a list row returns to the same search and page. See ListStateInterceptor.
+    document.addEventListener('submit', (event) => {
+        const form = event.target;
+        if (form.method !== 'post' || !window.location.search || !document.getElementById('listFilter')) return;
+        let field = form.elements.listState;
+        if (!field) {
+            field = document.createElement('input');
+            field.type = 'hidden';
+            field.name = 'listState';
+            form.append(field);
+        }
+        field.value = window.location.search;
+    }, true);
+
     actions({
         copyCodeButton,
         copyMessageBubble,
         openDialog: (el) => openDialog(el.dataset.target),
-        print: () => window.print()
+        print: () => window.print(),
+        submitListFilter: (el) => el.form.requestSubmit()
     });
 
     window.PcbUI = {
@@ -795,7 +791,6 @@
         textDirection,
         copyCodeButton,
         copyMessageBubble,
-        bindTableSearch,
         bindBulkSelect
     };
 })();

@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.dto.UserCreateRequest;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.Role;
@@ -253,6 +254,12 @@ public class UserService implements UserDetailsService {
     public List<User> findAll() {
         log.debug("Fetching all users");
         return userRepository.findAll();
+    }
+
+    /** One page of accounts for the admin list. A null state lists enabled and disabled accounts. */
+    @Transactional(readOnly = true)
+    public PageView<User> search(String q, Boolean enabled, int page) {
+        return PageView.load(q, page, pageable -> userRepository.search(q, enabled, pageable));
     }
 
     // ── Private Helpers ──────────────────────────────────────────────────────

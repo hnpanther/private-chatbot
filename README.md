@@ -166,6 +166,13 @@ Default credentials (change immediately in production):
 | `LLM_QWEN_THINKING_MODE` | `CHAT_TEMPLATE` | For switchable Qwen3 and Qwen3.5 models on OpenAI-compatible endpoints, send `chat_template_kwargs.enable_thinking` per request. Use `TOP_LEVEL` for gateways expecting `enable_thinking` directly, or `DISABLED` to omit both fields. |
 | `LLM_MAX_CONCURRENT_REQUESTS` | `16` | Per-instance limit shared by REST and SSE chat turns, including retrieval. Excess requests and overlapping turns on the same conversation receive HTTP 429 with Retry-After. Size this for the local model server. |
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
+| `APP_STORAGE_TYPE` | `filesystem` | `filesystem` keeps files under `./data`. `s3` uses an S3-compatible bucket. Copy existing files to the bucket before switching |
+| `APP_STORAGE_S3_ENDPOINT` | *(empty)* | Internal endpoint, such as `https://minio.example.local:9000` |
+| `APP_STORAGE_S3_BUCKET` | *(empty)* | Existing bucket. The application does not create it |
+| `APP_STORAGE_S3_ACCESS_KEY`, `APP_STORAGE_S3_SECRET_KEY` | *(empty)* | Bucket credentials with read, write, list and delete access |
+| `APP_STORAGE_S3_REGION` | `us-east-1` | Region expected by the store |
+| `APP_STORAGE_S3_PREFIX` | `chatbot/` | Folder of this installation inside the bucket |
+| `APP_STORAGE_S3_PATH_STYLE` | `true` | Keep `true` for MinIO, SeaweedFS and most internal stores |
 | `CHAT_ATTACHMENT_RETENTION_DAYS` | `0` | Days a private chat file is kept after upload. `0` disables automatic deletion. A value saved on `/admin/attachments` takes precedence |
 | `RAG_SIMILARITY_THRESHOLD` | `0.60` | Minimum cosine similarity for semantic results only. Calibrate on representative questions and documents for each embedding model. |
 | `RAG_TOP_K`             | `5`                                              | Maximum number of authorized passages after merging retrieval results |
@@ -297,6 +304,7 @@ On startup, three protected system groups are automatically seeded and synchroni
   1. **Manage Chatbot RAG Files:** Upload, assign/detach, re-index, and delete RAG documents scoped to that chatbot at `/admin/documents` (shared documents also attached to other chatbots cannot be deleted by a single-bot manager).
   2. **Edit Operational Chatbot Settings:** Update the chatbot's `systemPrompt`, `description`, `icon`, and feature switches (`ragEnabled`, `thinkingEnabled`, charts/tables/diagrams, active toggle) at `/admin/chatbots`, while chatbot creation, deletion, department ownership, `ragFilterKey`, and LLM endpoint/provider/key remain locked.
   3. **Audit Chatbot Conversations:** View user conversations and transcripts exclusively for that chatbot at `/admin/chats`.
+- **Searchable admin lists:** Every list has a server-side search box and pages of 25 rows. The document list can also be filtered by chatbot, including shared documents, and by state. Arabic and Persian letters and digits match each other.
 - **Chat Monitoring & Audit (`/admin/chats`):** Administrators (and any custom group granted global `ADMIN_AUDIT_CHATS` or per-chatbot audit access) can review and inspect user conversation transcripts and per-message token metrics at **`/admin/chats`**.
 
 ### 3. Hierarchical 3-Tier Token Quotas (`User → Group → Global`)
@@ -1218,7 +1226,7 @@ private-chatbot/
 |--------|---------------------------------|-------------|
 | GET    | /admin                          | Dashboard with entity & token usage analytics |
 | GET    | /admin/documents                | RAG Knowledge Base upload & per-chatbot assignment UI |
-| GET    | /admin/documents/status         | Live JSON status polling for sequential Tika/embedding queue |
+| GET    | /admin/documents/status         | Live JSON totals, and the job state of the documents in `ids` |
 | POST   | /admin/documents/upload         | Upload files to `data/` and enqueue RAG extraction |
 | POST   | /admin/documents/upload-file    | Upload one file and return JSON. The dialog sends a multi-file selection through this route |
 | POST   | /admin/documents/delete         | Delete the selected documents. Access is checked for each document |

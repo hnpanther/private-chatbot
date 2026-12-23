@@ -68,11 +68,15 @@
 
         <div class="pcb-card">
             <div class="pcb-card-header">
+                <form method="get" id="listFilter" th:action="@{/admin/api-keys}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${apiKeys}, 'عنوان، شناسهٔ عمومی یا سازندهٔ کلید...')}"></th:block>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
                 <span style="font-size:0.82rem;color:var(--text-muted);">
                     ارسال در هدر درخواست‌ها: <code class="mono" dir="ltr">Authorization: Bearer pck_...</code> یا <code class="mono" dir="ltr">X-API-Key: pck_...</code>
                 </span>
                 <span style="font-size:0.82rem;color:var(--text-muted);">
-                    تعداد کلیدها: <strong th:text="${apiKeys != null ? apiKeys.size() : 0}">0</strong>
+                    تعداد کلیدها: <strong th:text="${apiKeys.total}">0</strong>
                 </span>
             </div>
 
@@ -89,7 +93,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="k : ${apiKeys}">
+                        <tr th:each="k : ${apiKeys.rows}">
                             <td>
                                 <strong th:text="${k.title}"></strong>
                                 <div style="font-size:0.75rem;color:var(--text-muted);"
@@ -140,15 +144,16 @@
                                 <span th:if="${k.revokedAt != null}" style="font-size:0.75rem;color:var(--text-muted);">—</span>
                             </td>
                         </tr>
-                        <tr th:if="${apiKeys.isEmpty()}" data-empty-row>
+                        <tr th:if="${apiKeys.rows.isEmpty()}" data-empty-row>
                             <td colspan="6" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
                                 <i class="bi bi-key" style="font-size:2rem;display:block;margin-bottom:0.4rem;opacity:0.45;"></i>
-                                هنوز هیچ کلید API خارجی صادر نشده است
+                                <span th:text="${apiKeys.query.isEmpty() ? 'هنوز هیچ کلید API خارجی صادر نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <th:block th:replace="~{fragments/pager :: pages(${apiKeys})}"></th:block>
         </div>
     </main>
 </div>

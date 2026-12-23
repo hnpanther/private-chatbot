@@ -40,7 +40,7 @@
                         واحد: <span th:text="${inspectedSession.chatBot.department.fullHierarchyName}"></span>
                     </div>
                 </div>
-                <a th:href="@{/admin/chats}" class="pcb-btn pcb-btn-sm">بستن پیش‌نمایش</a>
+                <a th:href="@{/admin/chats(q=${sessions.query}, botId=${botId}, page=${sessions.page})}" class="pcb-btn pcb-btn-sm">بستن پیش‌نمایش</a>
             </div>
             <div style="max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:0.75rem;">
                 <div th:each="m : ${inspectedMessages}"
@@ -71,12 +71,15 @@
 
         <div class="pcb-card">
             <div class="pcb-card-header">
-                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
-                    <i class="bi bi-search"></i>
-                    <input type="text" id="auditChatSearchInput" class="pcb-input"
-                           placeholder="جستجوی نام کاربر، عنوان مکالمه، چت‌بات یا واحد...">
-                </div>
-                <span style="font-size:0.8rem;color:var(--text-muted);">۱۰۰ مکالمه اخیر</span>
+                <form method="get" id="listFilter" th:action="@{/admin/chats}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${sessions}, 'عنوان مکالمه، کاربر، چت‌بات یا واحد...')}"></th:block>
+                    <select name="botId" class="pcb-select" aria-label="چت‌بات" data-change="submitListFilter">
+                        <option value="">همهٔ چت‌بات‌ها</option>
+                        <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}" th:selected="${bot.id == botId}"></option>
+                    </select>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
+                <span style="font-size:0.8rem;color:var(--text-muted);" th:text="${sessions.total + ' مکالمه'}"></span>
             </div>
             <div class="pcb-table-wrap">
                 <table class="pcb-table" id="auditChatsTable">
@@ -90,7 +93,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="s : ${sessions}">
+                        <tr th:each="s : ${sessions.rows}">
                             <td><strong th:text="${s.title}"></strong></td>
                             <td class="mono" dir="ltr" th:text="${s.user.username}"></td>
                             <td>
@@ -99,25 +102,25 @@
                             </td>
                             <td style="font-size:0.78rem;color:var(--text-muted);" th:text="${@shamsi.format(s.updatedAt)}"></td>
                             <td>
-                                <a th:href="@{/admin/chats(sessionId=${s.id})}" class="pcb-btn pcb-btn-sm">
+                                <a th:href="@{/admin/chats(sessionId=${s.id}, q=${sessions.query}, botId=${botId}, page=${sessions.page})}" class="pcb-btn pcb-btn-sm">
                                     <i class="bi bi-eye"></i>
                                     <span>مشاهده پیام‌ها</span>
                                 </a>
                             </td>
                         </tr>
-                        <tr th:if="${sessions.isEmpty()}" data-empty-row>
+                        <tr th:if="${sessions.rows.isEmpty()}" data-empty-row>
                             <td colspan="5" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
-                                هنوز مکالمه‌ای در سامانه ثبت نشده است
+                                <span th:text="${sessions.query.isEmpty() and botId == null ? 'هنوز مکالمه‌ای در سامانه ثبت نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <th:block th:replace="~{fragments/pager :: pages(${sessions})}"></th:block>
         </div>
     </main>
 </div>
 
 <script th:src="@{/js/app.js}"></script>
-<script th:src="@{/js/pages/chats.js}"></script>
 </body>
 </html>

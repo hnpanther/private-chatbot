@@ -76,8 +76,4 @@ function editUser(btn) {
     window.PcbUI.openDialog('userModal');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    window.PcbUI.bindTableSearch('userSearchInput', 'usersTable');
-});
-
 window.PcbUI.actions({ openNewUserModal, editUser, syncPasswordRequirement });

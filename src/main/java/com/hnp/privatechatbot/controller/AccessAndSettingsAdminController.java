@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.controller;
 
+import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.entity.AttachmentFormat;
 import com.hnp.privatechatbot.entity.ChatbotRoleGrant;
@@ -19,7 +20,6 @@ import com.hnp.privatechatbot.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -69,7 +69,9 @@ public class AccessAndSettingsAdminController {
     // ── Groups / Roles Management (/admin/roles) ──────────────────────────────
 
     @GetMapping("/roles")
-    public String rolesPage(Model model) {
+    public String rolesPage(@RequestParam(defaultValue = "") String q,
+                            @RequestParam(defaultValue = "0") int page,
+                            Model model) {
         List<Role> roles = roleService.findAll();
         Map<String, List<Permission>> groupedPermissions = Arrays.stream(Permission.values())
                 .collect(Collectors.groupingBy(
@@ -96,7 +98,9 @@ public class AccessAndSettingsAdminController {
             grantTokensByRole.put(r.getId(), encoded);
         }
 
+        // Dialogs need every group, so only the table is paged.
         model.addAttribute("roles", roles);
+        model.addAttribute("list", PageView.of(roles, q, page, r -> r.getLabel() + " " + r.getName() + " " + r.getDescription()));
         model.addAttribute("groupedPermissions", groupedPermissions);
         model.addAttribute("allPermissions", Permission.values());
         model.addAttribute("attachmentFormats", AttachmentFormat.values());
@@ -218,14 +222,15 @@ public class AccessAndSettingsAdminController {
     // ── Chat Audit & Monitoring (/admin/chats) ────────────────────────────────
 
     @GetMapping("/chats")
-    public String auditChatsPage(@RequestParam(required = false) Long sessionId, Model model, Authentication authentication) {
+    public String auditChatsPage(@RequestParam(required = false) Long sessionId,
+                                 @RequestParam(defaultValue = "") String q,
+                                 @RequestParam(required = false) Long botId,
+                                 @RequestParam(defaultValue = "0") int page,
+                                 Model model, Authentication authentication) {
         boolean globalAudit = hasGlobalChatAuditAuthority(authentication);
         java.util.Set<Long> scopedBotIds = Collections.emptySet();
 
-        List<ChatSession> recentSessions;
-        if (globalAudit) {
-            recentSessions = sessionRepository.findRecentForAudit(PageRequest.of(0, 100));
-        } else {
+        if (!globalAudit) {
             User actor = (userService != null && authentication != null && authentication.getName() != null)
                     ? userService.findByUsername(authentication.getName())
                     : null;
@@ -235,8 +240,15 @@ public class AccessAndSettingsAdminController {
             if (scopedBotIds.isEmpty()) {
                 throw new AccessDeniedException("شما مجوز نظارت بر مکالمات این بخش را ندارید");
             }
-            recentSessions = sessionRepository.findRecentForAuditByChatBotIds(scopedBotIds, PageRequest.of(0, 100));
         }
+        java.util.Set<Long> permittedBotIds = globalAudit ? null : scopedBotIds;
+        model.addAttribute("sessions", PageView.load(q, page,
+                pageable -> sessionRepository.searchForAudit(q, permittedBotIds, botId, pageable)));
+        model.addAttribute("botId", botId);
+        // A delegated auditor is offered only the chatbots of the grant.
+        List<com.hnp.privatechatbot.entity.ChatBot> bots = adminService == null ? List.of() : adminService.getAllChatBots();
+        model.addAttribute("chatbots", bots.stream()
+                .filter(bot -> permittedBotIds == null || permittedBotIds.contains(bot.getId())).toList());
 
         ChatSession inspectedSession = null;
         List<ChatMessage> inspectedMessages = Collections.emptyList();
@@ -251,7 +263,6 @@ public class AccessAndSettingsAdminController {
             }
         }
 
-        model.addAttribute("sessions", recentSessions);
         model.addAttribute("inspectedSession", inspectedSession);
         model.addAttribute("scopedChatAudit", !globalAudit);
         // Audit access alone does not grant the administrator's retrieval diagnostics.

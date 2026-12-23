@@ -35,11 +35,11 @@
                     <span>پایگاه دانش و بارگذاری اسناد (RAG)</span>
                 </h1>
                 <p class="page-subtitle">
-                    ذخیره فایل‌ها در پوشه محلی <code class="mono">data/</code>، استخراج متن با Apache Tika 4.1 (شامل OCR فارسی) و اختصاص دقیق هر سند به چت‌بات‌های مرتبط
+                    ذخیره فایل‌ها در پوشه محلی <code class="mono">data/</code> یا فضای <span dir="ltr">S3</span> سازمان، استخراج متن با Apache Tika 4.1 (شامل OCR فارسی) و اختصاص دقیق هر سند به چت‌بات‌های مرتبط
                 </p>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
-                <form th:if="${isFullAdmin and documents != null and !documents.isEmpty()}"
+                <form th:if="${isFullAdmin and counts.total > 0}"
                       th:action="@{/admin/documents/reindex-all}" method="post" style="margin:0;"
                       data-confirm-submit="آیا همه اسناد مجاز با اولویت پس‌زمینه در صف چانک‌بندی و امبدینگ مجدد قرار بگیرند؟ اسناد فعلی تا پایان پردازش قابل جستجو باقی می‌مانند.">
                     <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
@@ -67,7 +67,7 @@
                     <i class="bi bi-files"></i>
                 </div>
                 <div>
-                    <div class="stat-tile-val" th:text="${documents != null ? documents.size() : 0}">0</div>
+                    <div class="stat-tile-val" th:text="${counts.total}">0</div>
                     <div class="stat-tile-label">کل اسناد بارگذاری‌شده</div>
                 </div>
             </div>
@@ -76,7 +76,7 @@
                     <i class="bi bi-check2-circle"></i>
                 </div>
                 <div>
-                    <div class="stat-tile-val" id="statIndexedCount" th:text="${indexedCount ?: 0}">0</div>
+                    <div class="stat-tile-val" id="statIndexedCount" th:text="${counts.indexed}">0</div>
                     <div class="stat-tile-label">ایندکس‌شده در pgVector</div>
                 </div>
             </div>
@@ -85,7 +85,7 @@
                     <i class="bi bi-hourglass-split"></i>
                 </div>
                 <div>
-                    <div class="stat-tile-val" id="statQueueCount" th:text="${activeQueueCount ?: 0}">0</div>
+                    <div class="stat-tile-val" id="statQueueCount" th:text="${counts.active}">0</div>
                     <div class="stat-tile-label">در حال استخراج / امبدینگ</div>
                 </div>
             </div>
@@ -94,7 +94,7 @@
                     <i class="bi bi-exclamation-octagon"></i>
                 </div>
                 <div>
-                    <div class="stat-tile-val" id="statFailedCount" th:text="${failedCount ?: 0}">0</div>
+                    <div class="stat-tile-val" id="statFailedCount" th:text="${counts.failed}">0</div>
                     <div class="stat-tile-label">نیازمند بررسی / خطادار</div>
                 </div>
             </div>
@@ -112,11 +112,21 @@
         <!-- Documents Table -->
         <div class="pcb-card">
             <div class="pcb-card-header">
-                <div class="search-box" style="min-width:260px;max-width:400px;flex:1;">
-                    <i class="bi bi-search"></i>
-                    <input type="text" id="docSearchInput" class="pcb-input"
-                           placeholder="جستجوی نام فایل، چت‌بات‌های متصل یا وضعیت...">
-                </div>
+                <form method="get" id="listFilter" th:action="@{/admin/documents}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${documents}, 'نام فایل، عنوان یا شمارهٔ سند، چت‌بات، واحد...')}"></th:block>
+                    <select name="botId" class="pcb-select" aria-label="چت‌بات" data-change="submitListFilter">
+                        <option value="">همهٔ چت‌بات‌ها</option>
+                        <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}" th:selected="${bot.id == botId}"></option>
+                    </select>
+                    <select name="state" class="pcb-select" aria-label="وضعیت" data-change="submitListFilter">
+                        <option value="ALL" th:selected="${state == 'ALL'}">همهٔ وضعیت‌ها</option>
+                        <option value="INDEXED" th:selected="${state == 'INDEXED'}">ایندکس‌شده</option>
+                        <option value="ACTIVE" th:selected="${state == 'ACTIVE'}">در حال پردازش</option>
+                        <option value="FAILED" th:selected="${state == 'FAILED'}">خطادار</option>
+                        <option value="DISABLED" th:selected="${state == 'DISABLED'}">غیرفعال</option>
+                    </select>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
                 <span style="font-size:0.8rem;color:var(--text-muted);">
                     قالب‌های پشتیبانی‌شده: PDF، Word، Excel، PowerPoint، TXT، Markdown، CSV و تصاویر (OCR)
                 </span>
@@ -149,7 +159,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="doc : ${documents}" th:data-doc-row="${doc.id}">
+                        <tr th:each="doc : ${documents.rows}" th:data-doc-row="${doc.id}">
                             <td><input type="checkbox" data-bulk-item autocomplete="off" th:value="${doc.id}" th:aria-label="${'انتخاب ' + doc.originalFilename}"></td>
                             <td>
                                 <div style="display:flex;align-items:flex-start;gap:0.65rem;">
@@ -280,15 +290,16 @@
                                 </div>
                             </td>
                         </tr>
-                        <tr th:if="${documents == null or documents.isEmpty()}" data-empty-row>
+                        <tr th:if="${documents.rows.isEmpty()}" data-empty-row>
                             <td colspan="7" style="text-align:center;padding:3.2rem 1rem;color:var(--text-muted);">
                                 <i class="bi bi-cloud-arrow-up" style="font-size:2.2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
-                                هنوز سندی در پایگاه دانش بارگذاری نشده است. روی دکمه «بارگذاری سند جدید» کلیک کنید.
+                                <span th:text="${counts.total == 0 ? 'هنوز سندی در پایگاه دانش بارگذاری نشده است. روی دکمه «بارگذاری سند جدید» کلیک کنید.' : 'موردی با این جستجو پیدا نشد'}"></span>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <th:block th:replace="~{fragments/pager :: pages(${documents})}"></th:block>
         </div>
     </main>
 </div>

@@ -62,6 +62,8 @@
 
         <div class="pcb-card" style="padding:0.9rem 1.1rem;margin-bottom:1rem;">
             <form method="get" th:action="@{/admin/feedback}" class="feedback-filter">
+                <input type="search" name="q" class="pcb-input" maxlength="100" autocomplete="off" th:value="${query}"
+                       placeholder="متن سؤال، پاسخ، یادداشت یا کاربر..." aria-label="جستجو در بازخوردها">
                 <select name="rating" class="pcb-select" aria-label="نوع بازخورد">
                     <option value="negative" th:selected="${rating == 'negative'}">مفید نبود</option>
                     <option value="positive" th:selected="${rating == 'positive'}">مفید بود</option>
@@ -111,6 +113,7 @@
 
             <form th:action="@{/admin/feedback/{id}/review(id=${item.id})}" method="post" class="feedback-review">
                 <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <input type="hidden" name="q" th:value="${query}">
                 <input type="hidden" name="rating" th:value="${rating}">
                 <input type="hidden" name="state" th:value="${state}">
                 <input type="hidden" name="botId" th:value="${botId}">
@@ -136,10 +139,10 @@
 
         <div th:if="${queue.totalPages > 1}" class="feedback-head" style="justify-content:flex-end;">
             <a th:if="${queue.page > 0}" class="pcb-btn pcb-btn-sm"
-               th:href="@{/admin/feedback(rating=${rating}, state=${state}, botId=${botId}, page=${queue.page - 1})}">قبلی</a>
+               th:href="@{/admin/feedback(q=${query}, rating=${rating}, state=${state}, botId=${botId}, page=${queue.page - 1})}">قبلی</a>
             <span class="feedback-meta" th:text="${(queue.page + 1) + ' / ' + queue.totalPages}"></span>
             <a th:if="${queue.page + 1 < queue.totalPages}" class="pcb-btn pcb-btn-sm"
-               th:href="@{/admin/feedback(rating=${rating}, state=${state}, botId=${botId}, page=${queue.page + 1})}">بعدی</a>
+               th:href="@{/admin/feedback(q=${query}, rating=${rating}, state=${state}, botId=${botId}, page=${queue.page + 1})}">بعدی</a>
         </div>
     </main>
 </div>

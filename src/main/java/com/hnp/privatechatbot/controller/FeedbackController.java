@@ -5,6 +5,7 @@ import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.AdminService;
 import com.hnp.privatechatbot.service.FeedbackService;
 import com.hnp.privatechatbot.service.UserService;
+import com.hnp.privatechatbot.util.TextSearch;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
@@ -58,6 +59,7 @@ public class FeedbackController {
     public String page(@RequestParam(defaultValue = "negative") String rating,
                        @RequestParam(defaultValue = "open") String state,
                        @RequestParam(required = false) Long botId,
+                       @RequestParam(defaultValue = "") String q,
                        @RequestParam(defaultValue = "0") int page,
                        Model model) {
         Boolean helpful = switch (rating) {
@@ -70,7 +72,8 @@ public class FeedbackController {
             case "all" -> null;
             default -> Boolean.FALSE;
         };
-        model.addAttribute("queue", feedbackService.queue(helpful, reviewed, botId, page));
+        model.addAttribute("queue", feedbackService.queue(q, helpful, reviewed, botId, page));
+        model.addAttribute("query", TextSearch.clean(q));
         model.addAttribute("rating", rating);
         model.addAttribute("state", state);
         model.addAttribute("botId", botId);
@@ -86,6 +89,7 @@ public class FeedbackController {
                          @RequestParam(defaultValue = "negative") String rating,
                          @RequestParam(defaultValue = "open") String state,
                          @RequestParam(required = false) Long botId,
+                         @RequestParam(defaultValue = "") String q,
                          @RequestParam(defaultValue = "0") int page,
                          @AuthenticationPrincipal UserDetails principal,
                          RedirectAttributes ra) {
@@ -98,6 +102,7 @@ public class FeedbackController {
         ra.addAttribute("rating", rating);
         ra.addAttribute("state", state);
         if (botId != null) ra.addAttribute("botId", botId);
+        if (!q.isBlank()) ra.addAttribute("q", q);
         if (page > 0) ra.addAttribute("page", page);
         return "redirect:/admin/feedback";
     }

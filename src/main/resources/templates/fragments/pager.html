@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<!--
+  Search box and page buttons of the admin lists. The page buttons belong to the form with id "listFilter",
+  so every active filter is kept when the page changes.
+  Parameters: view = PageView, hint = search box placeholder.
+-->
+<th:block th:fragment="search(view, hint)">
+    <div class="search-box list-search">
+        <i class="bi bi-search"></i>
+        <input type="search" name="q" class="pcb-input" maxlength="100" autocomplete="off"
+               th:value="${view.query}" th:placeholder="${hint}" th:aria-label="${hint}">
+    </div>
+</th:block>
+
+<nav th:fragment="pages(view)" th:if="${view.totalPages > 1}" class="list-pager" aria-label="صفحه‌بندی فهرست">
+    <button type="submit" form="listFilter" name="page" th:value="${view.page - 1}" th:disabled="${view.page == 0}"
+            class="pcb-btn pcb-btn-sm">قبلی</button>
+    <th:block th:each="n : ${#numbers.sequence(0, view.totalPages - 1)}"
+              th:if="${n == 0 or n == view.totalPages - 1 or (n >= view.page - 2 and n <= view.page + 2)}">
+        <span th:if="${(n == view.page - 2 and n > 1) or (n == view.totalPages - 1 and n > view.page + 3)}"
+              class="list-pager-gap">…</span>
+        <button type="submit" form="listFilter" name="page" th:value="${n}" class="pcb-btn pcb-btn-sm list-pager-number"
+                th:classappend="${n == view.page} ? 'pcb-btn-primary'" th:attrappend="aria-current=${n == view.page} ? 'page'"
+                th:text="${#numbers.formatInteger(n + 1, 1)}"></button>
+    </th:block>
+    <button type="submit" form="listFilter" name="page" th:value="${view.page + 1}"
+            th:disabled="${view.page + 1 >= view.totalPages}" class="pcb-btn pcb-btn-sm">بعدی</button>
+</nav>
+
+</body>
+</html>

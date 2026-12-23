@@ -32,8 +32,4 @@ function editDeptFromBtn(btn) {
     window.PcbUI.openDialog('deptModal');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    window.PcbUI.bindTableSearch('deptSearchInput', 'departmentsTable');
-});
-
 window.PcbUI.actions({ openNewDeptModal, editDeptFromBtn });

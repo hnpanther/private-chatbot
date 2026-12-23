@@ -45,13 +45,12 @@
 
         <div class="pcb-card">
             <div class="pcb-card-header">
-                <div class="search-box" style="min-width:260px;max-width:380px;flex:1;">
-                    <i class="bi bi-search"></i>
-                    <input type="text" id="botTableSearchInput" class="pcb-input"
-                           placeholder="جستجوی نام چت‌بات، واحد، مدل یا تگ RAG...">
-                </div>
+                <form method="get" id="listFilter" th:action="@{/admin/chatbots}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${chatbots}, 'نام چت‌بات، واحد، مدل یا تگ RAG...')}"></th:block>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
                 <span style="font-size:0.82rem;color:var(--text-muted);">
-                    تعداد کل: <strong th:text="${chatbots != null ? chatbots.size() : 0}">0</strong> چت‌بات
+                    تعداد کل: <strong th:text="${chatbots.total}">0</strong> چت‌بات
                 </span>
             </div>
 
@@ -69,8 +68,8 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr th:each="b, stat : ${chatbots}">
-                            <td th:text="${stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
+                        <tr th:each="b, stat : ${chatbots.rows}">
+                            <td th:text="${chatbots.offset + stat.index + 1}" style="color:var(--text-muted);font-size:0.8rem;"></td>
                             <td>
                                 <div style="display:flex;align-items:center;gap:0.65rem;">
                                     <span class="turn-avatar ai" style="width:34px;height:34px;">
@@ -171,15 +170,16 @@
                                 </div>
                             </td>
                         </tr>
-                        <tr th:if="${chatbots.isEmpty()}" data-empty-row>
+                        <tr th:if="${chatbots.rows.isEmpty()}" data-empty-row>
                             <td colspan="7" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
                                 <i class="bi bi-robot" style="font-size:2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
-                                هیچ چت‌باتی تعریف نشده است
+                                <span th:text="${chatbots.query.isEmpty() ? 'هیچ چت‌باتی تعریف نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+            <th:block th:replace="~{fragments/pager :: pages(${chatbots})}"></th:block>
         </div>
     </main>
 </div>
