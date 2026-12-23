@@ -143,7 +143,7 @@ Independent requests search only the current question. For follow-up cues, inclu
 
 Store retrieval methods with each citation. Only `ROLE_ADMIN` may receive method metadata. Use `ChatService.visibleCitations` when returning chat citations and enforce the administrator role separately on audit pages.
 
-**Hidden sources:** Without `CHAT_VIEW_CITATIONS`, neither the user nor the model receives a file name, location or report name. `ChatService.openEvidence` applies `RagRetrievalResult.withoutSources()`, which depends on the passage header written by `LlmService`, and `ReportAnswerService` leaves the title out itself. Citations are still stored for the audit pages. A new kind of evidence must follow the same rule.
+**Hidden sources:** Without `CHAT_VIEW_CITATIONS`, neither the user nor the model receives a file name, location or report name. `ChatService.openEvidence` applies `RagRetrievalResult.withoutSources()`, which depends on the passage header written by `LlmService`, and `ReportAnswerService` leaves the title out itself. Catalog titles come from file names, so `CatalogRetrieval` and `CatalogExtractor.withoutTitle` prepare a second version in `RagRetrievalResult.concealed`. Only a document list may show a title to this user, and only a verified one. Citations are still stored for the audit pages. A new kind of evidence must follow the same rule.
 
 ### Offline Deployment
 All HTML templates use WebJar paths (`/webjars/**`) — no CDN dependencies.

@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,13 +69,24 @@ import java.util.stream.Collectors;
 @Slf4j
 public class LlmService {
 
-    /** Bundle holding concatenated RAG prompt text and user-facing source citations. */
+    /**
+     * Bundle holding concatenated RAG prompt text and user-facing source citations.
+     *
+     * @param concealed the direct answer, or without one the prompt text, in the version for users who may not see
+     *                  the sources. Null when both versions are equal.
+     */
     public record RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer,
-                                     boolean noEvidence, String appendix, boolean sourcesHidden) {
+                                     boolean noEvidence, String appendix, boolean sourcesHidden,
+                                     String concealed) {
         /** The user may see the sources. */
         public RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer,
                                   boolean noEvidence, String appendix) {
-            this(contextText, citations, directAnswer, noEvidence, appendix, false);
+            this(contextText, citations, directAnswer, noEvidence, appendix, false, null);
+        }
+
+        /** Add the version without document titles. */
+        RagRetrievalResult concealedAs(String value) {
+            return new RagRetrievalResult(contextText, citations, directAnswer, noEvidence, appendix, sourcesHidden, value);
         }
 
         /** Every source except a database report. */
@@ -115,7 +127,7 @@ public class LlmService {
             citations.set(0, citations.getFirst().withDiagnostics(new RagCitationDto.Diagnostics(
                     trace.intent(), trace.documentType(), trace.identifiers(), trace.accessibleFiles(),
                     trace.matchedGroups(), trace.matchedFiles(), trace.candidateChunks(), trace.selectedChunks(), true)));
-            return new RagRetrievalResult(result.directAnswer(), List.copyOf(citations));
+            return new RagRetrievalResult(result.directAnswer(), List.copyOf(citations)).concealedAs(result.concealed());
         }
 
         /**
@@ -124,18 +136,22 @@ public class LlmService {
          * audit pages need them and {@code ChatService.visibleCitations} removes them for this user.
          */
         public RagRetrievalResult withoutSources() {
+            boolean direct = directAnswer != null;
+            String evidence = !direct && concealed != null ? concealed : contextText;
             Map<String, String> labels = new LinkedHashMap<>();
-            String text = SOURCE_HEADER.matcher(contextText == null ? "" : contextText).replaceAll(header ->
+            String text = SOURCE_HEADER.matcher(evidence == null ? "" : evidence).replaceAll(header ->
                     java.util.regex.Matcher.quoteReplacement("[" + labels.computeIfAbsent(header.group(1),
                             name -> "Document " + (labels.size() + 1)) + "]"));
             // A file name can also be inside a passage, for example in the first line of a cover.
-            for (RagCitationDto citation : citations) {
-                if (citation.source() != null && citation.source().contains(".")) {
-                    text = text.replace(citation.source(), labels.computeIfAbsent(citation.source(),
-                            name -> "Document " + (labels.size() + 1)));
+            Set<String> names = new LinkedHashSet<>(labels.keySet());
+            citations.forEach(citation -> names.add(citation.source()));
+            for (String file : names) {
+                if (file != null && file.contains(".")) {
+                    text = text.replace(file, labels.computeIfAbsent(file, name -> "Document " + (labels.size() + 1)));
                 }
             }
-            return new RagRetrievalResult(text, citations, directAnswer, noEvidence, appendix, true);
+            return new RagRetrievalResult(text, citations, direct && concealed != null ? concealed : directAnswer,
+                    noEvidence, appendix, true, null);
         }
 
         public static RagRetrievalResult empty() {
@@ -668,6 +684,7 @@ public class LlmService {
                     primaryResults.size(), results.size(), chatBot.getId(), rawKey);
 
             List<String> contextBlocks = new ArrayList<>(results.size());
+            List<String> concealedBlocks = new ArrayList<>(results.size());
             Map<String, RagCitationDto> uniqueCitations = new LinkedHashMap<>();
 
             for (int i = 0; i < results.size(); i++) {
@@ -680,6 +697,7 @@ public class LlmService {
                 // Isolated spreadsheet rows are unreadable without their column names.
                 Object sheetHeader = meta.get(RagLookup.SHEET_HEADER);
                 if (sheetHeader != null) text = sheetHeader + "\n" + text;
+                String untitled = CatalogExtractor.withoutTitle(doc, text);
                 String snippetSource = CatalogExtractor.stripContextHeader(doc);
                 snippetSource = CatalogExtractor.repairHeader(source, snippetSource.trim());
 
@@ -688,6 +706,7 @@ public class LlmService {
                             ? "[منبع: " + source + "]"
                             : "[منبع: " + source + " | " + location + "]";
                     contextBlocks.add(header + "\n" + text);
+                    concealedBlocks.add(header + "\n" + untitled);
 
                     if (primaryIds.contains(doc.getId())) {
                         String dedupeKey = docId + "::" + source + "::" + location;
@@ -706,13 +725,14 @@ public class LlmService {
                     }
                 } else {
                     contextBlocks.add(text);
+                    concealedBlocks.add(untitled);
                 }
             }
 
             return new RagRetrievalResult(
                     String.join("\n\n---\n\n", contextBlocks),
                     List.copyOf(uniqueCitations.values()), direct
-            );
+            ).concealedAs(direct == null ? String.join("\n\n---\n\n", concealedBlocks) : null);
         } catch (Exception e) {
             log.warn("RAG search failed for chatbot id={}", chatBot.getId(), e);
             return RagRetrievalResult.notFound();

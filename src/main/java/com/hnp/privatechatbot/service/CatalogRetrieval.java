@@ -63,6 +63,9 @@ public class CatalogRetrieval {
         List<RagCitationDto> citations = new ArrayList<>();
         List<String> rows = new ArrayList<>();
         List<String> passages = new ArrayList<>();
+        // The same texts for users who may not see the sources.
+        List<String> concealedRows = new ArrayList<>();
+        List<String> concealedPassages = new ArrayList<>();
         int files = 0, chunks = 0;
         // Comparing just the registered topics does not require passage retrieval.
         boolean topicsOnly = query.intent() == CatalogQuery.Intent.COMPARE
@@ -82,6 +85,12 @@ public class CatalogRetrieval {
             String number = best.number().isBlank() ? best.title() : best.number();
             String subject = best.subject().isBlank() ? "موضوع ثبت نشده" : best.subject();
             rows.add("- " + literal(number) + " — " + literal(subject));
+            // An automatic title is the file name, so a list shows it only after an administrator verified it.
+            // Answers from the text of a document never need its title.
+            String label = !best.number().isBlank() ? best.number()
+                    : qa ? "Document " + (concealedRows.size() + 1)
+                    : best.verified() ? best.title() : "سند بدون شماره";
+            concealedRows.add("- " + literal(label) + " — " + literal(subject));
             for (var entry : group) {
                 citations.add(new RagCitationDto(entry.filename(), entry.location(),
                         entry.number() + " " + entry.subject(), entry.id(), Set.of(Method.METADATA)));
@@ -90,12 +99,17 @@ public class CatalogRetrieval {
             if (best.verified() && (!best.summary().isBlank() || !best.attributes().strip().equals("{}"))) {
                 hasEvidence = true;
                 // Reviewed fields remain attributable even if the source passage is not among the top hits.
-                passages.add("[" + number + "] " + best.summary() + "\n" + best.attributes());
+                String reviewed = "] " + best.summary() + "\n" + best.attributes();
+                passages.add("[" + number + reviewed);
+                concealedPassages.add("[" + label + reviewed);
             }
             var hits = ranked(group, query, question, vectors, Math.max(1, remaining / left--), threshold);
             remaining -= hits.size();
             hasEvidence |= !hits.isEmpty();
-            if (hits.isEmpty() && !best.verified()) passages.add(number + " — شواهد کافی پیدا نشد.");
+            if (hits.isEmpty() && !best.verified()) {
+                passages.add(number + " — شواهد کافی پیدا نشد.");
+                concealedPassages.add(label + " — شواهد کافی پیدا نشد.");
+            }
             for (Hit hit : hits) {
                 var doc = hit.doc();
                 var entry = hit.entry();
@@ -103,12 +117,14 @@ public class CatalogRetrieval {
                 String cleanBody = CatalogExtractor.repairHeader(entry.filename(), CatalogExtractor.stripContextHeader(doc)).strip();
                 String location = CatalogExtractor.location(doc);
                 passages.add("[" + number + " | " + location + "]\n" + content);
+                concealedPassages.add("[" + label + "]\n" + CatalogExtractor.withoutTitle(doc, content));
                 citations.add(new RagCitationDto(entry.filename(), location,
                         cleanBody.substring(0, Math.min(220, cleanBody.length())), entry.id(), hit.methods(), hit.score()));
             }
         }
         String count = groups.size() + " " + types.getOrDefault(query.type(), "سند") + " در " + files + " فایل";
         String inventory = String.join("\n", rows);
+        String concealedInventory = String.join("\n", concealedRows);
         String answer = switch (query.intent()) {
             case COUNT -> count;
             case LIST -> count + "\n\n" + inventory;
@@ -121,7 +137,9 @@ public class CatalogRetrieval {
                 citations.size() - files, answer == null);
         citations.set(0, citations.getFirst().withDiagnostics(trace));
         String context = answer == null ? inventory + "\n\n" + String.join("\n\n", passages) : "";
-        return new RagRetrievalResult(context, List.copyOf(citations), answer);
+        String concealed = answer == null ? concealedInventory + "\n\n" + String.join("\n\n", concealedPassages)
+                : answer.replace(inventory, concealedInventory);
+        return new RagRetrievalResult(context, List.copyOf(citations), answer).concealedAs(concealed);
     }
 
     /** Keep catalog fields from producing Markdown links or code blocks. */

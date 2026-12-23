@@ -162,6 +162,54 @@ class CatalogRetrievalTest {
         assertThat(result.citations().getFirst().diagnostics().modelUsed()).isTrue();
     }
 
+    /** A title comes from the file name, so users without the source permission see it only after verification. */
+    @Test
+    void titlesAreHiddenFromUsersWithoutTheSourcePermission() {
+        when(catalog.types()).thenReturn(ADDED);
+        var raw = new CatalogEntry(1, "پرونده احمدی.pdf", 1, "T_3", "", "", "پرونده احمدی", "", "", "", "", "{}", 0, false, "1");
+        var approved = new CatalogEntry(2, "scan7.pdf", 1, "T_3", "", "", "بخشنامه مرخصی", "مرخصی", "", "", "", "{}", 100, true, "1");
+        when(catalog.visible(eq(2L), eq("T_3"), anyList())).thenReturn(List.of(raw, approved));
+
+        var list = router.route(2, "لیست بخشنامه‌ها", vectors, 5, .6);
+        assertThat(list.directAnswer()).contains("پرونده احمدی", "بخشنامه مرخصی — مرخصی");
+        assertThat(list.withoutSources().directAnswer()).contains("2 بخشنامه در 2 فایل", "سند بدون شماره — موضوع ثبت نشده",
+                "بخشنامه مرخصی — مرخصی").doesNotContain("احمدی", "scan7");
+        // With an attached file the list becomes evidence for the model.
+        assertThat(LlmService.RagRetrievalResult.withFiles(list, "attached").withoutSources().contextText())
+                .contains("سند بدون شماره").doesNotContain("احمدی");
+        var count = router.route(2, "تعداد بخشنامه‌ها", vectors, 5, .6);
+        assertThat(count.withoutSources().directAnswer()).isEqualTo(count.directAnswer());
+    }
+
+    /** The number stays usable, while the page and the title in the passage header do not reach the model. */
+    @Test
+    void documentQuestionsKeepTheNumberAndDropThePage() {
+        when(text.scoped(eq(List.of(1L)), anyList(), anyInt())).thenReturn(List.of(Document.builder()
+                .text("[مناقصه گزارش محرمانه | ماده ۴]\nمبلغ تضمین ده است").score(.9)
+                .metadata(Map.of("document_id", 1L, "page", 7, "source", "گزارش محرمانه.pdf",
+                        "context_header", "[مناقصه گزارش محرمانه | ماده ۴]")).build()));
+        var result = ask("مبلغ تضمین مناقصه 3015 چقدره؟");
+        assertThat(result.contextText()).contains("گزارش محرمانه", "7");
+        assertThat(result.withoutSources().contextText())
+                .contains("[TE-03015]\n[مناقصه | ماده ۴]\nمبلغ تضمین ده است").doesNotContain("محرمانه", "7");
+    }
+
+    @Test
+    void contextHeadersLoseOnlyTheTitle() {
+        assertThat(untitled("نامه احمدی.pdf", "[سند نامه احمدی]")).isEqualTo("[سند]\nمتن");
+        assertThat(untitled("ahmadi-1404.pdf", "[سند ahmadi-1404 | موضوع]")).isEqualTo("[سند | موضوع]\nمتن");
+        assertThat(untitled("a.pdf", "[سند عنوان تأییدشده | ماده ۱]")).isEqualTo("[سند | ماده ۱]\nمتن");
+        assertThat(untitled("x".repeat(80) + ".pdf", "[سند " + "x".repeat(60) + "…]")).isEqualTo("[سند]\nمتن");
+        assertThat(untitled("TE-03015.pdf", "[مناقصه TE-03015 | ساختمان]")).isEqualTo("[مناقصه TE-03015 | ساختمان]\nمتن");
+        assertThat(untitled("b.pdf", "[قرارداد AB-123 | خدمات]")).isEqualTo("[قرارداد AB-123 | خدمات]\nمتن");
+        assertThat(CatalogExtractor.withoutTitle(new Document("[سند] متن", Map.of()), "[سند] متن")).isEqualTo("[سند] متن");
+    }
+
+    private static String untitled(String file, String header) {
+        String body = header + "\nمتن";
+        return CatalogExtractor.withoutTitle(new Document(body, Map.of("source", file, "context_header", header)), body);
+    }
+
     @Test
     void genericLabelsExtractContractMetadata() {
         var row = file(4, "قرارداد.pdf", "شماره قرارداد: AB-123\nموضوع: خدمات پشتیبانی\nتاریخ: ۱۴۰۵/۰۱/۱۲");

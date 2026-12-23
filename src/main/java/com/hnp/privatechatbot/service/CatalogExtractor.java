@@ -137,6 +137,29 @@ final class CatalogExtractor {
         return "OTHER";
     }
 
+    /**
+     * The passage without the document title in its context header. The header names an unnumbered document by its
+     * title, which is the file name until an administrator changes it. Numbers, subjects and section paths stay.
+     */
+    static String withoutTitle(Document doc, String text) {
+        Object stored = doc.getMetadata().get("context_header");
+        String header = stored == null ? "" : stored.toString();
+        if (header.length() < 2 || !text.startsWith(header)) return text;
+        int separator = header.indexOf(" | ");
+        int end = separator < 0 ? header.length() - 1 : separator;
+        String head = header.substring(1, end);
+        String type = TYPES.values().stream().filter(name -> head.equals(name) || head.startsWith(name + " "))
+                .max(java.util.Comparator.comparingInt(String::length)).orElse("");
+        String identity = head.substring(type.length()).strip();
+        String source = String.valueOf(doc.getMetadata().getOrDefault("source", ""));
+        String fileTitle = source.replaceFirst("\\.[a-zA-Z0-9]+$", "").strip();
+        // A long title is stored shortened, with an ellipsis at the end.
+        boolean isTitle = !fileTitle.isEmpty() && fileTitle.startsWith(identity.replaceFirst("…$", "").strip());
+        boolean isNumber = !identity.contains(" ") && identity.chars().anyMatch(Character::isDigit);
+        if (identity.isEmpty() || !tenderNumber(identity).isEmpty() || (isNumber && !isTitle)) return text;
+        return "[" + (type.isEmpty() ? TYPES.get("OTHER") : type) + header.substring(end) + text.substring(header.length());
+    }
+
     /** Strips any prepended contextual embedding header stored in {@code metadata.context_header}. */
     static String stripContextHeader(Document doc) {
         if (doc == null || doc.getText() == null) {
