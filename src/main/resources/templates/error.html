@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!--
+  Every browser error page. Spring Boot renders it with the status code, and scripts receive JSON instead.
+  It never shows exception text, and it must render without the database and without a signed-in user.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="'خطا | ' + (${brandTitle} ?: 'دستیار هوشمند سازمانی')">خطا</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+<main class="message-page" th:with="code=${status ?: 500}">
+    <section class="message-card" style="text-align:center;" th:switch="${code}">
+        <div class="message-code" th:text="${code}">500</div>
+        <th:block th:case="404">
+            <h1>صفحه پیدا نشد</h1>
+            <p>نشانی اشتباه است، یا این مورد حذف شده یا در دسترس شما نیست.</p>
+        </th:block>
+        <th:block th:case="403">
+            <h1>دسترسی ندارید</h1>
+            <p>حساب شما اجازهٔ این کار را ندارد. اگر صفحه مدت زیادی باز بوده، آن را دوباره باز کنید و کار را تکرار کنید.</p>
+        </th:block>
+        <th:block th:case="400">
+            <h1>درخواست نامعتبر است</h1>
+            <p>اطلاعات ارسال‌شده کامل یا درست نیست. به صفحهٔ قبل برگردید و دوباره امتحان کنید.</p>
+        </th:block>
+        <th:block th:case="413">
+            <h1>فایل بیش از حد بزرگ است</h1>
+            <p>حجم فایل از سقف مجاز بیشتر است. فایل کوچک‌تری انتخاب کنید.</p>
+        </th:block>
+        <th:block th:case="*">
+            <h1 th:text="${code &gt;= 500 ? 'خطایی در سامانه رخ داد' : 'درخواست انجام نشد'}">خطا</h1>
+            <p>کمی بعد دوباره امتحان کنید. اگر ادامه داشت، کد خطا و زمان زیر را به مدیر سامانه بدهید.</p>
+        </th:block>
+        <p class="pcb-hint" th:text="'زمان: ' + ${@shamsi.format(#temporals.createNow())}"></p>
+        <a class="pcb-btn pcb-btn-primary" th:href="@{/chat}"><i class="bi bi-house"></i><span>صفحهٔ اصلی</span></a>
+    </section>
+</main>
+</body>
+</html>

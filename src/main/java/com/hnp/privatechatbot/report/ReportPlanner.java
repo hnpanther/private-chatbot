@@ -47,6 +47,9 @@ public class ReportPlanner {
             - Use only the listed report ids and parameter names. Never write SQL.
             - Take values only from the conversation. Leave out every value the user did not give. Never guess.
             - Keep names exactly as the user wrote them. When a parameter has "allowed", use one of those values.
+            - When a parameter has "several": true and the user named more than one value, write them as a JSON array.
+            - The application counts the rows of every report and adds up the columns in "totals". So a report that lists
+              the records also answers how many there are, and the sum of those columns.
             - Choose the report even when a required value is missing. The application asks the user for it.
             - A short reply such as a month or a name may complete the previous question. Then repeat its report and other values.
             - Write a date as YYYY/MM/DD in the calendar the user used. Shamsi months 1 to 6 have 31 days, 7 to 11 have 30 days
@@ -56,7 +59,8 @@ public class ReportPlanner {
             """;
 
     /** What the planner needs to know about one permitted report. */
-    public record Option(Long id, String title, String description, List<ReportParameter> parameters) {}
+    public record Option(Long id, String title, String description, List<ReportParameter> parameters,
+                         List<String> totals) {}
 
     /** The chosen report and the raw values of the model. */
     public record Choice(Option report, Map<String, String> values) {}
@@ -81,9 +85,15 @@ public class ReportPlanner {
         JsonNode given = plan.path("values");
         for (ReportParameter parameter : chosen.parameters()) {
             JsonNode value = given.path(parameter.name());
-            if (value.isValueNode() && !value.isNull()) {
-                values.put(parameter.name(), value.isNumber() ? value.decimalValue().toPlainString() : value.asText());
-            }
+            // Several values for a parameter with one value are passed on too, so the user is asked. Dropping them
+            // would run the report without the filter.
+            List<String> several = new java.util.ArrayList<>();
+            (value.isArray() ? value : List.of(value)).forEach(item -> {
+                if (item.isValueNode() && !item.isNull()) {
+                    several.add(item.isNumber() ? item.decimalValue().toPlainString() : item.asText().replaceAll("\\s+", " "));
+                }
+            });
+            if (!several.isEmpty()) values.put(parameter.name(), String.join(ReportValues.SEPARATOR, several));
         }
         return new Choice(chosen, values);
     }
@@ -104,6 +114,7 @@ public class ReportPlanner {
             report.put("id", option.id());
             report.put("title", option.title());
             report.put("description", option.description());
+            if (!option.totals().isEmpty()) option.totals().forEach(report.withArray("totals")::add);
             ArrayNode parameters = report.putArray("parameters");
             for (ReportParameter parameter : option.parameters()) {
                 ObjectNode node = parameters.addObject();
@@ -116,6 +127,7 @@ public class ReportPlanner {
                     case DATE_UNTIL -> "date, last day included";
                 });
                 node.put("required", parameter.required());
+                if (parameter.multiple()) node.put("several", true);
                 if (!parameter.allowed().isEmpty()) parameter.allowed().forEach(node.withArray("allowed")::add);
                 if (!parameter.hint().isEmpty()) node.put("hint", parameter.hint());
             }

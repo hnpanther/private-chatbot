@@ -134,6 +134,29 @@ class ReportFlowTest {
         });
     }
 
+    /** Only CHAT_VIEW_CITATIONS reveals the name of the report. The audit entry always keeps it. */
+    @Test
+    void reportNameIsShownOnlyWithTheSourcePermission() throws Exception {
+        User manager = account("manager-" + tag, "ROLE_DEPT_ADMIN", sales);
+        save(SQL, PARAMETERS, true, bot, sales);
+        String title = reports.findAll().getFirst().getTitle();
+        String values = "{\"report\": %d, \"values\": {\"from_date\": \"1405/07/01\", \"to_date\": \"1405/07/30\"}}";
+        plan(values);
+
+        var hidden = answers.answer(seller, bot, List.of(), "فروش مهر");
+        assertThat(hidden.appendix()).contains("> فیلترها: ", "زمان دریافت").doesNotContain(title, "گزارش");
+        assertThat(hidden.contextText()).contains(LlmService.HIDDEN_SOURCE_RULE).doesNotContain(title);
+        assertThat(ChatService.visibleCitations(seller, hidden.citations())).isEmpty();
+        var shown = answers.answer(manager, bot, List.of(), "فروش مهر");
+        assertThat(shown.appendix()).contains("> گزارش: " + title);
+        assertThat(shown.contextText()).contains(title).doesNotContain(LlmService.HIDDEN_SOURCE_RULE);
+
+        plan("{\"report\": %d, \"values\": {}}");
+        assertThat(answers.answer(seller, bot, List.of(), "فروش").directAnswer()).contains("از تاریخ").doesNotContain(title, "گزارش");
+        assertThat(answers.answer(manager, bot, List.of(), "فروش").directAnswer()).contains(title);
+        assertThat(runs.findAll()).hasSize(2).allSatisfy(run -> assertThat(run.getReportTitle()).isEqualTo(title));
+    }
+
     @Test
     void injectionInAValueFindsNothingAndDoesNotReachTheModel() throws Exception {
         save(SQL, PARAMETERS, true, bot, sales);
@@ -205,8 +228,85 @@ class ReportFlowTest {
         save("SELECT X AS n FROM SYSTEM_RANGE(1, 500)", "[]", true, bot, sales);
         plan("{\"report\": %d}");
         var result = answers.answer(seller, bot, List.of(), "شماره‌ها");
-        assertThat(result.appendix()).contains("| 50 |", "کامل نیست").doesNotContain("| 51 |");
-        assertThat(result.contextText()).contains("| 60 |", "give no totals").doesNotContain("| 61 |");
+        assertThat(result.appendix()).contains("| 50 |", "50 ردیف نخست از 500 ردیف", "**تعداد کل: 500**").doesNotContain("| 51 |");
+        assertThat(result.contextText()).contains("| 60 |", "list is partial", "number of rows = 500").doesNotContain("| 61 |");
+    }
+
+    /** The figures cover the rows that are not shown. A larger result gets no figures instead of wrong ones. */
+    @Test
+    void countAndTotalsCoverAllRowsOrAreLeftOut() throws Exception {
+        saveWithTotals("SELECT X AS n, X * 0.1 AS part, 'x' AS name FROM SYSTEM_RANGE(1, 500) ORDER BY X", "part\nN\nname\nmissing");
+        mvc.perform(get("/admin/reports/" + reports.findAll().getFirst().getId()).with(admin())).andExpect(status().isOk())
+                .andExpect(content().string(containsString(">part\nN\nname\nmissing</textarea>")));
+        plan("{\"report\": %d}");
+        var result = answers.answer(seller, bot, List.of(), "جمع");
+        assertThat(result.appendix()).contains("**تعداد کل: 500 · جمع n: 125250 · جمع part: 12525**").doesNotContain("جمع name");
+        assertThat(result.contextText()).contains("Figures over all rows: number of rows = 500; total of n = 125250; total of part = 12525");
+        verify(llm).ask(any(), any(), argThat((String prompt) -> prompt.contains("\"totals\":[\"part\",\"N\"")));
+
+        reports.deleteAll();
+        saveWithTotals("SELECT X AS n FROM SYSTEM_RANGE(1, 50001)", "n");
+        plan("{\"report\": %d}");
+        result = answers.answer(seller, bot, List.of(), "جمع");
+        assertThat(result.appendix()).contains("کامل نیست").doesNotContain("تعداد کل", "جمع");
+        assertThat(result.contextText()).contains("give no totals").doesNotContain("number of rows =");
+
+        mvc.perform(trial("SELECT X AS n FROM SYSTEM_RANGE(1, 30)", "[]").param("totalColumns", "n").with(admin()).with(csrf()))
+                .andExpect(jsonPath("$.rows.length()").value(20)).andExpect(jsonPath("$.summary.count").value(30))
+                .andExpect(jsonPath("$.summary.sums.n").value("465"));
+        mvc.perform(trial("SELECT 'a' AS name", "[]").param("totalColumns", "name\nother").with(admin()).with(csrf()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorMessage", containsString("other، name")));
+    }
+
+    /** Ten thousand rows, a short list and exact figures. */
+    @Test
+    void ownLimitShortensOnlyTheList() throws Exception {
+        saveWithTotals("SELECT X AS n, 'a' AS b FROM SYSTEM_RANGE(1, 10000) ORDER BY X", "n");
+        plan("{\"report\": %d}");
+        limit(10);
+        var result = answers.answer(seller, bot, List.of(), "جمع");
+        assertThat(result.appendix()).contains("| 10 | a |\n| … | … |", "10 ردیف نخست از 10000 ردیف", "تعداد کل: 10000 · جمع n: 50005000")
+                .doesNotContain("| 11 |");
+        assertThat(result.contextText()).contains("number of rows = 10000; total of n = 50005000").doesNotContain("| 11 |");
+        limit(60);
+        assertThat(answers.answer(seller, bot, List.of(), "جمع").appendix()).contains("| 60 | a |\n| … | … |").doesNotContain("| 61 |");
+        limit(null);
+        assertThat(answers.answer(seller, bot, List.of(), "جمع").appendix()).contains("| 50 | a |\n| … | … |");
+    }
+
+    private void limit(Integer rows) {
+        var report = reports.findAll().getFirst();
+        report.setMaxRows(rows);
+        reports.save(report);
+    }
+
+    @Test
+    void oneFilterTakesSeveralValues() throws Exception {
+        String sql = "SELECT customer, amount FROM v_sales WHERE (:customer IS NULL OR customer IN (:customer)) AND amount < 1000 ORDER BY amount";
+        String several = "[{\"name\":\"customer\",\"label\":\"مشتری\",\"type\":\"TEXT\",\"allowed\":[\"شرکت الف\",\"Beta | <b>x</b>\",\"شرکت ب\"],\"multiple\":true}]";
+        save(sql, several, true, bot, sales).andExpect(redirectedUrl("/admin/reports"));
+        mvc.perform(get("/admin/reports/" + reports.findAll().getFirst().getId()).with(admin())).andExpect(status().isOk())
+                .andExpect(content().string(containsString("&quot;multiple&quot;:true")));
+        plan("{\"report\": %d, \"values\": {\"customer\": [\"شرکت الف\", \"شرکت ب\"]}}");
+        assertThat(answers.answer(seller, bot, List.of(), "الف یا ب").appendix())
+                .contains("| شرکت الف | 7 |", "| شرکت الف | 100 |", "تعداد کل: 2", "مشتری: شرکت الف یا شرکت ب").doesNotContain("Beta");
+        plan("{\"report\": %d, \"values\": {}}");
+        assertThat(answers.answer(seller, bot, List.of(), "همه").appendix()).contains("Beta", "تعداد کل: 3");
+
+        // The same reply for a filter with one value asks the user. It must not run without the filter.
+        reports.deleteAll();
+        save(sql, several.replace("true", "false"), true, bot, sales);
+        plan("{\"report\": %d, \"values\": {\"customer\": [\"شرکت الف\", \"شرکت ب\"]}}");
+        assertThat(answers.answer(seller, bot, List.of(), "الف یا ب").directAnswer()).contains("مشتری (شرکت الف");
+
+        save("SELECT 1 AS a FROM v_sales WHERE customer = :customer", several, true, bot, sales)
+                .andExpect(content().string(containsString("IN (:customer)")));
+    }
+
+    private void saveWithTotals(String sql, String totals) throws Exception {
+        mvc.perform(post("/admin/reports/save").param("title", "جمع " + tag).param("description", "جمع").param("sqlText", sql)
+                .param("totalColumns", totals).param("enabled", "true").param("chatbotIds", bot.getId().toString())
+                .param("departmentIds", sales.getId().toString()).with(admin()).with(csrf())).andExpect(redirectedUrl("/admin/reports"));
     }
 
     /** No report fits, or the reply is unusable: the ordinary path answers. */

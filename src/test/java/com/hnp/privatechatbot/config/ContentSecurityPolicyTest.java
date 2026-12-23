@@ -56,7 +56,7 @@ class ContentSecurityPolicyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/login", "/chat", "/admin", "/admin/users", "/admin/departments", "/admin/chatbots",
+    @ValueSource(strings = {"/login", "/chat", "/account/password", "/admin", "/admin/users", "/admin/departments", "/admin/chatbots",
             "/admin/documents", "/admin/roles", "/admin/settings", "/admin/chats", "/admin/attachments",
             "/admin/api-keys", "/admin/feedback", "/admin/documents/types", "/admin/reports", "/admin/reports/new", "/admin/reports/runs"})
     void everyPageIsServedWithTheEnforcedPolicyAndNoInlineCode(String path) throws Exception {

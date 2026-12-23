@@ -44,6 +44,10 @@ public class DataReport {
     @Column(name = "max_rows")
     private Integer maxRows;
 
+    /** Result columns that the application adds up, one name per line. Null when there are none. */
+    @Column(name = "total_columns", columnDefinition = "TEXT")
+    private String totalColumns;
+
     @Column(nullable = false)
     private boolean enabled;
 
@@ -64,4 +68,10 @@ public class DataReport {
             joinColumns = @JoinColumn(name = "report_id"),
             inverseJoinColumns = @JoinColumn(name = "department_id"))
     private Set<Department> departments = new HashSet<>();
+
+    /** {@link #totalColumns} as a list. */
+    public java.util.List<String> totals() {
+        return totalColumns == null ? java.util.List.of()
+                : totalColumns.lines().map(String::strip).filter(line -> !line.isEmpty()).toList();
+    }
 }

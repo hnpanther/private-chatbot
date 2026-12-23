@@ -2,6 +2,7 @@ package com.hnp.privatechatbot.controller;
 
 import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.report.ReportAdminService;
+import com.hnp.privatechatbot.report.ReportAnswerService;
 import com.hnp.privatechatbot.report.ReportAdminService.Draft;
 import com.hnp.privatechatbot.report.ReportDatabase;
 import com.hnp.privatechatbot.report.ReportParameter;
@@ -86,12 +87,13 @@ public class ReportAdminController {
                        @RequestParam(defaultValue = "") String sqlText,
                        @RequestParam(defaultValue = "[]") String parameters,
                        @RequestParam(required = false) Integer maxRows,
+                       @RequestParam(defaultValue = "") String totalColumns,
                        @RequestParam(defaultValue = "false") boolean enabled,
                        @RequestParam(required = false) Set<Long> chatbotIds,
                        @RequestParam(required = false) Set<Long> departmentIds,
                        @AuthenticationPrincipal UserDetails principal,
                        Model model, RedirectAttributes ra) {
-        Draft draft = draft(id, title, description, sqlText, parameters, maxRows, enabled, chatbotIds, departmentIds);
+        Draft draft = draft(id, title, description, sqlText, parameters, maxRows, totalColumns, enabled, chatbotIds, departmentIds);
         try {
             reports.save(draft, principal.getUsername());
             ra.addFlashAttribute("success", "گزارش «" + title.strip() + "» ذخیره شد.");
@@ -110,6 +112,7 @@ public class ReportAdminController {
                                                      @RequestParam(defaultValue = "") String sqlText,
                                                      @RequestParam(defaultValue = "[]") String parameters,
                                                      @RequestParam(required = false) Integer maxRows,
+                       @RequestParam(defaultValue = "") String totalColumns,
                                                      @RequestParam(required = false) Long trialDepartmentId,
                                                      @RequestParam Map<String, String> form,
                                                      @AuthenticationPrincipal UserDetails principal) {
@@ -119,10 +122,12 @@ public class ReportAdminController {
         });
         try {
             ReportResult result = reports.trial(
-                    draft(id, title, "", sqlText, parameters, maxRows, false, null, null), values, trialDepartmentId,
+                    draft(id, title, "", sqlText, parameters, maxRows, totalColumns, false, null, null), values, trialDepartmentId,
                     userService.findByUsername(principal.getUsername()));
-            return ResponseEntity.ok(Map.of("columns", result.columns(), "rows", result.rows(),
+            Map<String, Object> reply = new HashMap<>(Map.of("columns", result.columns(), "rows", result.rows(),
                     "truncated", result.truncated()));
+            if (result.summary() != null) reply.put("summary", result.summary());
+            return ResponseEntity.ok(reply);
         } catch (IllegalArgumentException ex) {
             return ResponseEntity.badRequest().body(Map.of("errorMessage", ex.getMessage()));
         } catch (ReportUnavailableException ex) {
@@ -173,12 +178,13 @@ public class ReportAdminController {
         model.addAttribute("databaseEnabled", database.isEnabled());
         model.addAttribute("databaseType", database.type());
         model.addAttribute("maxRowsLimit", database.maxRows());
+        model.addAttribute("shownRows", Math.min(ReportAnswerService.SHOWN_ROWS, database.maxRows()));
         return "admin/report-form";
     }
 
     private static Draft draft(Long id, String title, String description, String sqlText, String parameters,
-                               Integer maxRows, boolean enabled, Set<Long> chatbotIds, Set<Long> departmentIds) {
-        return new Draft(id, title, description, sqlText, parameters, maxRows, enabled,
+                               Integer maxRows, String totalColumns, boolean enabled, Set<Long> chatbotIds, Set<Long> departmentIds) {
+        return new Draft(id, title, description, sqlText, parameters, maxRows, totalColumns, enabled,
                 chatbotIds == null ? Set.of() : chatbotIds, departmentIds == null ? Set.of() : departmentIds);
     }
 }

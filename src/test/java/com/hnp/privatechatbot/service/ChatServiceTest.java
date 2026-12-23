@@ -298,6 +298,28 @@ class ChatServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    /** Users without CHAT_VIEW_CITATIONS get the same facts, but the model never receives a file name. */
+    @Test
+    void sourceNamesReachTheModelOnlyWithPermission() {
+        bot.setRagEnabled(true);
+        String context = "[منبع: قرارداد ۱۲.pdf | صفحه ۳]\nمبلغ ۵۰۰ ریال است. قرارداد ۱۲.pdf\n\n---\n\n"
+                + "[منبع: نامه.docx]\nمتن دوم\n\n---\n\n[منبع: قرارداد ۱۲.pdf | صفحه ۴]\nمتن سوم";
+        var found = new LlmService.RagRetrievalResult(context, List.of(
+                new com.hnp.privatechatbot.dto.RagCitationDto("قرارداد ۱۲.pdf", "صفحه ۳", "x", 1L)));
+        when(llmService.retrieveRag(any(), any(), any())).thenReturn(found);
+
+        var hidden = chatService.openEvidence(regularUser, bot, 100L, List.of(), "مبلغ؟", "", List.of(), "AUTO", false).rag();
+        assertThat(hidden.sourcesHidden()).isTrue();
+        assertThat(hidden.contextText()).doesNotContain("pdf", "docx", "صفحه", "منبع").contains("مبلغ ۵۰۰ ریال است", "متن سوم")
+                .containsSubsequence("[Document 1]", "[Document 2]", "[Document 1]");
+        // Saved for the audit pages, and removed from everything this user receives.
+        assertThat(hidden.citations()).hasSize(1);
+        assertThat(ChatService.visibleCitations(regularUser, hidden.citations())).isEmpty();
+
+        assertThat(chatService.openEvidence(adminUser, bot, 100L, List.of(), "مبلغ؟", "", List.of(), "AUTO", false).rag())
+                .isSameAs(found);
+    }
+
     @Test
     void verifiedSpreadsheetAnswerSkipsRetrieval() {
         when(spreadsheetAnalysisService.verifiedAnswer(eq(regularUser), eq(10L), eq(100L), any(), eq("جمع مبلغ")))

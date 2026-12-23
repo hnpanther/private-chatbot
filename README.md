@@ -309,6 +309,7 @@ On startup, three protected system groups are automatically seeded and synchroni
 ### 2. Cloning Built-in Groups & Creating Custom Groups (`/admin/roles`)
 
 - **Clone & Customize:** Any of the 3 default groups (or any existing custom group) can be **cloned in one click** at **`/admin/roles`** into a new group (e.g., `ROLE_SENIOR_ANALYST` cloned from `ROLE_USER` with `CHAT_VIEW_CITATIONS` and `CHAT_THINKING_TOGGLE` enabled, without granting admin panel access).
+- **Hidden sources:** Without `CHAT_VIEW_CITATIONS`, a user sees neither the document nor the report behind an answer. File names, locations and report names are also removed from the prompt, so the model cannot repeat them. To allow it, clone `ROLE_USER` and add this permission. Audit pages always show the sources.
 - **Create from Scratch:** Administrators create a custom group from any subset of `Permission`. The matrix on `/admin/roles` is the current list: chat (`CHAT_USE`, `CHAT_FEEDBACK`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`), images (`CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`), department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`) and administration (`ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`, `ADMIN_MANAGE_ATTACHMENTS`). File formats and image formats are chosen separately. An empty format list means every kind allowed by the checked upload permission.
 - **Per-Chatbot Delegated Group Ownership (`/admin/roles`):** Without granting full admin or department-wide roles, administrators can bind any group to **specific individual chatbots** (for example, granting a "Tender Managers" group ownership of the "Tender Chatbot") with three independent capabilities per chatbot:
   1. **Manage Chatbot RAG Files:** Upload, assign/detach, re-index, and delete RAG documents scoped to that chatbot at `/admin/documents` (shared documents also attached to other chatbots cannot be deleted by a single-bot manager).
@@ -910,7 +911,9 @@ ORDER BY SUM(amount) DESC
 
 - Write each variable value as `:name`. The form then asks for its label, type, accepted values and whether it is required. Values are validated and bound as prepared-statement parameters.
 - Users may write Shamsi or Gregorian dates. Use the "end of range" type with `<`, so the last day is included. For views that store Shamsi dates as text, use the Shamsi text type (`1405/07/01`).
-- Calculate totals and averages in the query. The model is told not to calculate from the rows.
+- The application counts the rows of every report. To add up columns as well, enter their names under "columns to add up". Use only columns whose rows share one unit. The figures cover all rows, including those that are not shown. Above 50,000 rows, or when reading takes longer than the time limit, no count or total is given.
+- Calculate averages and totals per group in the query. The model is told not to calculate from the rows.
+- For a filter with several values, such as "rejected or cancelled", write `(:status IS NULL OR status IN (:status))` and select "several values". It works for exact text and numbers, with up to 20 values.
 - Assign at least one chatbot and one department. A user needs both, and access to a parent department includes its children. An unassigned report is available to nobody.
 - The assignment decides who may use a report. Use `:allowed_departments` or `:current_username` in the query to decide which rows each person sees. The application fills these two, and the model cannot see or change them. `:allowed_departments` contains the "report code" set on `/admin/departments`. Without a code the report is refused.
 - An administrator can use every assigned report, and `:allowed_departments` then contains the codes of all departments.
@@ -918,7 +921,7 @@ ORDER BY SUM(amount) DESC
 
 ### What the user sees
 
-When a required value is missing, the chatbot asks for it. Otherwise the answer has a short text from the model, followed by the rows, the report name, the filters and the time. The application writes this second part, so its figures do not depend on the model. Up to 50 rows are shown, and a partial result is marked.
+When a required value is missing, the chatbot asks for it. Otherwise the answer has a short text from the model, followed by the rows, the count and totals, the filters and the time. The report name is added only for users with `CHAT_VIEW_CITATIONS`. The application writes this second part, so its figures do not depend on the model. A report shows up to 50 rows, or the number set in its form (at most `REPORT_DB_MAX_ROWS`). A shortened list ends with "…", while the count and totals still cover all rows.
 
 Returned rows are sent to the chat model of that chatbot. Assign reports with sensitive data only to chatbots whose model endpoint is approved for it. Each run is listed on `/admin/reports/runs` with the user, filters, duration and row count, but without the returned rows.
 
@@ -1273,6 +1276,7 @@ private-chatbot/
 | GET    | /api/chat/sessions/search       | Search session titles and message contents |
 | GET    | /api/chat/session/{id}/export   | Export a conversation as a UTF-8 Markdown file |
 | DELETE | /api/chat/session/{id}          | Delete a session and its messages |
+| GET, POST | /account/password | Change the own local password (page, CSRF protected). Refused for Active Directory only accounts |
 | PUT    | /api/chat/message/{id}/feedback | Rate an own assistant reply (`CHAT_FEEDBACK`): `helpful`, optional `reason` and `comment` |
 | DELETE | /api/chat/message/{id}/feedback | Withdraw the rating |
 | GET    | /api/chat/attachments/{id}/download | Download the owner's file. Images require `CHAT_DOWNLOAD_IMAGE`; documents require `CHAT_DOWNLOAD_ATTACHMENT` |
@@ -1517,7 +1521,7 @@ How authentication works when Active Directory is enabled:
 
 ## Security Notes
 
-- Change the default admin password immediately after first login
+- Change the default admin password immediately after first login. Every user with a local password can change it at `/account/password`, from the account menu. The entry is hidden for Active Directory only accounts. The new password needs at least 8 characters, other sessions of the account end, and wrong current passwords count towards the sign-in lockout
 - External ingestion API keys (`/admin/api-keys`, `pck_<keyId>_<secret>`) are hashed with **SHA-256** and verified in constant time — raw tokens are shown only once at creation and never stored in plaintext
 - Per-chatbot upstream LLM API keys are stored in the database so the application can authenticate outbound LLM calls — use restricted database credentials or a secrets manager in production
 - Give the report database account `SELECT` on approved views only. See [Database reports](#database-reports)

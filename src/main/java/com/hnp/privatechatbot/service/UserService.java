@@ -11,6 +11,7 @@ import com.hnp.privatechatbot.repository.UserRepository;
 import com.hnp.privatechatbot.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -41,6 +42,12 @@ import java.util.stream.Collectors;
 public class UserService implements UserDetailsService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    /** Shortest password that a user can choose for the own account. */
+    public static final int MIN_PASSWORD_LENGTH = 8;
+
+    /** BCrypt reads at most this many bytes. A Persian letter uses two. */
+    private static final int MAX_PASSWORD_BYTES = 72;
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -240,6 +247,39 @@ public class UserService implements UserDetailsService {
         log.info("User updated: id={}, username={}, loginType={}",
                 saved.getId(), saved.getUsername(), saved.getLoginType());
         return saved;
+    }
+
+    /**
+     * Changes the local password of the signed-in user.
+     *
+     * @return the new principal, so the caller can keep the current session
+     * @throws BadCredentialsException  when {@code current} is wrong
+     * @throws IllegalArgumentException with a Persian explanation when the new password is not accepted
+     */
+    @Transactional
+    public UserPrincipal changeOwnPassword(String username, String current, String replacement) {
+        User user = lookupByUsername(username)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found: " + username));
+        if (user.getLoginType() == User.LOGIN_TYPE_AD_ONLY) {
+            throw new IllegalArgumentException("رمز این حساب در دامنهٔ سازمان نگهداری می‌شود و از اینجا تغییر نمی‌کند.");
+        }
+        if (!passwordEncoder.matches(current, user.getPassword())) {
+            log.warn("Password change refused, wrong current password: username={}", user.getUsername());
+            throw new BadCredentialsException("Wrong current password");
+        }
+        if (replacement.isBlank() || replacement.length() < MIN_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("رمز جدید باید حداقل " + MIN_PASSWORD_LENGTH + " نویسه باشد.");
+        }
+        if (replacement.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new IllegalArgumentException("رمز جدید بیش از اندازه بلند است.");
+        }
+        if (replacement.equals(current) || replacement.equalsIgnoreCase(user.getUsername())) {
+            throw new IllegalArgumentException("رمز جدید نباید با رمز فعلی یا نام کاربری یکی باشد.");
+        }
+        user.setPassword(passwordEncoder.encode(replacement));
+        userRepository.save(user);
+        log.info("Password changed by its owner: username={}", user.getUsername());
+        return principalOf(user);
     }
 
     /** Updates only the allowed authentication mechanism ({@code loginType}) of an existing user. */

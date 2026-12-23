@@ -95,6 +95,31 @@ class ReportSqlAndValuesTest {
     }
 
     @Test
+    void severalValuesAreCheckedOneByOne() {
+        var state = new ReportParameter("state", "وضعیت", TEXT, false, List.of("رد شده", "لغو شده", "باز، فوری"), "", true);
+        assertThat(ReportValues.read(List.of(state), Map.of("state", "ردشده\nلغو شده\nرد شده"), "").bindings().get("state").value())
+                .isEqualTo(List.of("رد شده", "لغو شده"));
+        assertThat(ReportValues.read(List.of(state), Map.of("state", "باز، فوری"), "").filters()).containsEntry("وضعیت", "باز، فوری");
+        assertThat(ReportValues.read(List.of(state), Map.of("state", "رد شده، ناشناخته"), "").questions()).hasSize(1);
+        assertThat(ReportValues.read(List.of(state), Map.of("state", "همه"), "").bindings().get("state").value()).isNull();
+        var number = new ReportParameter("code", "کد", NUMBER, true, List.of(), "", true);
+        assertThat(ReportValues.read(List.of(number), Map.of("code", "1,200\n۳"), "").bindings().get("code").value())
+                .isEqualTo(List.of(new BigDecimal("1200"), new BigDecimal("3")));
+        var free = new ReportParameter("name", "نام", TEXT, true, List.of(), "", true);
+        assertThat(ReportValues.read(List.of(free), Map.of("name", "الف\nفولاد"), "فروش الف").questions()).containsExactly("نام");
+    }
+
+    @Test
+    void listParametersNeedAnInClause() {
+        for (String good : List.of("x IN (:a)", "(:a IS NULL OR x in ( :a ))", "x NOT IN (:a)")) {
+            assertThat(ReportSql.acceptsSeveral(ReportSql.parse("SELECT 1 FROM t WHERE " + good, Type.POSTGRESQL), "a")).as(good).isTrue();
+        }
+        for (String bad : List.of("x = :a", "x IN (:a) OR y = :a", ":a IS NULL", "x IN (1, :a)", "x IN (:a, 2)", "min(:a) = 1")) {
+            assertThat(ReportSql.acceptsSeveral(ReportSql.parse("SELECT 1 FROM t WHERE " + bad, Type.POSTGRESQL), "a")).as(bad).isFalse();
+        }
+    }
+
+    @Test
     void missingValuesAreAskedOrBoundAsNull() {
         var values = read(List.of(parameter("a", DATE), new ReportParameter("b", "b", TEXT, false, null, null)), Map.of("b", "همه"));
         assertThat(values.questions()).hasSize(1);

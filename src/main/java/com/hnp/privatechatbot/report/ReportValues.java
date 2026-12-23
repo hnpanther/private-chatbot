@@ -29,6 +29,9 @@ public record ReportValues(Map<String, ReportDatabase.Binding> bindings, Map<Str
                            List<String> questions) {
 
     private static final int MAX_TEXT = 200;
+    static final int MAX_VALUES = 20;
+    /** Separates the values of one parameter in {@code suggested}. */
+    static final String SEPARATOR = "\n";
     private static final Pattern DATE = Pattern.compile("(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?:[T ].*)?");
     /** Words that small models write instead of leaving an unknown value out. */
     private static final Pattern NO_VALUE = Pattern.compile(
@@ -54,6 +57,16 @@ public record ReportValues(Map<String, ReportDatabase.Binding> bindings, Map<Str
                 continue;
             }
             try {
+                if (parameter.multiple()) {
+                    List<Checked> several = several(parameter, value, conversation);
+                    bindings.put(parameter.name(), new ReportDatabase.Binding(
+                            several.stream().map(Checked::value).toList(), sqlType(parameter.type())));
+                    filters.put(parameter.label(), String.join(" یا ", several.stream().map(Checked::shown).toList()));
+                    continue;
+                }
+                if (value.contains(SEPARATOR)) {
+                    throw new IllegalArgumentException("Only one value is possible");
+                }
                 Checked checked = check(parameter, value, conversation);
                 bindings.put(parameter.name(), new ReportDatabase.Binding(checked.value(), sqlType(parameter.type())));
                 filters.put(parameter.label(), checked.shown());
@@ -65,6 +78,28 @@ public record ReportValues(Map<String, ReportDatabase.Binding> bindings, Map<Str
     }
 
     private record Checked(Object value, String shown) {}
+
+    /** Each value is checked like a single one. One wrong value makes the whole filter a question. */
+    private static List<Checked> several(ReportParameter parameter, String value, String conversation) {
+        try {
+            // A number ignores spaces, so two lines would otherwise become one number.
+            if (value.contains(SEPARATOR)) throw new IllegalArgumentException("Several values");
+            // An accepted value may itself contain a separator.
+            return List.of(check(parameter, value, conversation));
+        } catch (IllegalArgumentException notOneValue) {
+            String separators = parameter.type() == ReportParameter.Type.NUMBER ? "[\n;؛،]" : "[\n;؛،,]";
+            Map<Object, Checked> distinct = new LinkedHashMap<>();
+            for (String part : value.split(separators)) {
+                if (part.isBlank()) continue;
+                Checked checked = check(parameter, part.strip(), conversation);
+                distinct.putIfAbsent(checked.value(), checked);
+            }
+            if (distinct.isEmpty() || distinct.size() > MAX_VALUES) {
+                throw new IllegalArgumentException("Between 1 and " + MAX_VALUES + " values are possible");
+            }
+            return List.copyOf(distinct.values());
+        }
+    }
 
     private static Checked check(ReportParameter parameter, String value, String conversation) {
         if (value.length() > MAX_TEXT) {

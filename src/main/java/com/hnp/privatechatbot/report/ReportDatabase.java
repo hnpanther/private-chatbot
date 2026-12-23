@@ -45,6 +45,9 @@ public class ReportDatabase {
     /** A longer cell is cut, because one text column could otherwise fill the prompt. */
     static final int MAX_CELL = 500;
 
+    /** Rows read for the count and the totals. A larger result gets neither, because a partial total is wrong. */
+    static final int SCAN_ROWS = 50_000;
+
     /** A typed value for one placeholder. A {@code List} value expands to several bound values. */
     public record Binding(Object value, int nullType) {}
 
@@ -100,9 +103,14 @@ public class ReportDatabase {
     /**
      * Runs one parsed report with bound values.
      *
+     * <p>Rows beyond {@code rowLimit} are only counted and added up. Reading them in Java instead of wrapping the
+     * query keeps ORDER BY and WITH working, which SQL Server refuses inside a subquery.
+     *
+     * @param totals names of the columns to add up
      * @throws ReportUnavailableException when the database is unreachable, too slow or rejects the query
      */
-    public ReportResult run(ReportSql.Parsed sql, Map<String, Binding> values, int rowLimit) {
+    public ReportResult run(ReportSql.Parsed sql, Map<String, Binding> values, int rowLimit,
+                            List<String> totals) {
         StringBuilder text = new StringBuilder(sql.literals().getFirst());
         List<Binding> bound = new ArrayList<>();
         for (int i = 0; i < sql.names().size(); i++) {
@@ -114,8 +122,10 @@ public class ReportDatabase {
                 if (list.isEmpty()) {
                     throw new IllegalStateException("Empty list for report parameter " + sql.names().get(i));
                 }
-                list.forEach(item -> bound.add(new Binding(item, binding.nullType())));
-                text.append("?" + ",?".repeat(list.size() - 1));
+                // "(:x IS NULL OR column IN (:x))" needs all values in the list but only one in the comparison.
+                List<?> used = ReportSql.beforeIsNull(sql, i) ? list.subList(0, 1) : list;
+                used.forEach(item -> bound.add(new Binding(item, binding.nullType())));
+                text.append("?" + ",?".repeat(used.size() - 1));
             } else {
                 bound.add(binding);
                 text.append('?');
@@ -135,13 +145,15 @@ public class ReportDatabase {
                 }
                 try (PreparedStatement statement = connection.prepareStatement(text.toString())) {
                     statement.setQueryTimeout(timeoutSeconds);
-                    statement.setMaxRows(rowLimit + 1);
-                    statement.setFetchSize(Math.min(rowLimit + 1, 500));
+                    statement.setMaxRows(Math.max(rowLimit, SCAN_ROWS) + 1);
+                    // The MySQL driver keeps the whole result in memory unless it gets this special value.
+                    statement.setFetchSize(type() == ReportDbProperties.Type.MYSQL ? Integer.MIN_VALUE : 500);
                     for (int i = 0; i < bound.size(); i++) {
                         bind(statement, i + 1, bound.get(i));
                     }
+                    long deadline = System.nanoTime() + properties.getQueryTimeout().toNanos();
                     try (ResultSet rows = statement.executeQuery()) {
-                        return read(rows, rowLimit);
+                        return read(rows, rowLimit, totals, deadline);
                     }
                 }
             } finally {
@@ -228,16 +240,57 @@ public class ReportDatabase {
         }
     }
 
-    private static ReportResult read(ResultSet rows, int rowLimit) throws SQLException {
+    /** Adds up the chosen columns. A column with another type than a number is reported instead of guessed. */
+    private static final class Totals {
+        private final Map<Integer, BigDecimal> sums = new java.util.TreeMap<>();
+        private final List<String> columns;
+        private final List<String> invalid = new ArrayList<>();
+        private long count;
+
+        Totals(List<String> columns, List<String> wanted) {
+            this.columns = columns;
+            for (String name : wanted) {
+                int index = java.util.stream.IntStream.range(0, columns.size())
+                        .filter(i -> columns.get(i).equalsIgnoreCase(clean(name))).findFirst().orElse(-1);
+                if (index < 0) invalid.add(name);
+                else sums.put(index + 1, BigDecimal.ZERO);
+            }
+        }
+
+        void add(ResultSet rows) throws SQLException {
+            count++;
+            for (int index : List.copyOf(sums.keySet())) {
+                Object value = rows.getObject(index);
+                if (value == null) continue;
+                if (value instanceof Number number && !number.toString().matches(".*[a-zA-Z]{2}.*")) {
+                    sums.merge(index, new BigDecimal(number.toString()), BigDecimal::add);
+                } else {
+                    sums.remove(index);
+                    invalid.add(columns.get(index - 1));
+                }
+            }
+        }
+
+        ReportResult.Summary summary() {
+            Map<String, String> shown = new java.util.LinkedHashMap<>();
+            sums.forEach((index, sum) -> shown.put(columns.get(index - 1), plain(sum)));
+            return new ReportResult.Summary(count, shown);
+        }
+    }
+
+    private static ReportResult read(ResultSet rows, int rowLimit, List<String> wanted, long deadline) throws SQLException {
         ResultSetMetaData meta = rows.getMetaData();
         List<String> columns = new ArrayList<>();
         for (int i = 1; i <= meta.getColumnCount(); i++) {
             columns.add(clean(meta.getColumnLabel(i)));
         }
         List<List<String>> result = new ArrayList<>();
+        Totals totals = new Totals(columns, wanted);
         while (rows.next()) {
+            totals.add(rows);
             if (result.size() == rowLimit) {
-                return new ReportResult(columns, result, true);
+                boolean complete = scanRest(rows, totals, deadline);
+                return new ReportResult(columns, result, true, complete ? totals.summary() : null, totals.invalid);
             }
             List<String> cells = new ArrayList<>(columns.size());
             for (int i = 1; i <= columns.size(); i++) {
@@ -245,7 +298,25 @@ public class ReportDatabase {
             }
             result.add(cells);
         }
-        return new ReportResult(columns, result, false);
+        return new ReportResult(columns, result, false, totals.summary(), totals.invalid);
+    }
+
+    /** The rows for the answer are already read, so a slow or failing rest only costs the totals. */
+    private static boolean scanRest(ResultSet rows, Totals totals, long deadline) {
+        try {
+            while (rows.next()) {
+                totals.add(rows);
+                if (totals.count > SCAN_ROWS || System.nanoTime() > deadline) return false;
+            }
+            return totals.count <= SCAN_ROWS;
+        } catch (SQLException ex) {
+            log.warn("Report totals skipped: sqlState={}, vendorCode={}", ex.getSQLState(), ex.getErrorCode());
+            return false;
+        }
+    }
+
+    private static String plain(BigDecimal number) {
+        return number.signum() == 0 ? "0" : number.stripTrailingZeros().toPlainString();
     }
 
     /** Dates are shown in the Shamsi calendar and numbers without exponent or padding zeros. */
@@ -270,7 +341,7 @@ public class ReportDatabase {
         Object value = rows.getObject(index);
         return switch (value) {
             case null -> "";
-            case BigDecimal number -> number.signum() == 0 ? "0" : number.stripTrailingZeros().toPlainString();
+            case BigDecimal number -> plain(number);
             case Double number when Double.isFinite(number) -> BigDecimal.valueOf(number).stripTrailingZeros().toPlainString();
             case Float number when Float.isFinite(number) -> new BigDecimal(number.toString()).stripTrailingZeros().toPlainString();
             case LocalDateTime time -> dateTime(time);

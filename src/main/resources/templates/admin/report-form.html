@@ -57,8 +57,9 @@
                               data-input="syncParameters" th:text="${report.sqlText}"
                               placeholder="SELECT customer, SUM(amount) AS total&#10;FROM rpt.v_sales&#10;WHERE order_date >= :from_date AND order_date < :to_date&#10;  AND department_code IN (:allowed_departments)&#10;GROUP BY customer&#10;ORDER BY total DESC"></textarea>
                     <span class="pcb-hint">
-                        هر مقدار متغیر را به شکل <code class="mono" dir="ltr">:name</code> بنویسید. جمع و میانگین را در همین کوئری حساب کنید.
-                        برای فیلتر اختیاری بنویسید <code class="mono" dir="ltr">(:customer IS NULL OR customer LIKE :customer)</code>.
+                        هر مقدار متغیر را به شکل <code class="mono" dir="ltr">:name</code> بنویسید. میانگین و جمع به تفکیک گروه را در همین کوئری حساب کنید.
+                        برای فیلتر اختیاری بنویسید <code class="mono" dir="ltr">(:customer IS NULL OR customer LIKE :customer)</code>
+                        و برای فیلتری که چند مقدار می‌گیرد <code class="mono" dir="ltr">(:status IS NULL OR status IN (:status))</code>.
                         نام ستون‌ها عنوان جدول پاسخ می‌شود و می‌تواند فارسی باشد.
                     </span>
                     <span class="pcb-hint">
@@ -74,9 +75,16 @@
                     <div id="parameterCards"></div>
                 </div>
                 <div class="pcb-field">
-                    <label class="pcb-label" for="reportMaxRows">سقف ردیف (اختیاری)</label>
+                    <label class="pcb-label" for="reportTotals">ستون‌هایی که جمع زده شوند (اختیاری، هر کدام در یک خط)</label>
+                    <textarea class="pcb-textarea" id="reportTotals" name="totalColumns" rows="2" dir="auto"
+                              placeholder="مبلغ" th:text="${report.totalColumns}"></textarea>
+                    <span class="pcb-hint">نام ستون را مثل نتیجهٔ کوئری بنویسید. فقط ستون‌هایی را وارد کنید که همهٔ ردیف‌ها یک واحد دارند، مثلاً همه ریال. تعداد ردیف‌ها همیشه خودکار شمرده می‌شود. برای نتیجهٔ بیش از ۵۰٬۰۰۰ ردیف، جمع و تعداد نمایش داده نمی‌شود.</span>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="reportMaxRows">حداکثر ردیف نمایشی در پاسخ (اختیاری)</label>
                     <input type="number" class="pcb-input mono" dir="ltr" id="reportMaxRows" name="maxRows" min="1" th:max="${maxRowsLimit}"
-                           th:value="${report.maxRows}" th:placeholder="${maxRowsLimit}">
+                           th:value="${report.maxRows}" th:placeholder="${shownRows}">
+                    <span class="pcb-hint" th:text="'فقط فهرست کوتاه می‌شود و ادامهٔ آن با «…» نشان داده می‌شود. تعداد کل و جمع از همهٔ ردیف‌ها حساب می‌شود. بیشترین مقدار مجاز ' + ${maxRowsLimit} + ' است.'"></span>
                 </div>
             </div>
 
@@ -159,6 +167,8 @@
         </div>
         <label class="pcb-switch-row"><input type="checkbox" data-part="required">
             <span style="font-size:0.84rem;">اجباری: اگر کاربر نگفته باشد، چت‌بات می‌پرسد</span></label>
+        <label class="pcb-switch-row"><input type="checkbox" data-part="multiple">
+            <span style="font-size:0.84rem;">چند مقدار: کاربر بتواند مثلاً «ردشده یا لغوشده» بگوید. در کوئری <code class="mono" dir="ltr">IN (:name)</code> لازم است</span></label>
     </fieldset>
 </template>
 

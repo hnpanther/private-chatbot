@@ -1847,6 +1847,15 @@ body.workspace-body {
     .signin-brand h2 { font-size: 1.1rem; margin: 0; }
 }
 
+/* Single-card pages: error page and password change. */
+.message-page { min-height: calc(100dvh - 5rem); display: grid; place-items: center; padding: 1.5rem 1rem; }
+.message-card {
+    width: min(100%, 460px); padding: clamp(1.4rem, 4vw, 2.4rem); border-radius: 1.2rem;
+    border: 1px solid var(--border-default); background: var(--bg-surface); box-shadow: var(--shadow-md);
+}
+.message-card h1 { font-size: 1.35rem; font-weight: 800; margin-bottom: 1rem; }
+.message-code { font-size: 3rem; font-weight: 800; line-height: 1.2; color: var(--brand); }
+
 /* ── 10. Command Palette (Ctrl+K) & Toasts ──────────────────────────────── */
 .cmd-list {
     max-height: 330px;

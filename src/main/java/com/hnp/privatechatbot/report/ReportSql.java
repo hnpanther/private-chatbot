@@ -33,6 +33,8 @@ public final class ReportSql {
             "waitfor", "bulk", "openrowset", "openquery", "opendatasource", "copy", "vacuum", "lock", "handler",
             "load_file", "xp_cmdshell", "sp_executesql", "pg_sleep", "dblink", "lo_import", "lo_export", "set_config");
 
+    private static final Pattern IS_NULL = Pattern.compile("(?i)\\s*\\bIS\\s+(?:NOT\\s+)?NULL\\b");
+    private static final Pattern IN_OPEN = Pattern.compile("(?i)\\bIN\\s*\\(\\s*$");
     private static final Pattern START = Pattern.compile("(?is)^(select|with)\\b.*");
 
     /** Text around the placeholders. {@code literals} has one element more than {@code names}. */
@@ -111,6 +113,24 @@ public final class ReportSql {
         }
         literals.add(current.toString());
         return new Parsed(List.copyOf(literals), List.copyOf(names));
+    }
+
+    /** True when the placeholder at {@code index} is only compared with NULL, as in {@code :x IS NULL}. */
+    static boolean beforeIsNull(Parsed sql, int index) {
+        return IS_NULL.matcher(sql.literals().get(index + 1)).lookingAt();
+    }
+
+    /** A list of values works only inside {@code IN (:name)}. Any other use would silently ignore all but one. */
+    static boolean acceptsSeveral(Parsed sql, String name) {
+        boolean listed = false;
+        for (int i = 0; i < sql.names().size(); i++) {
+            if (!sql.names().get(i).equals(name) || beforeIsNull(sql, i)) continue;
+            if (!IN_OPEN.matcher(sql.literals().get(i)).find() || !sql.literals().get(i + 1).stripLeading().startsWith(")")) {
+                return false;
+            }
+            listed = true;
+        }
+        return listed;
     }
 
     /** A doubled closing character is an escaped one. A backslash is refused because databases read it differently. */

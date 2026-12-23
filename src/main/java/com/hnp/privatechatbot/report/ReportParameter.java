@@ -13,10 +13,16 @@ import java.util.List;
  * @param required when false, a missing value is bound as SQL {@code NULL}
  * @param allowed  accepted values, empty when every value of the type is accepted
  * @param hint     optional explanation for the model
+ * @param multiple accepts several values, for a query with {@code IN (:name)}
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ReportParameter(String name, String label, Type type, boolean required, List<String> allowed,
-                              String hint) {
+                              String hint, boolean multiple) {
+
+    /** A parameter with one value. */
+    public ReportParameter(String name, String label, Type type, boolean required, List<String> allowed, String hint) {
+        this(name, label, type, required, allowed, hint, false);
+    }
 
     /** How a value is read, checked and bound. */
     public enum Type {
@@ -35,6 +41,11 @@ public record ReportParameter(String name, String label, Type type, boolean requ
 
         public String getTitleFa() {
             return titleFa;
+        }
+
+        /** Ranges and patterns have no list form in SQL. */
+        boolean allowsSeveral() {
+            return this == TEXT || this == NUMBER;
         }
 
         boolean isDate() {

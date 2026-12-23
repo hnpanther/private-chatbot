@@ -33,6 +33,7 @@ public class ReportAdminService {
     /** Rows returned to the trial panel. */
     private static final int TRIAL_ROWS = 20;
     private static final int MAX_PARAMETERS = 20;
+    private static final int MAX_TOTALS = 10;
     private static final Pattern NAME = Pattern.compile("[a-z_][a-z0-9_]{0,39}");
 
     private final ReportDatabase database;
@@ -45,11 +46,11 @@ public class ReportAdminService {
 
     /** Values of the edit form. */
     public record Draft(Long id, String title, String description, String sqlText, String parameters, Integer maxRows,
-                        boolean enabled, Set<Long> chatbotIds, Set<Long> departmentIds) {
+                        String totalColumns, boolean enabled, Set<Long> chatbotIds, Set<Long> departmentIds) {
 
         /** Empty form of a new report. */
         public static Draft blank() {
-            return new Draft(null, "", "", "", "[]", null, true, Set.of(), Set.of());
+            return new Draft(null, "", "", "", "[]", null, "", true, Set.of(), Set.of());
         }
 
         static Draft of(DataReport r) {
@@ -58,7 +59,7 @@ public class ReportAdminService {
             Set<Long> units = new HashSet<>();
             r.getDepartments().forEach(d -> units.add(d.getId()));
             return new Draft(r.getId(), r.getTitle(), r.getDescription(), r.getSqlText(), r.getParameters(),
-                    r.getMaxRows(), r.isEnabled(), bots, units);
+                    r.getMaxRows(), r.getTotalColumns(), r.isEnabled(), bots, units);
         }
     }
 
@@ -96,8 +97,9 @@ public class ReportAdminService {
         String description = text(draft.description(), 2000, "توضیح گزارش");
         List<ReportParameter> parameters = parameters(draft);
         if (draft.maxRows() != null && (draft.maxRows() < 1 || draft.maxRows() > database.maxRows())) {
-            throw new IllegalArgumentException("سقف ردیف باید بین ۱ و " + database.maxRows() + " باشد.");
+            throw new IllegalArgumentException("حداکثر ردیف نمایشی باید بین ۱ و " + database.maxRows() + " باشد.");
         }
+        List<String> totals = totals(draft);
         reports.findByTitle(title).filter(other -> !other.getId().equals(draft.id())).ifPresent(other -> {
             throw new IllegalArgumentException("گزارش دیگری با این عنوان وجود دارد.");
         });
@@ -107,6 +109,7 @@ public class ReportAdminService {
         report.setSqlText(draft.sqlText().strip());
         report.setParameters(ReportParameters.toJson(parameters));
         report.setMaxRows(draft.maxRows());
+        report.setTotalColumns(totals.isEmpty() ? null : String.join("\n", totals));
         report.setEnabled(draft.enabled());
         report.setChatBots(new HashSet<>(chatBots.findAllById(draft.chatbotIds())));
         report.setDepartments(new HashSet<>(departments.findAllById(draft.departmentIds())));
@@ -163,8 +166,14 @@ public class ReportAdminService {
             throw new IllegalArgumentException("برای این واحد کد گزارش ثبت نشده است. آن را در صفحهٔ واحدهای سازمانی وارد کنید.");
         }
         String title = draft.title() == null || draft.title().isBlank() ? "گزارش ذخیره‌نشده" : draft.title().strip();
-        return runner.run(new ReportRunner.Origin(draft.id(), title.length() > 150 ? title.substring(0, 150) : title,
-                actor.getUsername(), null), sql, server, values, Math.min(TRIAL_ROWS, database.rowLimit(draft.maxRows())));
+        ReportResult result = runner.run(new ReportRunner.Origin(draft.id(), title.length() > 150 ? title.substring(0, 150) : title,
+                actor.getUsername(), null), sql, server, values, Math.min(TRIAL_ROWS, database.rowLimit(draft.maxRows())),
+                totals(draft));
+        if (!result.invalidTotals().isEmpty()) {
+            throw new IllegalArgumentException("این ستون‌ها در نتیجه نیستند یا عدد ندارند و جمع زده نمی‌شوند: "
+                    + String.join("، ", result.invalidTotals()));
+        }
+        return result;
     }
 
     /** Audit entries, newest first. */
@@ -178,7 +187,8 @@ public class ReportAdminService {
 
     /** The definitions must cover exactly the placeholders of the query, apart from the ones the server fills. */
     private List<ReportParameter> parameters(Draft draft) {
-        Set<String> used = new LinkedHashSet<>(ReportSql.parse(draft.sqlText(), database.type()).parameters());
+        ReportSql.Parsed sql = ReportSql.parse(draft.sqlText(), database.type());
+        Set<String> used = new LinkedHashSet<>(sql.parameters());
         used.removeAll(ReportSql.SERVER_PARAMETERS);
         if (used.size() > MAX_PARAMETERS) {
             throw new IllegalArgumentException("تعداد پارامترها بیش از " + MAX_PARAMETERS + " است.");
@@ -202,6 +212,12 @@ public class ReportAdminService {
             if (parameter.type().isDate() && !parameter.allowed().isEmpty()) {
                 throw new IllegalArgumentException("برای پارامتر تاریخ " + name + " مقدار مجاز تعریف نمی‌شود.");
             }
+            if (parameter.multiple() && !parameter.type().allowsSeveral()) {
+                throw new IllegalArgumentException("پارامتر " + name + " فقط با نوع «متن دقیق» یا «عدد» می‌تواند چند مقدار بگیرد.");
+            }
+            if (parameter.multiple() && !ReportSql.acceptsSeveral(sql, name)) {
+                throw new IllegalArgumentException("پارامتر " + name + " چند مقدار می‌گیرد. آن را در کوئری به شکل IN (:" + name + ") بنویسید.");
+            }
             if (parameter.type() == ReportParameter.Type.NUMBER
                     && !parameter.allowed().stream().allMatch(ReportValues::isNumber)) {
                 throw new IllegalArgumentException("مقدارهای مجاز پارامتر " + name + " باید عدد باشند.");
@@ -209,6 +225,16 @@ public class ReportAdminService {
             result.add(parameter);
         }
         return result;
+    }
+
+    /** Column names typed one per line. The trial run tells whether they exist, because only the database knows. */
+    private static List<String> totals(Draft draft) {
+        List<String> names = draft.totalColumns() == null ? List.of()
+                : draft.totalColumns().lines().map(String::strip).filter(line -> !line.isEmpty()).distinct().toList();
+        if (names.size() > MAX_TOTALS || names.stream().anyMatch(name -> name.length() > 100)) {
+            throw new IllegalArgumentException("برای جمع حداکثر " + MAX_TOTALS + " ستون با نام کوتاه‌تر از ۱۰۰ نویسه وارد کنید.");
+        }
+        return names;
     }
 
     private static String text(String value, int max, String label) {

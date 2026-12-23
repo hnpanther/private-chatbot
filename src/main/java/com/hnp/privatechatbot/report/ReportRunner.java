@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -26,12 +27,12 @@ public class ReportRunner {
      * @throws ReportUnavailableException after recording the failure
      */
     public ReportResult run(Origin origin, ReportSql.Parsed sql, Map<String, ReportDatabase.Binding> server,
-                            ReportValues values, int rowLimit) {
+                            ReportValues values, int rowLimit, List<String> totals) {
         Map<String, ReportDatabase.Binding> all = new HashMap<>(values.bindings());
         all.putAll(server);
         long start = System.nanoTime();
         try {
-            ReportResult result = database.run(sql, all, rowLimit);
+            ReportResult result = database.run(sql, all, rowLimit, totals);
             record(origin, values, start, result.rows().isEmpty() ? DataReportRun.Outcome.EMPTY
                     : DataReportRun.Outcome.OK, result.rows().size());
             return result;

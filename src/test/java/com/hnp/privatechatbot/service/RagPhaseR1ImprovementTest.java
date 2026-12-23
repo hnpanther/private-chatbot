@@ -288,6 +288,12 @@ class RagPhaseR1ImprovementTest {
                 .contains("numbered checklist")
                 .contains("Never combine figures, dates, or conditions from different documents")
                 .contains("Quote amounts, currencies, dates, deadlines, and identifiers exactly");
+
+        // A user without the source permission gets the same evidence, without a request for citations.
+        llm.chatWithRag(bot, List.of(), "مدارک لازم ارزیابی چیست؟", rag.withoutSources(), false);
+        assertThat(msgCaptor.getValue().getFirst().getText())
+                .contains(LlmService.HIDDEN_SOURCE_RULE, "numbered checklist", "۲. گواهی صلاحیت پیمانکاری")
+                .doesNotContain("[source | location]", "name the document", "منبع:");
     }
 
     @Test

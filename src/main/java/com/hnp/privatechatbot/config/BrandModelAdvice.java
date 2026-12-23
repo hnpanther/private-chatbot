@@ -1,13 +1,18 @@
 package com.hnp.privatechatbot.config;
 
+import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.security.UserPrincipal;
 import com.hnp.privatechatbot.service.AppSettingService;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
 
 /**
- * Puts the administrator-chosen product name and logo flag on every page, including login.
+ * Puts the administrator-chosen product name, the logo flag and the state of the account menu on every page.
  */
 @ControllerAdvice
 @RequiredArgsConstructor
@@ -16,10 +21,19 @@ public class BrandModelAdvice {
     private final AppSettingService settings;
 
     @ModelAttribute
-    public void brand(Model model) {
+    public void brand(Model model, HttpServletRequest request) {
+        // The settings are in the database, which may be the reason for the error. The page has its own defaults.
+        if (request.getDispatcherType() == DispatcherType.ERROR) return;
         AppSettingService.Brand brand = settings.brand();
         model.addAttribute("brandTitle", brand.title());
         model.addAttribute("brandSubtitle", brand.subtitle());
         model.addAttribute("brandLogo", brand.logo());
+    }
+
+    /** An account that signs in only through Active Directory has no local password to change. */
+    @ModelAttribute("canChangePassword")
+    public boolean canChangePassword(Authentication authentication) {
+        return authentication != null && !(authentication.getPrincipal() instanceof UserPrincipal principal
+                && principal.getLoginType() == User.LOGIN_TYPE_AD_ONLY);
     }
 }

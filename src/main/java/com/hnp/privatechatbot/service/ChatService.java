@@ -641,6 +641,9 @@ public class ChatService {
         LlmService.RagRetrievalResult rag = org
                 ? LlmService.RagRetrievalResult.withFiles(llmService.retrieveRag(chatBot, history, question), inline)
                 : LlmService.RagRetrievalResult.empty();
+        if (rag != null && !user.hasPermission(Permission.CHAT_VIEW_CITATIONS)) {
+            rag = rag.withoutSources();
+        }
         AttachmentTooLargeException tooBig = oversized
                 ? new AttachmentTooLargeException(inline == null ? 0 : inline.length(), 0)
                 : null;

@@ -20,6 +20,8 @@
             label: until ? 'تا تاریخ' : date && /^(from|start)/.test(name) ? 'از تاریخ' : '',
             type: until ? 'DATE_UNTIL' : date ? 'DATE' : 'TEXT',
             required: date,
+            // IN (:name) is the form that needs several values.
+            multiple: !date && new RegExp(`\\bin\\s*\\(\\s*:${name}\\b`, 'i').test(sql.value),
             allowed: [],
             hint: ''
         };
@@ -38,6 +40,7 @@
             label: part('label').value.trim(),
             type: part('type').value,
             required: part('required').checked,
+            multiple: part('multiple').checked,
             allowed: part('allowed').value.split('\n').map((v) => v.trim()).filter(Boolean),
             hint: part('hint').value.trim()
         });
@@ -53,12 +56,15 @@
         part('label').value = value.label === name ? '' : value.label;
         part('type').value = value.type;
         part('required').checked = value.required;
+        part('multiple').checked = value.multiple;
         part('allowed').value = value.allowed.join('\n');
         part('hint').value = value.hint;
         // A list of accepted values makes no sense for dates.
         const toggleAllowed = () => {
             part('allowed').disabled = /DATE|SHAMSI/.test(part('type').value);
             if (part('allowed').disabled) part('allowed').value = '';
+            part('multiple').disabled = !['TEXT', 'NUMBER'].includes(part('type').value);
+            if (part('multiple').disabled) part('multiple').checked = false;
         };
         part('type').addEventListener('change', toggleAllowed);
         toggleAllowed();
@@ -127,9 +133,12 @@
         const head = reply.columns.map((c) => `<th dir="auto">${escapeHtml(c)}</th>`).join('');
         const body = reply.rows.map((row) =>
             `<tr>${row.map((cell) => `<td dir="auto">${escapeHtml(cell)}</td>`).join('')}</tr>`).join('');
+        const figures = reply.summary
+            ? ` تعداد کل: ${reply.summary.count}` + Object.entries(reply.summary.sums).map(([c, v]) => ` · جمع ${c}: ${v}`).join('')
+            : '';
         const note = reply.rows.length === 0 ? 'کوئری درست اجرا شد ولی ردیفی برنگرداند.'
             : reply.truncated ? `${reply.rows.length} ردیف نخست نشان داده شده است.` : `${reply.rows.length} ردیف.`;
-        target.innerHTML = `<p class="pcb-hint">${note}</p>`
+        target.innerHTML = `<p class="pcb-hint">${note}${escapeHtml(figures)}</p>`
             + `<div class="md-table-wrap"><table class="md-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
 
@@ -150,7 +159,7 @@
 
     try {
         JSON.parse(document.getElementById('reportParameters').value || '[]')
-            .forEach((p) => settings.set(p.name, {...guess(p.name), ...p}));
+            .forEach((p) => settings.set(p.name, {...guess(p.name), multiple: false, ...p}));
     } catch {
         // A damaged value starts with empty settings. The server refuses it as well.
     }

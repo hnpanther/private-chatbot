@@ -13,6 +13,7 @@ import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.FeedbackService;
 import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.UserService;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.HashMap;
 
@@ -45,6 +47,13 @@ public class ChatController {
     private final ChatAttachmentPolicyService attachmentPolicy;
     private final ChatAttachmentService attachments;
     private final FeedbackService feedbackService;
+
+    /** A deleted conversation or a chatbot of another department is a missing page, not a failure of the application. */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public void notFound(IllegalArgumentException ex, HttpServletResponse response) throws IOException {
+        log.info("Chat page not found: {}", ex.getMessage());
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+    }
 
     /** Renders the chat home page with the list of accessible chatbots. */
     @GetMapping
