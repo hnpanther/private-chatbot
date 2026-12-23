@@ -1,0 +1,10 @@
+# Copy to /etc/systemd/system/. Runs every night, or after the next start when the machine was off.
+[Unit]
+Description=Nightly backup of the private chatbot
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

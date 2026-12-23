@@ -377,6 +377,7 @@ These workstreams supplement the product phases above. They describe future deli
 
 - Correlate REST, SSE, retrieval, model calls and workers with a trace ID. Expose restricted Actuator probes and Micrometer metrics. Deploy offline Prometheus, Grafana, Loki, OpenTelemetry and GPU monitoring as needed. Measure queue wait, extraction time, first token, throughput, model errors, empty evidence, tokens and GPU memory. Avoid prompt text and user IDs in metric labels.
 - Exercise 5 and 10 concurrent sessions with long contexts, cancellation and provider outages. Establish p50/p95 latency and error budgets. Add per-model capacity, user fairness, bounded queues, atomic token reservations, cancellation, idempotency, circuit breakers and policy-approved fallback. Verify refunds on failure and cross-instance exclusion before horizontal scaling.
+- Delivered: daily backup and tested restore scripts in `deploy/backup`. Point-in-time recovery and the points below remain open.
 - Agree on recovery time and data-loss targets. Back up PostgreSQL with point-in-time recovery, blobs, model manifests, configuration and key references. Restore into an isolated network and reconcile file hashes, vector counts, permissions and representative answers. Test shutdown during ingestion, failed upgrades and rollback. Package signed offline dependencies and record migration compatibility.
 - Introduce load balancing, shared session and capacity state, replicated storage and database failover only after load and recovery tests justify them. Rehearse losing one node during an active stream and a document update.
 
@@ -491,13 +492,25 @@ Still open: a per-user rate limit, an encrypted or external store for the connec
 - When a required value is missing or ambiguous, the chatbot asks the user instead of guessing.
 - Start with one system and about ten frequent questions collected from its users.
 
-### 13.2. Restricted query builder
+### 13.2. Several reports in one answer
+Today a question uses at most one report. Start this step only when the feedback of the pilot shows that users really ask about several subjects at once. A report with a `JOIN` or a view remains better for related data, because the database matches the rows exactly.
+
+- The planner may choose up to three reports, or one report with different filters, such as this year and last year. This stays one model call.
+- Check access and values for each report separately. Ask once for all missing values.
+- Print each table with its own title, filters and time. The model only writes the explanation and must not join or add up rows of different reports.
+- When one report fails, show the others and name the one that failed. Divide the prompt space between the results.
+- Record every run in the audit list as today.
+- Test two unrelated subjects, a comparison of two periods, a missing value in one report, a report that the user may not use, and a question that needs only one report.
+
+Chained reports, where one result is the input of the next, stay out of scope. An error in the first step would make the whole answer wrong.
+
+### 13.3. Restricted query builder
 - For questions without an approved query, the model returns a typed plan with columns, filters, grouping, aggregates, sorting and a limit, chosen from an allowlist. The server builds the SQL. This is the approach of phase 7 for spreadsheets, applied to approved views.
 - Show the interpreted filters beside the answer, so the user can notice a misunderstood question.
 
 Free SQL written by the model is out of scope. Besides the security risk, a valid query can return a wrong number that nobody notices.
 
-### 13.3. Required safeguards
+### 13.4. Required safeguards
 - **Source access:** Use a database account that can only read approved views without sensitive columns, preferably on a replica. Prefer the system's own API when it has a suitable one.
 - **User access:** Apply the caller's identity and department inside the query. Never rely on an instruction to the model. Refuse the query when the caller cannot be mapped to a permitted scope.
 - **Credentials:** Store connection secrets encrypted or as external references, and never show them in the UI, logs or prompts.
@@ -506,7 +519,7 @@ Free SQL written by the model is out of scope. Besides the security risk, a vali
 - **Untrusted values:** Treat text from the database as data, not as instructions to the model.
 - **Evidence and audit:** Show the source name and the time of the data beside the answer. Record who ran which query, with its duration and row count, but not the returned rows.
 
-### 13.4. Acceptance gate
+### 13.5. Acceptance gate
 - Compare the answers to the approved questions with the reference system, including empty results, Persian and Latin digits, Shamsi dates and units.
 - Prove that a user cannot read another department's rows by rephrasing the question or changing a parameter.
 - Test injection attempts in parameters and stored text, timeouts, a lost connection and a result above the row limit.

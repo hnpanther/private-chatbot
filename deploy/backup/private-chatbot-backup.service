@@ -1,0 +1,9 @@
+# Copy to /etc/systemd/system/ and change the path in ExecStart. See README.md.
+[Unit]
+Description=Back up the private chatbot
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/private-chatbot/deploy/backup/backup.sh

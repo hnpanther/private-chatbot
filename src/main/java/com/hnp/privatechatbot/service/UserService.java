@@ -96,7 +96,19 @@ public class UserService implements UserDetailsService {
                     log.warn("User lookup failed — account not found: username={}", username);
                     return new UsernameNotFoundException("User not found: " + username);
                 });
+        UserPrincipal principal = principalOf(user);
+        log.debug("Principal built: username={}, enabled={}, loginType={}, roles={}",
+                user.getUsername(), user.isEnabled(), user.getLoginType(), principal.getAuthorities());
+        return principal;
+    }
 
+    /** The present state of a signed-in account, or empty when it was deleted. Runs with every request. */
+    @Transactional(readOnly = true)
+    public Optional<UserPrincipal> currentPrincipal(Long userId) {
+        return userRepository.findById(userId).map(this::principalOf);
+    }
+
+    private UserPrincipal principalOf(User user) {
         List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
         for (Role role : user.getRoles()) {
             authorities.add(new SimpleGrantedAuthority(role.getName()));
@@ -111,9 +123,6 @@ public class UserService implements UserDetailsService {
                 authorities.add(new SimpleGrantedAuthority(botAuth));
             }
         }
-
-        log.debug("Principal built: username={}, enabled={}, loginType={}, roles={}",
-                user.getUsername(), user.isEnabled(), user.getLoginType(), authorities);
 
         return new UserPrincipal(
                 user.getId(),

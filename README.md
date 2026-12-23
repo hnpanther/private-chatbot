@@ -1456,6 +1456,7 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
      --network private-chatbot-net \
      -p 8081:8081 \
      -v "$(pwd)/ProdLogs:/app/ProdLogs" \
+     -v "$(pwd)/data:/app/data" \
      -e DB_URL=jdbc:postgresql://private-chatbot-db:5432/chatbot_db \
      -e DB_USERNAME=postgres \
      -e DB_PASSWORD=change_me_strong_password \
@@ -1477,6 +1478,10 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
      cp deploy/docker/tools/vllm/.env.example deploy/docker/tools/vllm/.env
      docker compose -f deploy/docker/tools/vllm/docker-compose.yml --env-file deploy/docker/tools/vllm/.env up -d
      ```
+
+## Backup and restore
+
+[`deploy/backup`](./deploy/backup/README.md) holds scripts for Linux and Windows that save the database and the `data` folder together, delete old backups and restore into a new database. Test a restore before the application goes into production.
 
 ## Offline Deployment
 
@@ -1516,6 +1521,7 @@ How authentication works when Active Directory is enabled:
 - External ingestion API keys (`/admin/api-keys`, `pck_<keyId>_<secret>`) are hashed with **SHA-256** and verified in constant time — raw tokens are shown only once at creation and never stored in plaintext
 - Per-chatbot upstream LLM API keys are stored in the database so the application can authenticate outbound LLM calls — use restricted database credentials or a secrets manager in production
 - Give the report database account `SELECT` on approved views only. See [Database reports](#database-reports)
+- Every request reads the account again (`CurrentAccessFilter`). A disabled or deleted account, a new password and a changed sign-in method end the session with the next request, and changed groups apply without a new sign-in. An answer that is already being written is still finished
 - CSRF protection is enabled for all form submissions
 - `/api/**` endpoints disable CSRF (`/api/chat/**` requires an authenticated user session; `/api/v1/external/**` requires a valid `pck_...` API key and returns `401` JSON when missing or invalid)
 

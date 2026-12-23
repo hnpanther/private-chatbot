@@ -46,3 +46,6 @@ data/
 deploy/docker/tools/vllm/storage/
 deploy/docker/tools/tika/tessdata/
 src/main/resources/application-local.properties
+
+### Backup settings of one server ###
+deploy/backup/backup.env

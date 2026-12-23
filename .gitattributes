@@ -1,2 +1,8 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+
+# Scripts and settings that also run on Linux
+*.sh text eol=lf
+*.service text eol=lf
+*.timer text eol=lf
+backup.env.example text eol=lf

@@ -47,6 +47,9 @@ Authentication mirrors the `file-management` enterprise security architecture:
 - **LDAPS Truststore & Multi-Controller Failover:** `url` accepts multiple space- or comma-separated controllers (`ldaps://dc01:636 ldaps://dc02:636`). `LdapTrustStoreSocketFactory` pins self-signed DC or private CA certificates from a PKCS12/JKS file without altering JVM `cacerts`. Setting `verify-hostname=false` requires a truststore pin.
 - **Brute-Force Lockout:** `LockoutAuthenticationManager` + `LoginAttempts` lock a username for `lock-minutes` (default 15) after `max-failed-attempts` (default 5) consecutive wrong passwords and redirect to `/login?locked=true`. Admins can unlock locked users early from `/admin/users`.
 
+### Account Changes During a Session
+Every request reads the account again (`CurrentAccessFilter`). A disabled or deleted account, a new password and a changed sign-in method end the session with the next request, and changed groups apply without a new sign-in. An answer that is already being written is still finished. Keep the ASYNC branch of the filter: a stream is authorized again when it ends, and must see the permissions of its start.
+
 ### Spring AI 2.0 — OpenAI Client
 `OpenAiApi` class was removed. Use `OpenAIClientImpl(ClientOptions)` from `com.openai.client`.
 `ClientOptions.builder()` requires an explicit `httpClient` — use `SpringAiOpenAiHttpClient.builder().build()`.
@@ -422,6 +425,8 @@ Deployment manifests live under `deploy/docker/`:
 - `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (`--target prebuilt` and full source build, Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, and `.env.example`.
 - `deploy/docker/tools/vllm/` — Sample GPU `vLLM` OpenAI-compatible inference Compose stack and `.env.example`.
 - `deploy/docker/tools/tika/` — Hardened two-lane Apache Tika 4.1 (`tika-text` on 9998 + `tika-ocr` Persian/English `fas+eng` & JPEG 2000 support on 9999), matching the `file-management` platform architecture.
+
+`deploy/backup/` holds `backup.sh`, `backup.ps1` and the matching restore scripts, which always restore into a new database and folder. Keep the `.ps1` files ASCII. Windows uses zip, because its `tar.exe` crashes on Persian file names.
 
 ## Logging
 

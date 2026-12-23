@@ -2,6 +2,7 @@ package com.hnp.privatechatbot.config;
 
 import com.hnp.privatechatbot.security.ActiveDirectoryCustomAuthenticationProvider;
 import com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter;
+import com.hnp.privatechatbot.security.CurrentAccessFilter;
 import com.hnp.privatechatbot.security.LockoutAuthenticationManager;
 import com.hnp.privatechatbot.security.LoginAttempts;
 import com.hnp.privatechatbot.service.ApiKeyService;
@@ -142,6 +143,8 @@ public class SecurityConfig {
         http
             .authenticationManager(authenticationManager)
             .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService), UsernamePasswordAuthenticationFilter.class)
+            // Disabled accounts and changed permissions take effect with the next request.
+            .addFilterBefore(new CurrentAccessFilter(userService), ApiKeyAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
