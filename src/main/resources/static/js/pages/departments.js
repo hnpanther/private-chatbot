@@ -11,6 +11,7 @@ function openNewDeptModal() {
     document.getElementById('deptId').value = '';
     document.getElementById('deptName').value = '';
     document.getElementById('deptNameEn').value = '';
+    document.getElementById('deptReportCode').value = '';
     document.getElementById('deptDesc').value = '';
     document.getElementById('deptParentId').value = '';
     document.getElementById('deptActive').checked = true;
@@ -24,6 +25,7 @@ function editDeptFromBtn(btn) {
     document.getElementById('deptId').value = d.id || '';
     document.getElementById('deptName').value = d.name || '';
     document.getElementById('deptNameEn').value = (d.nameen && d.nameen !== 'null') ? d.nameen : '';
+    document.getElementById('deptReportCode').value = d.reportcode || '';
     document.getElementById('deptDesc').value = (d.desc && d.desc !== 'null') ? d.desc : '';
     syncParentOptions(d.id);
     document.getElementById('deptParentId').value = d.parentid || '';

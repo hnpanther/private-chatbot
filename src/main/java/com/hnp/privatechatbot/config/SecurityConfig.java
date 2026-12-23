@@ -169,6 +169,8 @@ public class SecurityConfig {
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_ATTACHMENTS")
                 .requestMatchers("/admin/feedback/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_REVIEW_FEEDBACK")
+                // Reports contain SQL text. No permission opens them, only the full administrator.
+                .requestMatchers("/admin/reports/**").hasRole("ADMIN")
                 .requestMatchers("/admin/chatbots/**").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_CHATBOTS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS)

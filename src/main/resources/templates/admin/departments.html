@@ -104,6 +104,7 @@
                                             th:data-id="${d.id}"
                                             th:data-name="${d.name}"
                                             th:data-nameen="${d.nameEn}"
+                                            th:data-reportcode="${d.reportCode}"
                                             th:data-desc="${d.description}"
                                             th:data-parentid="${d.parent != null ? d.parent.id : ''}"
                                             th:data-active="${d.active}"
@@ -167,6 +168,13 @@
                 <div class="pcb-field">
                     <label class="pcb-label" for="deptNameEn">نام انگلیسی</label>
                     <input type="text" class="pcb-input mono" dir="ltr" name="nameEn" id="deptNameEn" placeholder="Helpdesk">
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="deptReportCode">کد واحد در دیتابیس گزارش‌ها (اختیاری)</label>
+                    <input type="text" class="pcb-input mono" dir="ltr" name="reportCode" id="deptReportCode" maxlength="50" autocomplete="off">
+                    <span class="pcb-hint">
+                        گزارش‌هایی که ردیف‌ها را بر اساس واحد محدود می‌کنند این کد را به کار می‌برند. بدون کد، اعضای واحد ردیفی از آن گزارش‌ها نمی‌بینند.
+                    </span>
                 </div>
                 <div class="pcb-field">
                     <label class="pcb-label" for="deptDesc">توضیحات</label>

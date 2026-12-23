@@ -184,6 +184,8 @@ src/main/java/com/hnp/privatechatbot/
 │   │                             createdAt, updatedAt (@PreUpdate auto-set), messages (cascade ALL)
 │   └── ChatMessage.java        — role (USER/ASSISTANT/SYSTEM), content, createdAt,
 │                                 inputTokens, outputTokens (null — reserved for future analytics)
+├── report/                     — Approved reports from one external database: ReportDbProperties, ReportDatabase,
+│                                 ReportSql, ReportValues, ReportPlanner, ReportAccess, ReportRunner, ReportAnswerService
 ├── repository/
 │   ├── ChatBotRepository.java  — findByActiveTrueOrderByDepartmentNameAsc, findByDepartmentsAndActiveTrue (JPQL)
 │   ├── ChatSessionRepository.java — findByUserAndChatBotOrderByUpdatedAtDesc, findByIdAndUser, findByChatBot
@@ -254,6 +256,15 @@ src/test/java/com/hnp/privatechatbot/
 | `OLLAMA_CONTEXT_TOKENS` | `16384` | Context window sent to Ollama as `num_ctx`. Evidence, attachments and history are budgeted against it. `0` keeps the Ollama server setting |
 | `CHAT_HISTORY_LIMIT`   | `20`                                             | Max prior messages sent as LLM context per request |
 | `CHAT_ATTACHMENT_RETENTION_DAYS` | `0` | Days a private chat file is kept after upload. `0` disables automatic deletion. A value saved on `/admin/attachments` takes precedence |
+| `REPORT_DB_ENABLED` | `false` | Enable answers from one external report database |
+| `REPORT_DB_TYPE` | `postgresql` | `postgresql`, `sqlserver`, `oracle` or `mysql`. Must match the URL |
+| `REPORT_DB_URL` | *(empty)* | JDBC URL of the external database |
+| `REPORT_DB_USERNAME` | *(empty)* | Account with `SELECT` on the approved views only |
+| `REPORT_DB_PASSWORD` | *(empty)* | Password of that account |
+| `REPORT_DB_CONNECT_TIMEOUT` | `5s` | Connection timeout |
+| `REPORT_DB_QUERY_TIMEOUT` | `10s` | Time limit of one report |
+| `REPORT_DB_MAX_ROWS` | `200` | Highest number of rows read from one report |
+| `REPORT_DB_POOL_SIZE` | `4` | Connections to the external database |
 | `RAG_TOP_K`            | `5`                                              | Maximum authorized passages after merging search results |
 | `RAG_SIMILARITY_THRESHOLD` | `0.60`                                       | Minimum cosine similarity floor for semantic pgVector hits |
 | `RAG_CHUNKING`         | `STRUCTURED`                                     | Prose chunking strategy: `STRUCTURED` (clause/heading-aware) or `FIXED` |
@@ -304,6 +315,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 - **SSE Streaming (`POST /api/chat/stream`):** Uses short database transactions (`ChatService.prepareStreamingTurn` and `finalizeStreamingTurn`) around reactive `LlmService.streamChat` (`Flux<String>`), emitting `meta`, `citations`, `token`, and `done` SSE events. Aborting from the browser (`AbortController`) disposes the upstream LLM stream and persists any partial response.
 - **Local Disk Document Storage (`./data`):** `DocumentStorageService` streams uploaded files into `data/documents/<uuid>/<safeFilename>` while computing SHA-256 and preventing path traversal. `data/` is git-ignored and volume-mounted in `deploy/docker/app/docker-compose.yml`.
 - **Disabled documents:** `KnowledgeDocument.enabled=false` (Flyway V3) writes `document_scope="DISABLED"` to the live chunks, which matches no retrieval predicate, and catalog queries require `d.enabled`. The file and embeddings stay, and re-indexing keeps the state. Any new query over `vector_store` or `knowledge_documents` that feeds an answer must respect it.
+- **Database reports (`report` package, Flyway V5):** `ReportDatabase` owns a private read-only pool to one external database set in `app.report-db.*`. It is never a `DataSource` bean. Administrators store one `SELECT` per `DataReport`. `ReportPlanner` asks the model for a report id and filter values only, `ReportValues` validates and binds them, and SQL text is never sent to the model. `ReportAccess` requires both an assigned chatbot and an assigned department, and fills `:allowed_departments` and `:current_username`. Never add these two to the prompt or accept them from the model. `ChatService.openEvidence` tries reports before retrieval. Figures reach the user through `RagRetrievalResult.appendix`, written by the application. Report failures must not break ordinary chat. All report routes require `ROLE_ADMIN`.
 - **Reply feedback:** `CHAT_FEEDBACK` shows the rating buttons and is checked again in `FeedbackService`. `ADMIN_REVIEW_FEEDBACK` opens `/admin/feedback`. `message_feedback` (Flyway V4) copies the question, answer and sources, so a regenerated reply keeps its report, and deleting the conversation deletes the copy. A changed rating returns to the queue. Permission names are listed in the `role_permissions_known` database constraint, so every new `Permission` needs a migration that replaces it.
 - **Admin lists:** Users, documents, conversations, attachments and feedback are searched and paged in the database, 25 rows per page (`PageView`, `TextSearch`, `DocumentFilters`). Departments, chatbots, groups and API keys are short lists and are paged in memory. A new list needs a GET form with id `listFilter` and the fragments in `fragments/pager.html`. `ListStateInterceptor` returns a row action to the same search and page. `DocumentFilters.visibleTo` must stay equal to the access rule in `KnowledgeDocumentService.listDocumentsForUser`.
 - **File storage backend:** `APP_STORAGE_TYPE=s3` stores documents and private chat files in one S3-compatible bucket. The bucket must exist, and a wrong bucket or key stops the start. The brand logo always stays under `./data`.
@@ -365,6 +377,14 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
+| GET    | /admin/reports                  | Approved database reports (`ROLE_ADMIN` only, as all report routes) |
+| POST   | /admin/reports/check            | Test the connection to the report database |
+| GET    | /admin/reports/new, /admin/reports/{id} | Report form |
+| POST   | /admin/reports/save             | Create or update a report |
+| POST   | /admin/reports/trial            | Run the typed `SELECT` with trial values and return JSON |
+| POST   | /admin/reports/{id}/toggle      | Enable or disable a report |
+| POST   | /admin/reports/{id}/delete      | Delete a report. Its audit entries stay |
+| GET    | /admin/reports/runs             | Audit list of report runs |
 | GET    | /admin/feedback                 | Review queue of rated replies (`ADMIN_REVIEW_FEEDBACK`) |
 | POST   | /admin/feedback/{id}/review     | Save the review note and state |
 | GET    | /admin/attachments              | Private files of all users (`ADMIN_MANAGE_ATTACHMENTS`) |

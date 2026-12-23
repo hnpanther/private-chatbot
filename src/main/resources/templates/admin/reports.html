@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<!--
+  Approved read-only database reports (/admin/reports): connection state, search, activation and deletion.
+  Full administrators only.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>گزارش‌های دیتابیس | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('reports')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-database-check" style="color:var(--brand);"></i>
+                    <span>گزارش‌های دیتابیس</span>
+                </h1>
+                <p class="page-subtitle">چت‌بات فقط همین گزارش‌های تأییدشده را روی دیتابیس بیرونی اجرا می‌کند و فقط مقدار فیلترها را از گفتگو می‌گیرد</p>
+            </div>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                <a class="pcb-btn" th:href="@{/admin/reports/runs}">
+                    <i class="bi bi-clock-history"></i>
+                    <span>سابقهٔ اجرا</span>
+                </a>
+                <a class="pcb-btn pcb-btn-primary" th:href="@{/admin/reports/new}">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>گزارش جدید</span>
+                </a>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="pcb-card" style="padding:1rem 1.25rem;margin-bottom:1.25rem;">
+            <form th:if="${databaseEnabled}" id="connectionCheck" th:action="@{/admin/reports/check}" method="post"
+                  data-submit="checkConnection" style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;margin:0;">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <span class="pcb-badge pcb-badge-brand mono" dir="ltr" th:text="${databaseType}"></span>
+                <span id="connectionState" role="status" style="font-size:0.84rem;overflow-wrap:anywhere;">مشخصات اتصال در تنظیمات برنامه وارد شده است.</span>
+                <button type="submit" class="pcb-btn pcb-btn-sm" style="margin-inline-start:auto;">
+                    <i class="bi bi-plug"></i>
+                    <span>آزمایش اتصال</span>
+                </button>
+            </form>
+            <div th:unless="${databaseEnabled}" style="font-size:0.84rem;">
+                <strong>دیتابیس گزارش‌ها فعال نیست.</strong>
+                گزارش‌ها را می‌توان تعریف کرد، ولی اجرا نمی‌شوند. برای فعال‌سازی، متغیرهای
+                <code class="mono" dir="ltr">REPORT_DB_ENABLED</code>، <code class="mono" dir="ltr">REPORT_DB_TYPE</code>،
+                <code class="mono" dir="ltr">REPORT_DB_URL</code>، <code class="mono" dir="ltr">REPORT_DB_USERNAME</code> و
+                <code class="mono" dir="ltr">REPORT_DB_PASSWORD</code> را تنظیم و برنامه را دوباره اجرا کنید.
+            </div>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <form method="get" id="listFilter" th:action="@{/admin/reports}" class="list-filter">
+                    <th:block th:replace="~{fragments/pager :: search(${reports}, 'عنوان، توضیح، چت‌بات یا واحد...')}"></th:block>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
+                <span style="font-size:0.82rem;color:var(--text-muted);" th:text="${reports.total + ' گزارش'}"></span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>گزارش</th>
+                            <th>چت‌بات‌های مجاز</th>
+                            <th>واحدهای مجاز</th>
+                            <th>وضعیت</th>
+                            <th>آخرین تغییر</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="row : ${reports.rows}" th:with="r=${row.report}">
+                            <td>
+                                <strong th:text="${r.title}"></strong>
+                                <div style="font-size:0.76rem;color:var(--text-muted);" th:text="${#strings.abbreviate(r.description, 140)}"></div>
+                                <div th:if="${row.problem != null}" style="font-size:0.76rem;color:var(--danger);" th:text="${row.problem}"></div>
+                            </td>
+                            <td><span th:each="b : ${r.chatBots}" class="pcb-badge pcb-badge-brand" style="margin:0.1rem;" th:text="${b.name}"></span></td>
+                            <td><span th:each="d : ${r.departments}" class="pcb-badge pcb-badge-neutral" style="margin:0.1rem;" th:text="${d.fullHierarchyName}"></span></td>
+                            <td>
+                                <span th:if="${r.enabled}" class="pcb-badge pcb-badge-success"><span class="status-dot"></span> فعال</span>
+                                <span th:unless="${r.enabled}" class="pcb-badge pcb-badge-neutral"><span class="status-dot"></span> غیرفعال</span>
+                                <div th:unless="${row.rowFilter}" style="font-size:0.72rem;color:var(--text-muted);margin-top:0.2rem;">همهٔ ردیف‌ها برای کاربران مجاز دیده می‌شود</div>
+                            </td>
+                            <td style="font-size:0.76rem;color:var(--text-muted);">
+                                <div th:text="${@shamsi.format(r.updatedAt)}"></div>
+                                <bdi th:text="${r.updatedBy}"></bdi>
+                            </td>
+                            <td>
+                                <div style="display:flex;align-items:center;gap:0.35rem;">
+                                    <a class="pcb-btn pcb-btn-icon sm" title="ویرایش و آزمایش" th:href="@{/admin/reports/{id}(id=${r.id})}"><i class="bi bi-pencil-square"></i></a>
+                                    <form th:action="@{/admin/reports/{id}/toggle(id=${r.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm" th:title="${r.enabled ? 'غیرفعال کردن' : 'فعال کردن'}">
+                                            <i th:class="${r.enabled ? 'bi bi-toggle-on' : 'bi bi-toggle-off'}"></i>
+                                        </button>
+                                    </form>
+                                    <form th:action="@{/admin/reports/{id}/delete(id=${r.id})}" method="post" style="margin:0;"
+                                          data-confirm-submit="این گزارش حذف شود؟ سابقهٔ اجرای آن باقی می‌ماند.">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف گزارش"><i class="bi bi-trash3"></i></button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${reports.rows.isEmpty()}" data-empty-row>
+                            <td colspan="6" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
+                                <i class="bi bi-database-check" style="font-size:2rem;display:block;margin-bottom:0.5rem;opacity:0.45;"></i>
+                                <span th:text="${reports.query.isEmpty() ? 'هنوز گزارشی تعریف نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <th:block th:replace="~{fragments/pager :: pages(${reports})}"></th:block>
+        </div>
+    </main>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/pages/reports.js}"></script>
+</body>
+</html>

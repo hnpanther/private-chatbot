@@ -20,7 +20,7 @@
 | **Phase 10** | Scoped Chatbot Group Delegation & RAG Answer Quality (R0 + R1) | **Delivered** | Delegate per-chatbot RAG, safe operational settings, and chat audit to specific groups; golden RAG evaluation runner, SQL-scoped vector search, structured clause/IMS chunking, context headers, neighbor expansion, and strict grounding |
 | **Phase 11** | Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5) | **Planned** | Local cross-encoder reranker, LLM query rewriting & domain synonyms, whole-document/map-reduce answers, IMS revision lifecycle (`VALID`/`SUPERSEDED`), cross-document structured facts (`document_facts`), and a document reference graph (`document_references`) |
 | **Phase 12** | Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities) | **Planned** | Slash-command prompt library, thumbs-up/down quality feedback & triage, conversation branching/forking, side-by-side artifact preview, personal folders & read-only sharing, custom user instructions, temporary chats, model comparison, and offline MCP/tool calling |
-| **Phase 13** | Read-Only Answers from Organizational Databases | **Planned** | Answer questions from live business systems through approved queries, then a restricted query builder, with per-user row access and dated sources |
+| **Phase 13** | Read-Only Answers from Organizational Databases | **13.1 delivered** | Answer questions from live business systems through approved queries, then a restricted query builder, with per-user row access and dated sources |
 | **Phase 14** | One-Time Password Sign-In | **Planned** | Choose local password, Active Directory, one-time code or a combination per user, with codes delivered by an organization-owned webhook |
 | **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Planned** | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
 
@@ -480,7 +480,12 @@ All capabilities below must remain **100% offline / air-gapped**, respect existi
 
 Let a chatbot answer questions such as "how much cement is in warehouse 2?" from a live business system. The model chooses what to ask. The application decides what may run, and the database does the arithmetic.
 
-### 13.1. Approved queries
+### 13.1. Approved queries (delivered)
+
+Delivered with one external PostgreSQL, SQL Server, Oracle or MySQL connection set in `application.properties`. See "Database reports" in the README. PostgreSQL and MySQL were tested with real servers. For SQL Server and Oracle, only driver loading and an unreachable server were tested, so run one report of each type on the real server before release.
+
+Still open: a per-user rate limit, an encrypted or external store for the connection password, and an allowlist of model endpoints per report.
+
 - An administrator registers a connection and a set of named queries. Each query has a description for the model, typed parameters, allowed roles and chatbots, a time limit and a row limit.
 - The model selects a query and fills its parameters. The server validates the values and binds them as prepared-statement parameters. The model never sends SQL.
 - When a required value is missing or ambiguous, the chatbot asks the user instead of guessing.

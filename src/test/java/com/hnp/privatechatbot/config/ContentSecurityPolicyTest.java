@@ -58,7 +58,7 @@ class ContentSecurityPolicyTest {
     @ParameterizedTest
     @ValueSource(strings = {"/login", "/chat", "/admin", "/admin/users", "/admin/departments", "/admin/chatbots",
             "/admin/documents", "/admin/roles", "/admin/settings", "/admin/chats", "/admin/attachments",
-            "/admin/api-keys", "/admin/feedback"})
+            "/admin/api-keys", "/admin/feedback", "/admin/reports", "/admin/reports/new", "/admin/reports/runs"})
     void everyPageIsServedWithTheEnforcedPolicyAndNoInlineCode(String path) throws Exception {
         var request = path.equals("/login") ? get(path) : get(path).with(user(admin()));
         String html = mvc.perform(request).andExpect(status().isOk())

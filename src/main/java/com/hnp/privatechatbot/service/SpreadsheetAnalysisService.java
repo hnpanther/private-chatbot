@@ -86,6 +86,11 @@ public class SpreadsheetAnalysisService {
         ReportRequest request = ReportRequest.parse(question);
         boolean calculation = isCalculation(question);
         if (request.requested() && !calculation) {
+            // The word "report" alone is about a file only when this conversation has a calculation to export.
+            boolean fileOutput = request.xlsx() || request.pdf() || request.confirm() || request.revision();
+            if (!fileOutput && !hasCalculation(user, sessionId)) {
+                return null;
+            }
             return reports.describe(user, sessionId, null, request);
         }
         if (isExportOnly(question) && !calculation) {
@@ -133,6 +138,11 @@ public class SpreadsheetAnalysisService {
         } catch (IOException ex) {
             return "خواندن فایل برای محاسبه ممکن نشد.";
         }
+    }
+
+    private boolean hasCalculation(User user, Long sessionId) {
+        return sessionId != null
+                && snapshots.findFirstByOwnerAndSession_IdOrderByCreatedAtDesc(user, sessionId).isPresent();
     }
 
     /**

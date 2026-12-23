@@ -9,6 +9,7 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 - **Real-time SSE token streaming** — word-by-word live response generation (`POST /api/chat/stream`) with server-side filtering of `<think>` and `<thought>` reasoning blocks, incremental Markdown/code rendering, **"Stop Generating"** abort control, and per-chatbot / per-turn **Thinking** and **RAG** toggles
 - **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed **one file at a time per application instance in priority order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
 - **Hybrid retrieval** — Flyway V4 indexes existing passage text and filenames in PostgreSQL. Keyword search and semantic ranking share the same chatbot permissions and result budget. Phone and identifier lookups use exact local matching and skip embeddings. Newly processed Excel workbooks keep separate rows. Reprocess older workbooks to restore records split across chunk boundaries.
+- **Database reports** — answers from one external read-only PostgreSQL, SQL Server, Oracle or MySQL database through `SELECT` statements approved by an administrator. See [Database reports](#database-reports)
 - **Native thinking controls** — the chatbot default and authorized per-turn override apply to synchronous and streaming requests. Ollama receives a Boolean `think` for switchable Qwen3 and DeepSeek-R1 models. OpenAI-compatible Qwen deployments use `LLM_QWEN_THINKING_MODE`. Fixed Thinking/Instruct variants and unrelated models receive no Qwen extension. Confirm the inference server and chat template support the chosen field.
 - **Administrator diagnostics** — only `ROLE_ADMIN` receives retrieval methods and semantic similarity percentages in live chat, saved replies and chat audit. A grouped citation reports the highest cosine similarity for its selected passages. Exact and keyword matches alone have no semantic score. Older replies keep their original citations.
 - **Short directory replies** — a simple phone ownership question can be answered locally from one authorized Excel row when the phone column and name are recognizable. Bots with custom system instructions still use the configured model. The direct answer includes only the name.
@@ -174,6 +175,15 @@ Default credentials (change immediately in production):
 | `APP_STORAGE_S3_PREFIX` | `chatbot/` | Folder of this installation inside the bucket |
 | `APP_STORAGE_S3_PATH_STYLE` | `true` | Keep `true` for MinIO, SeaweedFS and most internal stores |
 | `CHAT_ATTACHMENT_RETENTION_DAYS` | `0` | Days a private chat file is kept after upload. `0` disables automatic deletion. A value saved on `/admin/attachments` takes precedence |
+| `REPORT_DB_ENABLED` | `false` | Enable answers from one external report database |
+| `REPORT_DB_TYPE` | `postgresql` | `postgresql`, `sqlserver`, `oracle` or `mysql`. Must match the URL |
+| `REPORT_DB_URL` | *(empty)* | JDBC URL of the external database |
+| `REPORT_DB_USERNAME` | *(empty)* | Account with `SELECT` on the approved views only |
+| `REPORT_DB_PASSWORD` | *(empty)* | Password of that account |
+| `REPORT_DB_CONNECT_TIMEOUT` | `5s` | Connection timeout |
+| `REPORT_DB_QUERY_TIMEOUT` | `10s` | Time limit of one report |
+| `REPORT_DB_MAX_ROWS` | `200` | Highest number of rows read from one report |
+| `REPORT_DB_POOL_SIZE` | `4` | Connections to the external database |
 | `RAG_SIMILARITY_THRESHOLD` | `0.60` | Minimum cosine similarity for semantic results only. Calibrate on representative questions and documents for each embedding model. |
 | `RAG_TOP_K`             | `5`                                              | Maximum number of authorized passages after merging retrieval results |
 | `RAG_CHUNKING`          | `STRUCTURED`                                     | Prose chunking strategy: `STRUCTURED` (clause and IMS heading aware) or `FIXED` |
@@ -856,6 +866,56 @@ To import: open n8n → **Workflows** → **Import from file / clipboard** → p
 
 </details>
 
+## Database reports
+
+A chatbot can answer questions such as "how much did we sell in Mehr?" from one external database. An administrator writes the `SELECT`. The model only chooses a report and suggests values for its filters. It never sees or writes SQL.
+
+### Set up the connection
+
+1. Ask the database administrator for an account with `SELECT` on the approved views and nothing else. A replica or staging copy is preferable to the production database.
+2. Set `REPORT_DB_ENABLED=true`, the type, the URL and the account, then restart the application.
+
+| Type | URL |
+|---|---|
+| `postgresql` | `jdbc:postgresql://host:5432/staging` |
+| `sqlserver` | `jdbc:sqlserver://host:1433;databaseName=staging;encrypt=true` (add `trustServerCertificate=true` only for a self-signed certificate on a trusted network) |
+| `oracle` | `jdbc:oracle:thin:@//host:1521/service` |
+| `mysql` | `jdbc:mysql://host:3306/staging` |
+
+A wrong type or an empty URL stops the start. An unreachable server does not: only reports are unavailable, and ordinary chat continues.
+
+The account's rights are the main protection. PostgreSQL, Oracle and MySQL also run each report in a read-only transaction. SQL Server has no such mode, so there the application relies on the `SELECT`-only check, a rollback after each report and the account's rights. Do not give the account more than `SELECT`.
+
+### Define a report
+
+Open `/admin/reports` as `ROLE_ADMIN`:
+
+```sql
+SELECT customer AS "Customer", SUM(amount) AS "Amount"
+FROM v_sales
+WHERE order_date >= :from_date AND order_date < :to_date
+  AND (:customer IS NULL OR customer LIKE :customer)
+  AND department_code IN (:allowed_departments)
+GROUP BY customer
+ORDER BY SUM(amount) DESC
+```
+
+- Write each variable value as `:name`. The form then asks for its label, type, accepted values and whether it is required. Values are validated and bound as prepared-statement parameters.
+- Users may write Shamsi or Gregorian dates. Use the "end of range" type with `<`, so the last day is included. For views that store Shamsi dates as text, use the Shamsi text type (`1405/07/01`).
+- Calculate totals and averages in the query. The model is told not to calculate from the rows.
+- Assign at least one chatbot and one department. A user needs both, and access to a parent department includes its children. An unassigned report is available to nobody.
+- The assignment decides who may use a report. Use `:allowed_departments` or `:current_username` in the query to decide which rows each person sees. The application fills these two, and the model cannot see or change them. `:allowed_departments` contains the "report code" set on `/admin/departments`. Without a code the report is refused.
+- An administrator can use every assigned report, and `:allowed_departments` then contains the codes of all departments.
+- Test the query in the form before saving. The trial runs with the same limits.
+
+### What the user sees
+
+When a required value is missing, the chatbot asks for it. Otherwise the answer has a short text from the model, followed by the rows, the report name, the filters and the time. The application writes this second part, so its figures do not depend on the model. Up to 50 rows are shown, and a partial result is marked.
+
+Returned rows are sent to the chat model of that chatbot. Assign reports with sensitive data only to chatbots whose model endpoint is approved for it. Each run is listed on `/admin/reports/runs` with the user, filters, duration and row count, but without the returned rows.
+
+The bundled drivers work offline. Licenses: PostgreSQL (BSD-2-Clause), SQL Server (MIT), Oracle (Oracle Free Use Terms and Conditions) and MySQL (GPLv2 with the Universal FOSS Exception). Check these terms before distributing the application outside your organization.
+
 ## LLM Configuration
 
 There are two independent LLM concerns in this application:
@@ -1235,6 +1295,14 @@ private-chatbot/
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
+| GET    | /admin/reports                  | Approved database reports (`ROLE_ADMIN` only, as all report routes) |
+| POST   | /admin/reports/check            | Test the connection to the report database |
+| GET    | /admin/reports/new, /admin/reports/{id} | Report form |
+| POST   | /admin/reports/save             | Create or update a report |
+| POST   | /admin/reports/trial            | Run the typed `SELECT` with trial values and return JSON |
+| POST   | /admin/reports/{id}/toggle      | Enable or disable a report |
+| POST   | /admin/reports/{id}/delete      | Delete a report. Its audit entries stay |
+| GET    | /admin/reports/runs             | Audit list of report runs |
 | GET    | /admin/feedback                 | Review queue of rated replies (`ADMIN_REVIEW_FEEDBACK`) |
 | POST   | /admin/feedback/{id}/review     | Save the review note and state |
 | GET    | /admin/attachments              | Private files of all users (`ADMIN_MANAGE_ATTACHMENTS`) |
@@ -1435,6 +1503,7 @@ How authentication works when Active Directory is enabled:
 - Change the default admin password immediately after first login
 - External ingestion API keys (`/admin/api-keys`, `pck_<keyId>_<secret>`) are hashed with **SHA-256** and verified in constant time — raw tokens are shown only once at creation and never stored in plaintext
 - Per-chatbot upstream LLM API keys are stored in the database so the application can authenticate outbound LLM calls — use restricted database credentials or a secrets manager in production
+- Give the report database account `SELECT` on approved views only. See [Database reports](#database-reports)
 - CSRF protection is enabled for all form submissions
 - `/api/**` endpoints disable CSRF (`/api/chat/**` requires an authenticated user session; `/api/v1/external/**` requires a valid `pck_...` API key and returns `401` JSON when missing or invalid)
 

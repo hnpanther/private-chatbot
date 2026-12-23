@@ -141,6 +141,15 @@
         <span>پایگاه دانش و اسناد RAG</span>
     </a>
 
+    <!-- Reports contain SQL text, so only the full administrator sees them. -->
+    <a th:href="@{/admin/reports}"
+       sec:authorize="hasAuthority('ROLE_ADMIN')"
+       th:classappend="${activeTab == 'reports'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-database-check"></i>
+        <span>گزارش‌های دیتابیس</span>
+    </a>
+
     <a th:href="@{/admin/chatbots}"
        sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','BOT_GRANT_EDIT_SETTINGS')"
        th:classappend="${activeTab == 'chatbots'} ? 'active' : ''"

@@ -4,6 +4,7 @@ import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.dto.ReplyBlock;
 import com.hnp.privatechatbot.dto.ReplyFile;
 import com.hnp.privatechatbot.entity.*;
+import com.hnp.privatechatbot.report.ReportAnswerService;
 import com.hnp.privatechatbot.repository.*;
 import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
 import com.hnp.privatechatbot.util.ShamsiDateUtil;
@@ -51,6 +52,7 @@ public class ChatService {
     private AttachmentRetrievalService attachmentRetrievalService;
     private ReplyExportService replyExportService;
     private SpreadsheetAnalysisService spreadsheetAnalysisService;
+    private ReportAnswerService reportAnswerService;
 
     @Autowired(required = false)
     public void setChatAttachmentService(ChatAttachmentService chatAttachmentService) {
@@ -70,6 +72,11 @@ public class ChatService {
     @Autowired(required = false)
     public void setSpreadsheetAnalysisService(SpreadsheetAnalysisService spreadsheetAnalysisService) {
         this.spreadsheetAnalysisService = spreadsheetAnalysisService;
+    }
+
+    @Autowired(required = false)
+    public void setReportAnswerService(ReportAnswerService reportAnswerService) {
+        this.reportAnswerService = reportAnswerService;
     }
 
     @Autowired(required = false)
@@ -612,6 +619,15 @@ public class ChatService {
     public OpenedEvidence openEvidence(User user, ChatBot chatBot, Long sessionId, List<ChatMessage> history,
                                        String question, String inline, List<String> attachmentIds,
                                        String retrievalMode, boolean oversized) {
+        // A file sent with this message is the subject of the question. Otherwise an approved report comes first.
+        boolean filesInTurn = attachmentIds != null && !attachmentIds.isEmpty();
+        if (reportAnswerService != null && !filesInTurn
+                && RetrievalMode.parse(retrievalMode) != RetrievalMode.ATTACHMENTS_ONLY) {
+            LlmService.RagRetrievalResult report = reportAnswerService.answer(user, chatBot, history, question);
+            if (report != null) {
+                return new OpenedEvidence("", report, List.of());
+            }
+        }
         if (spreadsheetAnalysisService != null) {
             String verified = spreadsheetAnalysisService.verifiedAnswer(user, chatBot.getId(), sessionId, attachmentIds, question);
             if (verified != null) {

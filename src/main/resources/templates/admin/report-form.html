@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<!--
+  Create or edit one approved report. The page script keeps one settings card per :placeholder of the SQL text
+  and sends them as JSON in "parameters". The trial runs the form as it is, without saving it.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>تعریف گزارش | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('reports')}"></div>
+
+    <main>
+        <div class="page-header">
+            <h1 class="page-title">
+                <i class="bi bi-database-check" style="color:var(--brand);"></i>
+                <span th:text="${report.id == null ? 'گزارش جدید' : 'ویرایش گزارش'}"></span>
+            </h1>
+            <a class="pcb-btn" th:href="@{/admin/reports}">بازگشت به گزارش‌ها</a>
+        </div>
+
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger" role="alert">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <form id="reportForm" th:action="@{/admin/reports/save}" method="post" data-submit="collectParameters"
+              th:data-server-parameters="${serverParameters}" th:data-trial-url="@{/admin/reports/trial}">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" th:value="${report.id}">
+            <input type="hidden" name="parameters" id="reportParameters" autocomplete="off" th:value="${report.parameters}">
+
+            <div class="pcb-card report-section">
+                <div class="pcb-field">
+                    <label class="pcb-label" for="reportTitle">عنوان گزارش *</label>
+                    <input type="text" class="pcb-input" id="reportTitle" name="title" maxlength="150" required
+                           placeholder="مثال: فروش ماهانه به تفکیک مشتری" th:value="${report.title}">
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="reportDescription">این گزارش به چه سؤال‌هایی جواب می‌دهد؟ *</label>
+                    <textarea class="pcb-textarea" id="reportDescription" name="description" rows="4" maxlength="2000" required
+                              placeholder="مبلغ و تعداد سفارش‌های فروش در یک بازهٔ زمانی. نمونه: «فروش مهر چقدر بود؟»، «شرکت الف امسال چقدر خرید؟»"
+                              th:text="${report.description}"></textarea>
+                    <span class="pcb-hint">مدل از روی همین متن گزارش را انتخاب می‌کند. دو یا سه سؤال نمونه بنویسید.</span>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="reportSql">متن SELECT * <span class="pcb-badge pcb-badge-brand mono" dir="ltr" th:text="${databaseType}"></span></label>
+                    <textarea class="pcb-textarea mono" dir="ltr" id="reportSql" name="sqlText" rows="10" required spellcheck="false"
+                              data-input="syncParameters" th:text="${report.sqlText}"
+                              placeholder="SELECT customer, SUM(amount) AS total&#10;FROM rpt.v_sales&#10;WHERE order_date >= :from_date AND order_date < :to_date&#10;  AND department_code IN (:allowed_departments)&#10;GROUP BY customer&#10;ORDER BY total DESC"></textarea>
+                    <span class="pcb-hint">
+                        هر مقدار متغیر را به شکل <code class="mono" dir="ltr">:name</code> بنویسید. جمع و میانگین را در همین کوئری حساب کنید.
+                        برای فیلتر اختیاری بنویسید <code class="mono" dir="ltr">(:customer IS NULL OR customer LIKE :customer)</code>.
+                        نام ستون‌ها عنوان جدول پاسخ می‌شود و می‌تواند فارسی باشد.
+                    </span>
+                    <span class="pcb-hint">
+                        <code class="mono" dir="ltr">IN (:allowed_departments)</code> کد واحدهای کاربر و
+                        <code class="mono" dir="ltr">:current_username</code> نام کاربری او است. این دو را برنامه پر می‌کند و مدل آن‌ها را نمی‌بیند.
+                    </span>
+                    <span id="rowFilterNote" class="report-warning" hidden>
+                        این کوئری ردیف‌ها را بر اساس کاربر محدود نمی‌کند. هر کاربر مجاز، دادهٔ همهٔ واحدها را می‌بیند.
+                    </span>
+                </div>
+                <div class="pcb-field" id="parametersWrap" hidden>
+                    <span class="pcb-label">فیلترهایی که مدل از گفتگو پر می‌کند</span>
+                    <div id="parameterCards"></div>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="reportMaxRows">سقف ردیف (اختیاری)</label>
+                    <input type="number" class="pcb-input mono" dir="ltr" id="reportMaxRows" name="maxRows" min="1" th:max="${maxRowsLimit}"
+                           th:value="${report.maxRows}" th:placeholder="${maxRowsLimit}">
+                </div>
+            </div>
+
+            <div class="pcb-card report-section">
+                <h2 class="report-section-title">چه کسی از این گزارش استفاده کند؟</h2>
+                <p class="pcb-hint">کاربر باید هم با یکی از چت‌بات‌های انتخاب‌شده گفتگو کند و هم عضو یکی از واحدهای انتخاب‌شده یا واحد بالادست آن باشد. ردیف‌های نتیجه برای مدل همان چت‌بات فرستاده می‌شود.</p>
+                <div class="pcb-field">
+                    <span class="pcb-label">چت‌بات‌های مجاز</span>
+                    <div class="chatbot-check-grid">
+                        <label th:each="bot : ${chatbots}" class="chatbot-check-card">
+                            <input type="checkbox" name="chatbotIds" th:value="${bot.id}" th:checked="${report.chatbotIds.contains(bot.id)}">
+                            <div style="min-width:0;">
+                                <div style="font-weight:600;" th:text="${bot.name}"></div>
+                                <div style="font-size:0.7rem;color:var(--text-muted);" th:text="${bot.department.name}"></div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+                <div class="pcb-field">
+                    <span class="pcb-label">واحدهای مجاز</span>
+                    <div class="chatbot-check-grid">
+                        <label th:each="d : ${departments}" class="chatbot-check-card">
+                            <input type="checkbox" name="departmentIds" th:value="${d.id}" th:checked="${report.departmentIds.contains(d.id)}">
+                            <div style="min-width:0;">
+                                <div style="font-weight:600;" th:text="${d.fullHierarchyName}"></div>
+                                <div style="font-size:0.7rem;color:var(--text-muted);"
+                                     th:text="${#strings.isEmpty(d.reportCode) ? 'بدون کد گزارش' : 'کد: ' + d.reportCode}"></div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+                <label class="pcb-switch-row" for="reportEnabled">
+                    <input type="checkbox" name="enabled" value="true" id="reportEnabled" th:checked="${report.enabled}">
+                    <span style="font-size:0.86rem;font-weight:500;">گزارش فعال باشد</span>
+                </label>
+            </div>
+
+            <div class="pcb-card report-section">
+                <h2 class="report-section-title">اجرای آزمایشی</h2>
+                <p class="pcb-hint" th:if="${databaseEnabled}">همین متن، بدون ذخیره، با مقدارهای زیر اجرا می‌شود و حداکثر ۲۰ ردیف نشان می‌دهد.</p>
+                <p class="report-warning" th:unless="${databaseEnabled}">دیتابیس گزارش‌ها در تنظیمات برنامه فعال نیست و آزمایش ممکن نیست.</p>
+                <div id="trialValues" class="form-grid-2"></div>
+                <div class="pcb-field" id="trialDepartmentWrap" hidden>
+                    <label class="pcb-label" for="trialDepartment">ردیف‌ها برای کدام واحد محدود شود؟</label>
+                    <select class="pcb-select" id="trialDepartment" name="trialDepartmentId">
+                        <option value="">همهٔ واحدهایی که کد دارند</option>
+                        <option th:each="d : ${departments}" th:value="${d.id}" th:text="${d.fullHierarchyName}"></option>
+                    </select>
+                </div>
+                <button type="button" class="pcb-btn" id="trialButton" data-click="runTrial" th:disabled="${!databaseEnabled}">
+                    <i class="bi bi-play-fill"></i>
+                    <span>اجرای آزمایشی</span>
+                </button>
+                <div id="trialResult" role="status" style="margin-top:0.9rem;"></div>
+            </div>
+
+            <div style="display:flex;gap:0.5rem;justify-content:flex-end;">
+                <a class="pcb-btn" th:href="@{/admin/reports}">انصراف</a>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیرهٔ گزارش</button>
+            </div>
+        </form>
+    </main>
+</div>
+
+<!-- One card per placeholder of the query. -->
+<template id="parameterTemplate">
+    <fieldset class="report-parameter">
+        <legend class="mono" dir="ltr"></legend>
+        <div class="form-grid-2">
+            <label class="pcb-field"><span class="pcb-label">عنوان برای کاربر</span>
+                <input type="text" class="pcb-input" data-part="label" maxlength="80" placeholder="مثال: از تاریخ"></label>
+            <label class="pcb-field"><span class="pcb-label">نوع</span>
+                <select class="pcb-select" data-part="type">
+                    <option th:each="t : ${parameterTypes}" th:value="${t.name()}" th:text="${t.titleFa}"></option>
+                </select></label>
+            <label class="pcb-field"><span class="pcb-label">مقدارهای مجاز (اختیاری، هر کدام در یک خط)</span>
+                <textarea class="pcb-textarea" data-part="allowed" rows="2"></textarea></label>
+            <label class="pcb-field"><span class="pcb-label">راهنمای مدل (اختیاری)</span>
+                <textarea class="pcb-textarea" data-part="hint" rows="2" maxlength="300"></textarea></label>
+        </div>
+        <label class="pcb-switch-row"><input type="checkbox" data-part="required">
+            <span style="font-size:0.84rem;">اجباری: اگر کاربر نگفته باشد، چت‌بات می‌پرسد</span></label>
+    </fieldset>
+</template>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/pages/report-form.js}"></script>
+</body>
+</html>

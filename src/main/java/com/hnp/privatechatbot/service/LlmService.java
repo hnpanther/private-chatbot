@@ -70,7 +70,21 @@ public class LlmService {
 
     /** Bundle holding concatenated RAG prompt text and user-facing source citations. */
     public record RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer,
-                                     boolean noEvidence) {
+                                     boolean noEvidence, String appendix) {
+        /** Every source except a database report. */
+        public RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer,
+                                  boolean noEvidence) {
+            this(contextText, citations, directAnswer, noEvidence, null);
+        }
+
+        /**
+         * Rows of an approved report. {@code instructionsAndRows} is complete, so the document rules are not added.
+         * {@code appendix} is written by the application after the generated text, so its figures come from the database.
+         */
+        public static RagRetrievalResult report(String instructionsAndRows, List<RagCitationDto> citations, String appendix) {
+            return new RagRetrievalResult(instructionsAndRows, citations, null, false, appendix);
+        }
+
         /** Evidence was found, or none was needed. */
         public RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer) {
             this(contextText, citations, directAnswer, false);
@@ -282,7 +296,7 @@ public class LlmService {
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
         List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext,
-                rag != null && rag.noEvidence(), allowThinking, images);
+                rag != null && rag.noEvidence(), allowThinking, images, rag != null && rag.appendix() != null);
         ChatClient client = resolveChatClient(chatBot);
 
         try {
@@ -303,6 +317,7 @@ public class LlmService {
                         .content();
             }
             String safeResponse = AnswerText.clean(response).strip();
+            if (rag != null && rag.appendix() != null && !safeResponse.isEmpty()) safeResponse += rag.appendix();
             log.debug("LLM response received: chatbotId={}, responseLength={}", chatBot.getId(), safeResponse.length());
             return safeResponse;
         } catch (Exception e) {
@@ -344,7 +359,7 @@ public class LlmService {
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
         List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext,
-                rag != null && rag.noEvidence(), allowThinking, images);
+                rag != null && rag.noEvidence(), allowThinking, images, rag != null && rag.appendix() != null);
         ChatClient client = resolveChatClient(chatBot);
 
         log.debug("streamChat(): chatbotId={}, provider={}, allowThinking={}, ragCitations={}",
@@ -361,7 +376,27 @@ public class LlmService {
                     fit.contextTokens(), fit.inputTokens(), fit.maxOutputTokens(), chatBot.getId());
             return request(client, chatBot, messages, allowThinking, fit.maxOutputTokens()).stream().chatResponse();
         });
-        return AnswerText.visible(ChatStream.text(fitted, chatBot.getId()));
+        Flux<String> text = AnswerText.visible(ChatStream.text(fitted, chatBot.getId()));
+        return rag == null || rag.appendix() == null ? text : withAppendix(text, rag.appendix());
+    }
+
+    /** An empty reply stays empty, because {@link ChatStream#recover} must still see it and try again. */
+    public static Flux<String> withAppendix(Flux<String> text, String appendix) {
+        return Flux.defer(() -> {
+            var written = new java.util.concurrent.atomic.AtomicBoolean();
+            return text.doOnNext(part -> {
+                if (!part.isBlank()) written.set(true);
+            }).concatWith(Flux.defer(() -> written.get() ? Flux.just(appendix) : Flux.empty()));
+        });
+    }
+
+    /**
+     * One short internal question outside the conversation, such as choosing a report. The chatbot's own system
+     * prompt is left out and reasoning is switched off where the model supports it.
+     */
+    public String ask(ChatBot chatBot, String instructions, String question) {
+        List<Message> messages = List.of(new SystemMessage(instructions), new UserMessage(question));
+        return AnswerText.clean(request(resolveChatClient(chatBot), chatBot, messages, false, null).call().content()).strip();
     }
 
     /**
@@ -1019,6 +1054,18 @@ public class LlmService {
                                         boolean noEvidence,
                                         boolean allowThinking,
                                         List<Media> images) {
+        return buildMessages(chatBot, history, userMessage, ragContext, noEvidence, allowThinking, images, false);
+    }
+
+    /** {@code ownInstructions} means that the context already contains its rules, which is the case for reports. */
+    private List<Message> buildMessages(ChatBot chatBot,
+                                        List<ChatMessage> history,
+                                        String userMessage,
+                                        String ragContext,
+                                        boolean noEvidence,
+                                        boolean allowThinking,
+                                        List<Media> images,
+                                        boolean ownInstructions) {
         List<Message> messages = new ArrayList<>();
 
         List<String> systemSections = new ArrayList<>(3);
@@ -1026,7 +1073,7 @@ public class LlmService {
             systemSections.add(chatBot.getSystemPrompt().trim());
         }
         if (ragContext != null && !ragContext.isBlank()) {
-            systemSections.add(GROUNDING_EVIDENCE_INSTRUCTIONS + "\nRelevant organizational knowledge base context:\n" + ragContext);
+            systemSections.add(ownInstructions ? ragContext : GROUNDING_EVIDENCE_INSTRUCTIONS + "\nRelevant organizational knowledge base context:\n" + ragContext);
         } else if (noEvidence) {
             systemSections.add(NO_EVIDENCE_INSTRUCTIONS);
         }

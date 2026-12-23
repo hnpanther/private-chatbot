@@ -45,6 +45,10 @@ public class Department {
     @Column(length = 500)
     private String description;
 
+    /** Code of this department in the external report database. Rows of a department without a code stay hidden. */
+    @Column(name = "report_code", length = 50)
+    private String reportCode;
+
     @Column(nullable = false)
     private boolean active = true;
 
