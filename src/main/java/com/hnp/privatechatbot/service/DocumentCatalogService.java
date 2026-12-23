@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 public class DocumentCatalogService {
     private final DocumentCatalogRepository repository;
     private final CatalogEnricher enricher;
+    private final DocumentTypeService documentTypes;
     private final DocumentJobRepository jobs;
     private final TransactionTemplate transactions;
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -84,9 +85,9 @@ public class DocumentCatalogService {
         return repository.countVisible(botId, type);
     }
 
-    /** Display names for the administrator's document type selector. */
+    /** Names of all document types by code, for the review form and for questions about a type. */
     public Map<String,String> types() {
-        return CatalogExtractor.TYPES;
+        return documentTypes.names();
     }
 
     /** Admin page projection keyed by physical file ID. */
@@ -100,9 +101,9 @@ public class DocumentCatalogService {
     }
 
     /** A human correction takes precedence over subsequent extraction and reindexing. */
-    public void verify(long id, String type, String number, String title, String subject, String revision,
+    public void verify(long id, List<String> types, String number, String title, String subject, String revision,
                        String location, String summary, String keywords, String attributes) {
-        if (!CatalogExtractor.TYPES.containsKey(type) || number.length() > 100 || title.isBlank()
+        if (types.isEmpty() || !types().keySet().containsAll(types) || number.length() > 100 || title.isBlank()
                 || title.length() > 500 || subject.length() > 1000 || revision.length() > 50
                 || location.length() > 100 || summary.length() > 2000 || keywords.length() > 500
                 || attributes.length() > 4000) throw new IllegalArgumentException("Invalid document metadata");
@@ -111,8 +112,11 @@ public class DocumentCatalogService {
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException("Invalid attribute JSON", e);
         }
+        // The main type groups the files of one logical document, so it only changes when it was deselected.
+        String previous = repository.mainType(id);
+        String type = types.contains(previous) ? previous : types.getFirst();
         repository.save(new CatalogEntry(id, "", 0, type, number.strip(), CatalogExtractor.key(number),
                 title.strip(), subject.strip(), revision.strip(), summary.strip(), keywords.strip(),
-                attributes, 100, true, location.strip()));
+                attributes, 100, true, location.strip(), types));
     }
 }

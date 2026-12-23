@@ -542,19 +542,6 @@ public class KnowledgeDocumentService {
         }
     }
 
-    /**
-     * Detaches a chatbot from any assigned documents prior to deleting the chatbot entity.
-     */
-    @Transactional
-    public void detachChatBotFromDocuments(ChatBot chatBot) {
-        List<KnowledgeDocument> docs = documentRepository.findByAssignedChatBot(chatBot);
-        for (KnowledgeDocument doc : docs) {
-            doc.getAssignedChatBots().removeIf(cb -> Objects.equals(cb.getId(), chatBot.getId()));
-            if (index != null) index.changeScope(doc,buildScopeMetadata(doc));
-            documentRepository.save(doc);
-        }
-    }
-
     private enum ProcessingResult {
         DONE,
         DEFERRED_TIKA_UNAVAILABLE

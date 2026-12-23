@@ -128,6 +128,8 @@ spring.autoconfigure.exclude=org.springframework.ai.model.ollama.autoconfigure.O
 
 CatalogQuery routes Persian inventory, count, number, comparison and document-specific requests before ordinary retrieval. DocumentCatalogRepository resolves current global and explicit assignments on INDEXED files before grouping. Preserve this boundary in both SQL and vector filters, including the final membership check. CatalogExtractor shares cover rules across ingestion and recovery. V8 owns the relational metadata and V9 indexes the existing PostgreSQL document ID expression. Preserve verified edits during automatic refresh. CatalogEnricher runs only for opt-in manual refreshes against loopback. Keep citation diagnostics behind ROLE_ADMIN, including history, streaming and audit views.
 
+**Document types (Flyway V6):** `document_types` holds the types an administrator manages, and `document_type_links` allows several per document. `document_metadata.document_type` stays the main type, which groups the files of one logical document. `CatalogExtractor.TYPES` lists only the types that extraction recognizes, so read names from `DocumentTypeService`. `CatalogQuery` recognizes added types by name, and a miss continues with ordinary retrieval.
+
 ### RAG Query Enrichment
 Independent requests search only the current question. For follow-up cues, include up to three earlier user messages, stopping at the latest independent question. Visualizations of supplied sample data skip retrieval unless a source is requested. Apply `RAG_SIMILARITY_THRESHOLD` (default 0.60) only to semantic candidates. Interleave authorized PostgreSQL full-text and semantic matches by rank and deduplicate by chunk ID. Identifier lookups in the current turn use exact matching only. Keep the text expression in `RagTextRepository` aligned with the GIN index created by Flyway V4.
 
@@ -157,7 +159,9 @@ with Persian digits. Used in templates as `${@shamsi.format(date)}` and `${@sham
 ### Session Delete
 Chat sessions can be deleted from the UI (trash icon in session sidebar, visible on hover).
 `DELETE /api/chat/session/{id}` — ownership-checked, cascades to messages via JPA.
-`AdminService.deleteChatBot()` also explicitly cleans up all sessions before deleting a chatbot.
+
+### Deleting Records in Use
+`RecordUsage` refuses to delete a user, chatbot, department or custom group that other data refers to, and names that data. Never delete or detach related data as a side effect. A new table that refers to one of these records needs a check there. The foreign keys remain the last protection, so do not add `ON DELETE CASCADE` to them.
 
 ### Chat History Window
 `ChatService.sendMessage()` fetches the last `historyLimit` (default 20) messages (newest first),
@@ -229,7 +233,7 @@ src/test/java/com/hnp/privatechatbot/
 ├── service/
 │   ├── LlmServiceTest.java     — 14 unit tests: cache eviction, RAG modes 1&2, array/string metadata format,
 │   │                             query enrichment, vectorStore exception degradation
-│   └── AdminServiceTest.java   — department/chatbot CRUD, delete cascade to sessions, toggle, dashboard stats
+│   └── AdminServiceTest.java   — department/chatbot CRUD, refused deletion of used records, toggle, dashboard stats
 └── repository/
     └── ChatSessionRepositoryTest.java  — @SpringBootTest + H2, ownership queries, findByChatBot
 ```
@@ -377,6 +381,9 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
+| GET    | /admin/documents/types          | Document types of the catalog (`ROLE_ADMIN` only) |
+| POST   | /admin/documents/types/save     | Add a document type, or rename the one in `code` |
+| POST   | /admin/documents/types/{code}/delete | Delete a type that no document uses |
 | GET    | /admin/reports                  | Approved database reports (`ROLE_ADMIN` only, as all report routes) |
 | POST   | /admin/reports/check            | Test the connection to the report database |
 | GET    | /admin/reports/new, /admin/reports/{id} | Report form |
@@ -394,13 +401,14 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/users/create             | Create user (`ROLE_ADMIN` only) |
 | POST   | /admin/users/{id}/update        | Update user (`ROLE_ADMIN` only) |
 | POST   | /admin/users/{id}/toggle        | Enable/disable user (`ROLE_ADMIN` only) |
+| POST   | /admin/users/{id}/delete        | Delete a user without related data. `ROLE_ADMIN` or `ADMIN_MANAGE_USERS` |
 | GET    | /admin/departments              | Department list (`ROLE_ADMIN` only) |
 | POST   | /admin/departments/save         | Create or update department (`ROLE_ADMIN` only) |
 | POST   | /admin/departments/{id}/delete  | Delete department (`ROLE_ADMIN` only) |
 | GET    | /admin/chatbots                 | Chatbot list. A department manager sees only chatbots in their department tree |
 | POST   | /admin/chatbots/save            | Create or update chatbot (`ROLE_ADMIN` only). A delegated settings grant may still save operational fields |
 | POST   | /admin/chatbots/{id}/toggle     | Enable/disable chatbot. A department manager may toggle only a chatbot in their department tree |
-| POST   | /admin/chatbots/{id}/delete     | Delete chatbot + its sessions (`ROLE_ADMIN` only) |
+| POST   | /admin/chatbots/{id}/delete     | Delete a chatbot without related data (`ROLE_ADMIN` only) |
 
 ## Default Credentials (first startup)
 - Username: `admin`

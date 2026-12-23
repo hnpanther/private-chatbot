@@ -174,6 +174,8 @@ public class SecurityConfig {
                 .requestMatchers("/admin/chatbots/**").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_CHATBOTS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS)
+                // Document types apply to the whole organization, like the catalog review.
+                .requestMatchers("/admin/documents/types/**").hasRole("ADMIN")
                 .requestMatchers("/admin/documents/**").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_DOCUMENTS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG)

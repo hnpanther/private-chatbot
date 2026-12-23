@@ -6,7 +6,9 @@ function editCatalog(button) {
     const form = document.getElementById('catalogForm');
     form.action = button.dataset.url;
     for (const field of form.elements) {
-        if (field.name && Object.hasOwn(button.dataset, field.name)) field.value = button.dataset[field.name];
+        // A document can have several types, so each type is a checkbox.
+        if (field.type === 'checkbox') field.checked = button.dataset.type.split(',').includes(field.value);
+        else if (field.name && Object.hasOwn(button.dataset, field.name)) field.value = button.dataset[field.name];
     }
     document.getElementById('catalogConfidence').textContent =
         'امتیاز شناسنامه ' + button.dataset.confidence + ' از ۱۰۰ · بازسازی خودکار اطلاعات تأییدشده را تغییر نمی‌دهد.';

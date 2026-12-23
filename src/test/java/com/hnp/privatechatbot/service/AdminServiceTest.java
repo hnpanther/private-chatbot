@@ -138,20 +138,17 @@ class AdminServiceTest {
     }
 
     @Test
-    void deleteChatBot_withExistingSessions_deletesSessionsBeforeBot() {
-        com.hnp.privatechatbot.entity.ChatSession s1 = new com.hnp.privatechatbot.entity.ChatSession();
-        com.hnp.privatechatbot.entity.ChatSession s2 = new com.hnp.privatechatbot.entity.ChatSession();
-        List<com.hnp.privatechatbot.entity.ChatSession> sessions = List.of(s1, s2);
-
+    void deleteChatBot_inUse_isRefusedAndNothingIsDeleted() {
+        RecordUsage usage = mock(RecordUsage.class);
+        adminService.setRecordUsage(usage);
         when(chatBotRepository.findById(10L)).thenReturn(Optional.of(bot));
-        when(sessionRepository.findByChatBot(bot)).thenReturn(sessions);
+        doThrow(new IllegalStateException("in use")).when(usage).requireUnusedChatBot(10L, bot.getName());
 
-        adminService.deleteChatBot(10L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adminService.deleteChatBot(10L)).hasMessage("in use");
 
-        verify(sessionRepository).findByChatBot(bot);
-        verify(sessionRepository).deleteAll(sessions);
-        verify(llmService).evictCache(10L);
-        verify(chatBotRepository).deleteById(10L);
+        verify(chatBotRepository, never()).deleteById(any());
+        verify(llmService, never()).evictCache(any());
+        verifyNoInteractions(sessionRepository);
     }
 
     @Test

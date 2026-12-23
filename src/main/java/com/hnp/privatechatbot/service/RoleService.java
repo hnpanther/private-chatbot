@@ -39,6 +39,13 @@ public class RoleService {
 
     private ChatbotDelegationService chatbotDelegationService;
 
+    private RecordUsage recordUsage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRecordUsage(RecordUsage recordUsage) {
+        this.recordUsage = recordUsage;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
         this.chatbotDelegationService = chatbotDelegationService;
@@ -152,7 +159,7 @@ public class RoleService {
         return saved;
     }
 
-    /** Deletes a custom group (refuses deleting any of the 3 built-in system groups) and detaches it from users. */
+    /** Deletes a custom group (refuses deleting any of the 3 built-in system groups) and groups that still have users. */
     @Transactional
     public void deleteCustomRole(Long roleId) {
         Role role = roleRepository.findById(roleId)
@@ -161,15 +168,18 @@ public class RoleService {
             throw new IllegalStateException("حذف سه گروه پیش‌فرض اصلی سامانه مجاز نیست");
         }
 
-        for (User user : userRepository.findAll()) {
-            if (user.getRoles() != null && user.getRoles().removeIf(r -> r.getId().equals(roleId))) {
-                userRepository.save(user);
-            }
+        if (recordUsage != null) {
+            recordUsage.requireUnusedRole(roleId, role.getDisplayName() == null ? role.getName() : role.getDisplayName());
         }
         if (chatbotDelegationService != null) {
             chatbotDelegationService.replaceRoleGrants(role, java.util.Collections.emptyList());
         }
-        roleRepository.delete(role);
+        try {
+            roleRepository.delete(role);
+            roleRepository.flush();
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw RecordUsage.refusedByDatabase(ex);
+        }
         log.info("Deleted custom group id={}, code={}", roleId, role.getName());
     }
 

@@ -135,6 +135,20 @@ public class AdminController {
         return "redirect:/admin/users";
     }
 
+    /** Deletes an account that has no related data. */
+    @PostMapping("/users/{id}/delete")
+    public String deleteUser(@PathVariable Long id, Authentication authentication, RedirectAttributes ra) {
+        log.info("POST /admin/users/{}/delete", id);
+        try {
+            userService.deleteUser(id, authentication.getName());
+            ra.addFlashAttribute("success", "کاربر حذف شد");
+        } catch (Exception e) {
+            log.warn("User id={} was not deleted: {}", id, e.getMessage());
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin/users";
+    }
+
     /** Clears an active temporary brute-force sign-in lock for the given username. */
     @PostMapping("/users/unlock")
     public String unlockUser(@RequestParam String username, RedirectAttributes ra) {
@@ -355,7 +369,7 @@ public class AdminController {
         return "redirect:/admin/chatbots";
     }
 
-    /** Deletes a chatbot along with its associated chat sessions and messages. */
+    /** Deletes a chatbot that has no conversations or other related data. */
     @PostMapping("/chatbots/{id}/delete")
     public String deleteChatBot(@PathVariable Long id,
                                 Authentication authentication,

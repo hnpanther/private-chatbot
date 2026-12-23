@@ -48,6 +48,15 @@ public final class TextSearch {
         return folded.toString();
     }
 
+    /**
+     * Text without spaces, half spaces and diacritics, and with folded letters and digits. Two names that only
+     * differ in these are the same for a person.
+     */
+    public static String compact(String text) {
+        return fold(java.text.Normalizer.normalize(text == null ? "" : text, java.text.Normalizer.Form.NFC))
+                .replaceAll("[\\s\\p{M}\\p{Cf}]+", "");
+    }
+
     private static List<String> words(String query) {
         return fold(clean(query)).lines().flatMap(line -> java.util.Arrays.stream(line.split("\\s+")))
                 .filter(word -> !word.isEmpty()).distinct().limit(MAX_WORDS).toList();

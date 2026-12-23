@@ -40,8 +40,14 @@ public class AdminService {
     private final LlmService llmService;
 
     private KnowledgeDocumentRepository knowledgeDocumentRepository;
-    private KnowledgeDocumentService knowledgeDocumentService;
     private ChatbotDelegationService chatbotDelegationService;
+
+    private RecordUsage recordUsage;
+
+    @Autowired(required = false)
+    public void setRecordUsage(RecordUsage recordUsage) {
+        this.recordUsage = recordUsage;
+    }
 
     @Autowired(required = false)
     public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
@@ -51,11 +57,6 @@ public class AdminService {
     @Autowired(required = false)
     public void setKnowledgeDocumentRepository(KnowledgeDocumentRepository knowledgeDocumentRepository) {
         this.knowledgeDocumentRepository = knowledgeDocumentRepository;
-    }
-
-    @Autowired(required = false)
-    public void setKnowledgeDocumentService(KnowledgeDocumentService knowledgeDocumentService) {
-        this.knowledgeDocumentService = knowledgeDocumentService;
     }
 
     // ── Department (Hierarchical) ─────────────────────────────────────────────
@@ -109,6 +110,7 @@ public class AdminService {
         return saveDepartment(department);
     }
 
+    /** Deletes a department that nothing else refers to. */
     @Transactional
     public void deleteDepartment(Long id) {
         log.info("Deleting department: id={}", id);
@@ -116,7 +118,15 @@ public class AdminService {
         if (children != null && !children.isEmpty()) {
             throw new IllegalStateException("این واحد دارای زیرمجموعه است؛ ابتدا واحدهای زیرمجموعه را حذف یا واحد والد آن‌ها را تغییر دهید");
         }
-        departmentRepository.deleteById(id);
+        if (recordUsage != null) {
+            departmentRepository.findById(id).ifPresent(d -> recordUsage.requireUnusedDepartment(id, d.getName()));
+        }
+        try {
+            departmentRepository.deleteById(id);
+            departmentRepository.flush();
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw RecordUsage.refusedByDatabase(ex);
+        }
         log.info("Department deleted: id={}", id);
     }
 
@@ -160,22 +170,25 @@ public class AdminService {
         return saved;
     }
 
+    /** Deletes a chatbot without conversations, files, documents or reports. Its group grants are removed with it. */
     @Transactional
     public void deleteChatBot(Long id) {
         log.info("Deleting chatbot: id={}", id);
-        llmService.evictCache(id);
         chatBotRepository.findById(id).ifPresent(chatBot -> {
+            if (recordUsage != null) {
+                recordUsage.requireUnusedChatBot(id, chatBot.getName());
+            }
             if (chatbotDelegationService != null) {
                 chatbotDelegationService.deleteGrantsForChatBot(id);
             }
-            if (knowledgeDocumentService != null) {
-                knowledgeDocumentService.detachChatBotFromDocuments(chatBot);
-            }
-            List<com.hnp.privatechatbot.entity.ChatSession> sessions = sessionRepository.findByChatBot(chatBot);
-            sessionRepository.deleteAll(sessions);
-            log.info("Deleted {} session(s) for chatbot id={}", sessions.size(), id);
         });
-        chatBotRepository.deleteById(id);
+        try {
+            chatBotRepository.deleteById(id);
+            chatBotRepository.flush();
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw RecordUsage.refusedByDatabase(ex);
+        }
+        llmService.evictCache(id);
         log.info("ChatBot deleted: id={}", id);
     }
 

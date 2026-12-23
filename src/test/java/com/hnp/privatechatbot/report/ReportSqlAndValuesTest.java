@@ -84,6 +84,12 @@ class ReportSqlAndValuesTest {
         var values = ReportValues.read(List.of(state, number), Map.of("state", "تاييد شده", "amount", "۱۲٬۵۰۰٫۵"), "");
         assertThat(values.bindings().get("state").value()).isEqualTo("تأیید شده");
         assertThat(values.bindings().get("amount").value()).isEqualTo(new BigDecimal("12500.5"));
+        var rejected = new ReportParameter("stage", "مرحله", TEXT, true, List.of("رد شده", "تأیید شده"), "");
+        for (String typed : List.of("ردشده", "رد‌شده", " رد  شده ")) {
+            assertThat(ReportValues.read(List.of(rejected), Map.of("stage", typed), "").bindings().get("stage").value())
+                    .isEqualTo("رد شده");
+        }
+        assertThat(ReportValues.read(List.of(rejected), Map.of("stage", "شده"), "").questions()).hasSize(1);
         var bad = ReportValues.read(List.of(state, number), Map.of("state", "' OR 1=1", "amount", "1 OR 1=1"), "");
         assertThat(bad.questions()).containsExactly("وضعیت (تأیید شده، باز)", "مبلغ");
     }

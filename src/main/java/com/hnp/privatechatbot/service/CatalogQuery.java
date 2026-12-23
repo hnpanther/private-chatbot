@@ -1,8 +1,11 @@
 package com.hnp.privatechatbot.service;
 
 import com.hnp.privatechatbot.entity.ChatMessage;
+import com.hnp.privatechatbot.util.TextSearch;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Route inventory operations separately from questions about selected documents. */
@@ -45,13 +48,21 @@ record CatalogQuery(Intent intent, String type, List<String> keys, String search
 
     /** Fold Persian and Arabic variants without treating arbitrary short numbers as directory IDs. */
     static CatalogQuery parse(String question) {
-        String q = RagLookup.fold(question).replace('‌', ' ').replaceAll("\\s+", " ").strip();
+        return parse(question, Map.of());
+    }
+
+    /** @param types names by code. Types added or renamed by the administrator are recognized by these names. */
+    static CatalogQuery parse(String question, Map<String, String> types) {
+        String q = normalize(question);
+        var custom = customType(q, types);
+        if (custom != null) q = custom.getValue();
         var te = CatalogExtractor.TE.matcher(q);
         var ids = new LinkedHashSet<String>();
         while (te.find()) ids.add(CatalogExtractor.key(te.group(1)));
         boolean tender = !ids.isEmpty() || q.contains("مناقصه") || q.contains("مناقصات");
-        String type = tender ? "TENDER" : "";
+        String type = tender ? "TENDER" : custom != null ? custom.getKey() : "";
         if (!tender) {
+            // An added type was replaced by the general word, so this loop cannot override it.
             var named = TYPE.matcher(q);
             while (named.find()) {
                 String label = named.group().replace("آییننامه", "آیین نامه");
@@ -91,5 +102,36 @@ record CatalogQuery(Intent intent, String type, List<String> keys, String search
                 .replaceAll("(تضمین|ضمانت|مبلغ|مهلت|شرایط)ش", "$1")
                 .replaceAll("\\bte\\b|\\d+|مقایسه|تفاوت|فرق|مربوط|میشه|چقدره|چقدر", " ");
         return new CatalogQuery(intent, type, List.copyOf(ids), search.strip());
+    }
+
+    private static String normalize(String text) {
+        return RagLookup.fold(text).replace('\u200C', ' ').replaceAll("\\s+", " ").strip();
+    }
+
+    /**
+     * Finds an added type in a question that names no built-in type. The name is replaced by the general word
+     * for a document, so every rule for lists, counts and numbers also applies to added types.
+     *
+     * @return the type code and the changed question, or null
+     */
+    private static Map.Entry<String, String> customType(String q, Map<String, String> types) {
+        // A longer name wins, so "technical report" is not read as "report".
+        var added = types.entrySet().stream()
+                .filter(t -> !TextSearch.compact(t.getValue())
+                        .equals(TextSearch.compact(CatalogExtractor.TYPES.getOrDefault(t.getKey(), ""))))
+                .sorted(Comparator.comparingInt((Map.Entry<String, String> t) -> t.getValue().length()).reversed())
+                .toList();
+        for (var type : added) {
+            String name = java.util.Arrays.stream(normalize(type.getValue()).split(" "))
+                    .map(Pattern::quote).collect(java.util.stream.Collectors.joining("\\s?"));
+            var match = Pattern.compile("(?<![\\p{L}\\p{N}])" + name + "(?=(?:\\s?(?:هایی|های|ها))?(?![\\p{L}\\p{N}]))").matcher(q);
+            if (!match.find()) continue;
+            String general = match.replaceAll("سند");
+            var other = TYPE.matcher(general);
+            boolean builtIn = CatalogExtractor.TE.matcher(general).find();
+            while (!builtIn && other.find()) builtIn = !java.util.Set.of("سند", "اسناد", "مدارک").contains(other.group());
+            if (!builtIn) return Map.entry(type.getKey(), general);
+        }
+        return null;
     }
 }

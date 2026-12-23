@@ -55,7 +55,7 @@ public final class DocumentFilters {
                 hasBot(doc, query, cb, bot -> cb.equal(bot.get("id"), botId)));
     }
 
-    /** Searches the file name, uploader, department, catalog title and number, and assigned chatbots. */
+    /** Searches the file name, uploader, department, catalog title, number and types, and assigned chatbots. */
     public static Specification<KnowledgeDocument> text(String q) {
         return (doc, query, cb) -> {
             var bots = query.subquery(String.class);
@@ -65,7 +65,8 @@ public final class DocumentFilters {
             Root<Department> owner = department.from(Department.class);
             department.select(owner.get("name")).where(cb.equal(owner, doc.get("department")));
             return TextSearch.matches(cb, q, List.of(doc.get("originalFilename"), doc.get("uploadedBy"),
-                    department, info(doc, query, cb, "title"), info(doc, query, cb, "documentNumber"), bots));
+                    department, info(doc, query, cb, "title"), info(doc, query, cb, "documentNumber"),
+                    info(doc, query, cb, "typeNames"), bots));
         };
     }
 

@@ -28,16 +28,29 @@ public class CatalogRetrieval {
 
     /** Return null for ordinary chat so hybrid and directory paths stay intact. */
     RagRetrievalResult route(long bot, String question, VectorStore vectors, int budget, double threshold) {
-        CatalogQuery query = CatalogQuery.parse(question);
+        Map<String, String> types = catalog.types();
+        CatalogQuery query = CatalogQuery.parse(question, types);
         if (query == null) return null;
+        if (!query.type().isBlank() && !types.containsKey(query.type())) {
+            // The administrator deleted this built-in type, so only the document number can still be used.
+            if (query.keys().isEmpty()) return null;
+            query = new CatalogQuery(query.intent(), "", query.keys(), query.search());
+        }
+        return answer(query, types, bot, question, vectors, budget, threshold);
+    }
+
+    private RagRetrievalResult answer(CatalogQuery query, Map<String, String> types, long bot, String question,
+                                      VectorStore vectors, int budget, double threshold) {
         if (query.keys().size() > budget) return direct("برای مقایسه، تعداد کمتری سند را در هر درخواست انتخاب کنید.");
         List<CatalogEntry> visible = catalog.visible(bot, query.type(), query.keys());
         var groups = new LinkedHashMap<String,List<CatalogEntry>>();
         for (var entry : visible) {
             if (query.keys().isEmpty() || query.keys().contains(entry.key())) {
-                groups.computeIfAbsent(entry.group(), ignored -> new ArrayList<>()).add(entry);
+                groups.computeIfAbsent(entry.group(query.type()), ignored -> new ArrayList<>()).add(entry);
             }
         }
+        // The name of an added type can be an ordinary word, so a miss continues with the normal search.
+        if (groups.isEmpty() && !query.type().isBlank() && !CatalogExtractor.TYPES.containsKey(query.type())) return null;
         if (groups.isEmpty() && query.type().isBlank() && !query.keys().isEmpty()) return null;
         if (query.keys().stream().anyMatch(k -> groups.values().stream().noneMatch(g -> g.getFirst().key().equals(k)))) {
             return direct("برای یک یا چند شمارهٔ درخواستی سندی در دسترس پیدا نشد.");
@@ -94,7 +107,7 @@ public class CatalogRetrieval {
                         cleanBody.substring(0, Math.min(220, cleanBody.length())), entry.id(), hit.methods(), hit.score()));
             }
         }
-        String count = groups.size() + " " + CatalogExtractor.TYPES.getOrDefault(query.type(), "سند") + " در " + files + " فایل";
+        String count = groups.size() + " " + types.getOrDefault(query.type(), "سند") + " در " + files + " فایل";
         String inventory = String.join("\n", rows);
         String answer = switch (query.intent()) {
             case COUNT -> count;

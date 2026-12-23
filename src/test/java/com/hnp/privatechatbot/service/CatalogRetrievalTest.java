@@ -20,6 +20,11 @@ class CatalogRetrievalTest {
     private final VectorStore vectors = mock(VectorStore.class);
     private final CatalogRetrieval router = new CatalogRetrieval(catalog, text);
 
+    @org.junit.jupiter.api.BeforeEach
+    void builtInTypes() {
+        when(catalog.types()).thenReturn(CatalogExtractor.TYPES);
+    }
+
     private CatalogEntry file(long id, String filename, String body) {
         return CatalogExtractor.extract(id, filename, 100, List.of(new Document(body, Map.of("page", 1))));
     }
@@ -108,7 +113,8 @@ class CatalogRetrievalTest {
         for (String q : List.of("شماره ۹۱۲۰۰۰۰۰۰۰ مال کیه؟", "نصب باسکول", "شرایط مناقصه چیست؟", "لیست برنامه ها")) {
             assertThat(router.route(2, q, vectors, 5, .6)).isNull();
         }
-        verifyNoInteractions(catalog, text, vectors);
+        verify(catalog, never()).visible(anyLong(), anyString(), anyList());
+        verifyNoInteractions(text, vectors);
     }
 
     @Test
@@ -163,5 +169,39 @@ class CatalogRetrievalTest {
         assertThat(row.attributes()).contains("۱۴۰۵/۰۱/۱۲");
         assertThat(CatalogQuery.parse("موضوع قرارداد AB-123 چیست؟").keys()).containsExactly(row.key());
         assertThat(file(5, "a.pdf", "متن").group()).isNotEqualTo(file(6, "b.pdf", "متن").group());
+    }
+
+    private static final Map<String, String> ADDED = Map.of("TENDER", "مناقصه", "OTHER", "سند", "T_1", "صورت جلسه",
+            "T_2", "صورت جلسه هیئت مدیره", "T_3", "بخشنامه");
+
+    @Test
+    void addedTypesAreListedCountedAndSelectedByNumber() {
+        for (String q : List.of("لیست صورتجلسه‌ها رو بده", "تعداد صورت‌جلسه ها", "چند صورت جلسه داریم؟")) {
+            assertThat(CatalogQuery.parse(q, ADDED).type()).as(q).isEqualTo("T_1");
+            assertThat(CatalogQuery.parse(q, Map.of())).as(q).isNull();
+        }
+        assertThat(CatalogQuery.parse("فهرست صورت جلسه هیئت مدیره", ADDED).type()).isEqualTo("T_2");
+        assertThat(CatalogQuery.parse("موضوع بخشنامه ۱۲ چیست", ADDED))
+                .satisfies(q -> assertThat(q.keys()).containsExactly("12"))
+                .satisfies(q -> assertThat(q.type()).isEqualTo("T_3"));
+        // A built-in type in the same question keeps its meaning, and a part of a longer word does not count.
+        assertThat(CatalogQuery.parse("صورت جلسه مناقصه 3015", ADDED).type()).isEqualTo("TENDER");
+        assertThat(CatalogQuery.parse("لیست بخشنامهنویسی", ADDED)).isNull();
+        assertThat(CatalogQuery.parse("بخشنامه مرخصی چه می‌گوید؟", ADDED)).isNull();
+    }
+
+    @Test
+    void severalTypesGroupByTheQuestionAndMissesContinueWithTheNormalSearch() {
+        when(catalog.types()).thenReturn(ADDED);
+        var tender = file(1, "TE-12.pdf", "موضوع: خرید سیمان");
+        var both = new CatalogEntry(1, tender.filename(), 1, "TENDER", "12", "12", "a", "خرید سیمان", "", "", "", "{}",
+                100, true, "1", List.of("TENDER", "T_3"));
+        var other = new CatalogEntry(2, "b.pdf", 1, "T_3", "12", "12", "b", "پیوست", "", "", "", "{}",
+                90, true, "1", List.of("T_3"));
+        when(catalog.visible(eq(2L), eq("T_3"), anyList())).thenReturn(List.of(both, other));
+        assertThat(router.route(2, "تعداد بخشنامه‌ها", vectors, 5, .6).directAnswer()).isEqualTo("1 بخشنامه در 2 فایل");
+        assertThat(router.route(2, "لیست صورت جلسه‌ها", vectors, 5, .6)).isNull();
+        // The administrator deleted the built-in contract type.
+        assertThat(router.route(2, "لیست قراردادها", vectors, 5, .6)).isNull();
     }
 }

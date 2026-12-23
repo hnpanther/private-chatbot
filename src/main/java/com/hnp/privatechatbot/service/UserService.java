@@ -49,6 +49,13 @@ public class UserService implements UserDetailsService {
 
     private ChatbotDelegationService chatbotDelegationService;
 
+    private RecordUsage recordUsage;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRecordUsage(RecordUsage recordUsage) {
+        this.recordUsage = recordUsage;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setChatbotDelegationService(ChatbotDelegationService chatbotDelegationService) {
         this.chatbotDelegationService = chatbotDelegationService;
@@ -248,6 +255,35 @@ public class UserService implements UserDetailsService {
         user.setEnabled(!user.isEnabled());
         userRepository.save(user);
         log.info("User id={} is now enabled={}", userId, user.isEnabled());
+    }
+
+    /**
+     * Deletes an account that was never used. Accounts with conversations, files or audit entries can only be
+     * disabled, so those records keep their owner.
+     *
+     * @param actorName administrator who asked for it. Nobody can delete the own account, and only a full
+     *                  administrator can delete another one.
+     */
+    @Transactional
+    public void deleteUser(Long userId, String actorName) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("کاربر پیدا نشد."));
+        if (user.getUsername().equalsIgnoreCase(actorName)) {
+            throw new IllegalStateException("حساب کاربری خودتان را نمی‌توانید حذف کنید.");
+        }
+        if (user.hasRole("ROLE_ADMIN") && !findByUsername(actorName).hasRole("ROLE_ADMIN")) {
+            throw new IllegalStateException("حذف مدیر کل فقط برای مدیر کل مجاز است.");
+        }
+        if (recordUsage != null) {
+            recordUsage.requireUnusedUser(userId, user.getUsername());
+        }
+        try {
+            userRepository.delete(user);
+            userRepository.flush();
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw RecordUsage.refusedByDatabase(ex);
+        }
+        log.info("User deleted: id={}, username={}, by={}", userId, user.getUsername(), actorName);
     }
 
     @Transactional(readOnly = true)

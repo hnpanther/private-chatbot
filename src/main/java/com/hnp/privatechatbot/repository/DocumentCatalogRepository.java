@@ -17,7 +17,9 @@ import java.util.Map;
 public class DocumentCatalogRepository {
     private final JdbcTemplate db;
     private static final String SELECT = """
-            SELECT d.id,d.original_filename,d.chunk_count,m.* FROM knowledge_documents d
+            SELECT d.id,d.original_filename,d.chunk_count,m.*,
+                (SELECT string_agg(l.type_code, ',') FROM document_type_links l WHERE l.document_id=d.id) AS types
+            FROM knowledge_documents d
             JOIN document_metadata m ON m.document_id=d.id WHERE d.status='INDEXED'
             """;
     private static final RowMapper<CatalogEntry> ROW = (rs, i) -> new CatalogEntry(
@@ -25,13 +27,14 @@ public class DocumentCatalogRepository {
             rs.getString("document_type"), rs.getString("document_number"), rs.getString("normalized_number"),
             rs.getString("title"), rs.getString("subject"), rs.getString("revision"), rs.getString("summary"),
             rs.getString("keywords"), rs.getString("attributes"), rs.getInt("confidence"),
-            rs.getBoolean("verified"), rs.getString("source_page"));
+            rs.getBoolean("verified"), rs.getString("source_page"),
+            rs.getString("types") == null ? List.of(rs.getString("document_type")) : List.of(rs.getString("types").split(",")));
 
     /** Disabled files are left out here, so inventory answers and counts ignore them as well. */
     private static final String SCOPE = """
             AND d.enabled AND (d.global_scope OR EXISTS (SELECT 1 FROM knowledge_document_chatbots a
                 WHERE a.document_id=d.id AND a.chatbot_id=?))
-            AND (?='' OR m.document_type=?)
+            AND (?='' OR EXISTS (SELECT 1 FROM document_type_links t WHERE t.document_id=d.id AND t.type_code=?))
             """;
 
     /** Use live assignments before grouping. A detached file cannot contribute a subject or a count. */
@@ -90,6 +93,12 @@ public class DocumentCatalogRepository {
                 ? Map.of("chunk_index", i) : Map.of("page", rs.getString(2))), String.valueOf(id));
     }
 
+    /** Main type before a review, or an empty text for a document without an entry. */
+    public String mainType(long id) {
+        return db.queryForList("SELECT document_type FROM document_metadata WHERE document_id=?", String.class, id)
+                .stream().findFirst().orElse("");
+    }
+
     /** Serialize writes per file and never let a background refresh overwrite a reviewed entry. */
     @Transactional
     public void save(CatalogEntry row) {
@@ -98,11 +107,20 @@ public class DocumentCatalogRepository {
         var flags = db.queryForList("SELECT verified FROM document_metadata WHERE document_id=?", Boolean.class, row.id());
         if (!flags.isEmpty() && flags.getFirst() && !row.verified()) return;
         if (!flags.isEmpty()) db.update("DELETE FROM document_metadata WHERE document_id=?", row.id());
+        // The administrator may have deleted a type that the automatic extraction still recognizes.
+        var known = db.queryForList("SELECT code FROM document_types", String.class);
+        var types = row.types().stream().filter(known::contains).distinct().toList();
+        if (types.isEmpty()) types = List.of("OTHER");
+        String main = types.contains(row.type()) ? row.type() : types.getFirst();
         db.update("""
                 INSERT INTO document_metadata(document_id,document_type,document_number,normalized_number,title,
                     subject,revision,summary,keywords,attributes,confidence,verified,source_page)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """, row.id(),row.type(),row.number(),row.key(),row.title(),row.subject(),row.revision(),
+                """, row.id(),main,row.number(),row.key(),row.title(),row.subject(),row.revision(),
                 row.summary(),row.keywords(),row.attributes(),row.confidence(),row.verified(),row.location());
+        db.update("DELETE FROM document_type_links WHERE document_id=?", row.id());
+        for (String type : types) {
+            db.update("INSERT INTO document_type_links(document_id,type_code) VALUES (?,?)", row.id(), type);
+        }
     }
 }

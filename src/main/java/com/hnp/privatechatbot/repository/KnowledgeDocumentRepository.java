@@ -1,6 +1,5 @@
 package com.hnp.privatechatbot.repository;
 
-import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.KnowledgeDocument;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -48,8 +47,4 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
 
     /** Documents awaiting background processing on application startup recovery. */
     List<KnowledgeDocument> findByStatusInOrderByCreatedAtAsc(Collection<KnowledgeDocument.Status> statuses);
-
-    /** Documents currently referencing a specific chatbot so associations can be cleaned up before bot deletion. */
-    @Query("SELECT kd FROM KnowledgeDocument kd JOIN kd.assignedChatBots cb WHERE cb = :chatBot")
-    List<KnowledgeDocument> findByAssignedChatBot(@Param("chatBot") ChatBot chatBot);
 }

@@ -351,6 +351,14 @@ In the admin panel, the **RAG Filter Key** field on each chatbot is a comma-sepa
 | `hr`               | Search documents where `chatbot_id` contains `hr`, plus all untagged documents |
 | `hr,safety`        | Search documents where `chatbot_id` contains `hr` OR `safety`, plus all untagged documents |
 
+### Document types
+
+An administrator manages the document types at `/admin/documents/types` and selects one or more of them in the catalog entry of a document. Added types also work in questions such as "list the minutes" when the question contains the type name. The automatic extraction assigns the original types only. A type in use cannot be deleted, and the general type cannot be changed.
+
+### Deleting records
+
+Users, chatbots, departments, custom groups and document types are deleted only when nothing refers to them. Otherwise the page names the related data, such as conversations or documents, and nothing is deleted. Disable a user or chatbot that is no longer needed.
+
 ### Document catalog and scoped retrieval
 
 Flyway V8 adds a catalog row per indexed knowledge document. V9 indexes the PostgreSQL vector metadata document ID. On startup, missing and stale rows are rebuilt from up to eight existing chunks per file. This does not reprocess files or regenerate embeddings. Documents without readable chunks require a successful indexing run. Native and external ingestion also populate the catalog.
@@ -1295,6 +1303,9 @@ private-chatbot/
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
+| GET    | /admin/documents/types          | Document types of the catalog (`ROLE_ADMIN` only) |
+| POST   | /admin/documents/types/save     | Add a document type, or rename the one in `code` |
+| POST   | /admin/documents/types/{code}/delete | Delete a type that no document uses |
 | GET    | /admin/reports                  | Approved database reports (`ROLE_ADMIN` only, as all report routes) |
 | POST   | /admin/reports/check            | Test the connection to the report database |
 | GET    | /admin/reports/new, /admin/reports/{id} | Report form |
@@ -1312,6 +1323,7 @@ private-chatbot/
 | POST   | /admin/users/create             | Create a user |
 | POST   | /admin/users/{id}/update        | Update user roles, departments, login type, and token limits |
 | POST   | /admin/users/{id}/toggle        | Enable/disable a user |
+| POST   | /admin/users/{id}/delete        | Delete a user without related data. Others can only be disabled |
 | GET    | /admin/roles                    | Built-in & custom role groups, permission matrix, cloning, and group token limits |
 | POST   | /admin/roles/save               | Create or update a custom role group or built-in group quota |
 | POST   | /admin/roles/clone              | Clone any built-in or custom group into a new editable group |
@@ -1331,7 +1343,7 @@ private-chatbot/
 | GET    | /admin/chatbots                 | Chatbot list. A department manager can open it for chatbots in their department tree |
 | POST   | /admin/chatbots/save            | Create or update a chatbot (`ROLE_ADMIN`). A delegated settings grant may save operational fields only |
 | POST   | /admin/chatbots/{id}/toggle     | Enable/disable a chatbot. A department manager may toggle only a chatbot in their department tree |
-| POST   | /admin/chatbots/{id}/delete     | Delete a chatbot (`ROLE_ADMIN` only) |
+| POST   | /admin/chatbots/{id}/delete     | Delete a chatbot without related data (`ROLE_ADMIN` only) |
 
 ## Logging
 

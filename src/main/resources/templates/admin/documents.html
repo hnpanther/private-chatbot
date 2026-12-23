@@ -53,6 +53,9 @@
                         <i class="bi bi-arrow-clockwise"></i> بازسازی شناسنامه‌ها
                     </button>
                 </form>
+                <a th:if="${catalogEntries != null}" class="pcb-btn" th:href="@{/admin/documents/types}">
+                    <i class="bi bi-tags"></i> نوع‌های سند
+                </a>
                 <button class="pcb-btn pcb-btn-primary" type="button" data-click="openUploadDialog">
                     <i class="bi bi-cloud-arrow-up"></i>
                     <span>بارگذاری سند جدید</span>
@@ -113,7 +116,7 @@
         <div class="pcb-card">
             <div class="pcb-card-header">
                 <form method="get" id="listFilter" th:action="@{/admin/documents}" class="list-filter">
-                    <th:block th:replace="~{fragments/pager :: search(${documents}, 'نام فایل، عنوان یا شمارهٔ سند، چت‌بات، واحد...')}"></th:block>
+                    <th:block th:replace="~{fragments/pager :: search(${documents}, 'نام فایل، عنوان، شماره یا نوع سند، چت‌بات، واحد...')}"></th:block>
                     <select name="botId" class="pcb-select" aria-label="چت‌بات" data-change="submitListFilter">
                         <option value="">همهٔ چت‌بات‌ها</option>
                         <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}" th:selected="${bot.id == botId}"></option>
@@ -177,6 +180,11 @@
                                                 OCR فارسی
                                             </span>
                                         </div>
+                                        <div th:if="${catalogEntries != null and catalogEntries[doc.id] != null}"
+                                             style="display:flex;flex-wrap:wrap;gap:0.28rem;margin-top:0.3rem;">
+                                            <span th:each="code : ${catalogEntries[doc.id].types}" class="pcb-badge pcb-badge-neutral"
+                                                  th:text="${catalogTypes.get(code)}"></span>
+                                        </div>
                                         <div th:data-doc-err="${doc.id}"
                                              th:style="${(doc.errorMessage != null and !doc.errorMessage.isBlank() ? '' : 'display:none;') + (doc.status.name() == 'QUEUED' ? 'color:var(--warning);' : 'color:var(--danger);')}"
                                              th:text="${doc.errorMessage}"
@@ -237,7 +245,7 @@
                                     <th:block th:if="${catalogEntries != null and catalogEntries[doc.id] != null}">
                                         <button type="button" class="pcb-btn sm" th:with="entry=${catalogEntries[doc.id]}"
                                                 th:data-url="@{/admin/documents/{id}/catalog(id=${doc.id})}"
-                                                th:data-type="${entry.type}" th:data-number="${entry.number}"
+                                                th:data-type="${#strings.listJoin(entry.types, ',')}" th:data-number="${entry.number}"
                                                 th:data-title="${entry.title}" th:data-subject="${entry.subject}"
                                                 th:data-revision="${entry.revision}" th:data-location="${entry.location}"
                                                 th:data-summary="${entry.summary}" th:data-keywords="${entry.keywords}"
@@ -423,10 +431,16 @@
             </div>
             <div class="pcb-dialog-body">
                 <p id="catalogConfidence"></p>
+                <fieldset style="border:0;margin:0;padding:0;">
+                    <legend style="padding:0;margin:0;font-size:inherit;">نوع سند (یک یا چند مورد) · <a th:href="@{/admin/documents/types}">مدیریت نوع‌ها</a></legend>
+                    <div class="document-type-choices">
+                        <label th:each="option : ${catalogTypes}">
+                            <input type="checkbox" name="type" th:value="${option.key}">
+                            <span th:text="${option.value}"></span>
+                        </label>
+                    </div>
+                </fieldset>
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem">
-                    <label>نوع سند<select class="pcb-input" name="type">
-                        <option th:each="option : ${catalogTypes}" th:value="${option.key}" th:text="${option.value}"></option>
-                    </select></label>
                     <label>شمارهٔ مشترک اسناد مرتبط<input class="pcb-input" dir="ltr" name="number" maxlength="100"></label>
                     <label>نسخه<input class="pcb-input" name="revision" maxlength="50"></label>
                     <label>صفحه یا بخش مرجع<input class="pcb-input" name="location" maxlength="100"></label>

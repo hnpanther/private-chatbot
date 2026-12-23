@@ -99,9 +99,10 @@ public record ReportValues(Map<String, ReportDatabase.Binding> bindings, Map<Str
     private static Checked text(ReportParameter parameter, String value, String conversation) {
         String text = latinDigits(value);
         if (!parameter.allowed().isEmpty()) {
-            // The stored spelling is used, whatever letters or digits the user typed.
-            String match = parameter.allowed().stream()
-                    .filter(a -> TextSearch.matches(a, value) && TextSearch.matches(value, a)).findFirst()
+            // The stored spelling is used, whatever letters, digits or spaces the user typed.
+            String wanted = TextSearch.compact(value);
+            String match = parameter.allowed().stream().filter(value::equals).findFirst()
+                    .or(() -> parameter.allowed().stream().filter(a -> TextSearch.compact(a).equals(wanted)).findFirst())
                     .orElseThrow(() -> new IllegalArgumentException("Value not allowed"));
             text = match;
         } else if (conversation != null && !TextSearch.matches(value, conversation)) {

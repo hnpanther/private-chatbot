@@ -340,10 +340,14 @@ public class DocumentAdminController {
     /** Save a reviewed entry without mutating source text or embeddings. */
     @PostMapping("/{id}/catalog")
     public String verifyCatalog(@PathVariable Long id, Authentication authentication, RedirectAttributes redirect,
-                                @RequestParam String type, @RequestParam String number, @RequestParam String title,
+                                @RequestParam(defaultValue = "") List<String> type, @RequestParam String number, @RequestParam String title,
                                 @RequestParam String subject, @RequestParam String revision, @RequestParam String location,
                                 @RequestParam String summary, @RequestParam String keywords, @RequestParam String attributes) {
         if (!canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
+        if (type.isEmpty()) {
+            redirect.addFlashAttribute("error", "حداقل یک نوع سند را انتخاب کنید.");
+            return "redirect:/admin/documents";
+        }
         try {
             catalog.verify(id, type, number, title, subject, revision, location, summary, keywords, attributes);
             redirect.addFlashAttribute("success", "شناسنامهٔ سند تأیید شد.");
