@@ -23,6 +23,7 @@
 | **Phase 13** | Read-Only Answers from Organizational Databases | **13.1 delivered** | Answer questions from live business systems through approved queries, then a restricted query builder, with per-user row access and dated sources |
 | **Phase 14** | One-Time Password Sign-In | **Planned** | Choose local password, Active Directory, one-time code or a combination per user, with codes delivered by an organization-owned webhook |
 | **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Planned** | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
+| **Phase 16** | Test Questions per Chatbot: Measuring Answer Quality | **Planned** | Keep real questions with the correct source and facts for each chatbot, run them from the admin panel and compare the results before and after a change |
 
 ---
 
@@ -410,7 +411,7 @@ This backlog extends the earlier file phases. Track each item separately behind 
 
 | Increment | User workflow and delivery | Acceptance gate |
 |---|---|---|
-| A. Feedback and corrections (**partly delivered**: rating, reason, comment and the review page. Case owner, model name, redaction and evaluation export remain) | Add one editable rating per user and assistant message. Negative feedback accepts a category (wrong answer, wrong source, missing detail, stale data, excessive length or disclosure) and optional comment. Bind to the exact response revision, model and evidence IDs. Provide a scoped triage inbox with owner, status, resolution, reopen and anonymized evaluation export. Route sensitive reports to restricted reviewers. | Ownership, concurrent updates, regenerated answers, redaction and deletion are tested. A resolved case can become a reviewed regression fixture without copying the conversation. |
+| A. Feedback and corrections (**partly delivered**: rating, reason, comment and the review page. Case owner, model name, redaction and evaluation export remain. Phase 16 covers the export to test questions) | Add one editable rating per user and assistant message. Negative feedback accepts a category (wrong answer, wrong source, missing detail, stale data, excessive length or disclosure) and optional comment. Bind to the exact response revision, model and evidence IDs. Provide a scoped triage inbox with owner, status, resolution, reopen and anonymized evaluation export. Route sensitive reports to restricted reviewers. | Ownership, concurrent updates, regenerated answers, redaction and deletion are tested. A resolved case can become a reviewed regression fixture without copying the conversation. |
 | B. Evidence and comparisons | Open an authorized page beside the answer using a bundled viewer. Persist source version, page and offsets or bounding boxes. Use a page-only fallback when coordinates are missing. Add multi-select, field selection, side-by-side comparison, missing/conflicting values and per-cell citations. | Compare two authorized tenders with different revisions. No fabricated values or highlights. Revoking a grant blocks preview, comparison and original download. |
 | C. Reports | Implement phase 9.1 for a selected response/table, then 9.2 for validated data and multiple sources. Deliver XLSX, Persian PDF, DOCX and reviewed organization templates in that order. Show preview, selected fields, citations, classification, progress, expiry and retry. Use typed values, embedded fonts and a restricted template vocabulary. | Reopen generated files offline, verify numeric totals, prevent spreadsheet formulas from untrusted cells, test RTL page breaks and repeated headers, and deny expired or revoked downloads. |
 | D. Personal organization | Add private folders, move and archive controls, filters by bot, dates and folder, ranked snippets for existing search and keyboard navigation. Provide personal prompt templates with typed placeholders, versioned department templates and preview before send. | No cross-user results or folder moves. Deleting a folder preserves sessions by default. Rendering a template cannot issue a request. |
@@ -432,7 +433,7 @@ Detailed technical design and acceptance gates live in [`RAG_IMPROVEMENT_PLAN.md
 
 ### 11.1. Phase R2 — Ranking Quality
 - **Local Cross-Encoder Reranker (`R2.1`):** Deploy an offline multilingual reranker (e.g., `BAAI/bge-reranker-v2-m3` via vLLM or TEI under `deploy/docker/tools/reranker/`) behind `RerankClient` with graceful fallback when unavailable. Rerank combined lexical + semantic candidates before neighbor expansion.
-- **Threshold & Model Calibration (`R2.2`):** Calibrate similarity thresholds and `topK` against the R0 golden question set (`-Drag.eval=true`).
+- **Threshold & Model Calibration (`R2.2`):** Calibrate similarity thresholds and `topK` against the R0 golden question set (`-Drag.eval=true`), or the test questions of Phase 16 when available.
 - **Query Rewriting & Domain Synonyms (`R2.3`–`R2.4`):** Add short, low-latency LLM query rewriting for colloquial/follow-up questions and an admin-editable domain synonym table (`rag_synonyms`) expanding full-text queries.
 
 ### 11.2. Phase R3 — Document-Level Answers
@@ -612,3 +613,96 @@ An administrator defines rules without code. Each rule has a subject, an audienc
 - Run each question as different groups. A restricted passage must never appear in the prompt of a user without access. Check this in the assembled prompt, not only in the answer.
 - Measure missed violations, wrong refusals and added delay separately. Changing the model, prompt or rules requires a new run.
 - State the remaining risk in the user guide. These checks reduce harmful or incorrect answers but cannot guarantee their absence.
+
+---
+
+## Phase 16 — Test Questions per Chatbot: Measuring Answer Quality
+
+Each chatbot gets its own set of real questions. A question records the correct source and the facts that a correct answer must contain. Running the set before and after a change shows whether answers became better or worse. The set only measures. It does not train the model, and it never enters the knowledge base, a prompt or an answer in chat.
+
+Today `RagEvaluationRunnerTest` reads `golden-questions.json` and reports `Recall@K` and `MRR` with `-Drag.eval=true`. The questions are written by hand and a developer must run it. This phase moves the questions into the database and the run into the admin panel.
+
+### 16.1. What a question contains
+
+| Field | Required | Example |
+|---|---|---|
+| Chatbot | Yes | Human resources |
+| Question | Yes | How many days of annual leave does an employee have? |
+| Correct sources | Yes, unless no answer is expected | Leave regulation, article 4. One or more documents or one approved report, with an optional page or section |
+| Required facts | No | `26 days`. Numbers, dates or phrases, not a full text, because the wording changes between runs |
+| No answer expected | No, default off | The chatbot must say that it found nothing. This detects guessing |
+| Earlier messages | No | Needed only for a follow-up question |
+| Category and note | No | Single fact, list, comparison, follow-up, database report |
+| Enabled | Yes, default on | A disabled question stays but is not counted |
+
+- A question belongs to one chatbot, because documents, instructions and model differ. The same question can have a different correct result elsewhere. Allow copying questions to another chatbot, with the sources checked again.
+- Store the author, the last editor and the date of the last review.
+
+### 16.2. Collecting questions
+- Add "Add to test questions" on `/admin/feedback`. It fills in the chatbot, the question and the sources of the rated answer. The reviewer must confirm or correct the source and the facts, because a poorly rated answer often used the wrong source.
+- Allow manual entry, and import and export as JSON. Accept the format of `golden-questions.json`, so the existing runner keeps working. Document IDs differ between installations, so the import must map or confirm them.
+- Save a separate copy of the question. Deleting the conversation deletes the feedback, but not the test question. The form therefore asks the reviewer to remove names, phone numbers and other personal data first.
+- Warn about a question that already exists for the chatbot, compared after Persian normalization.
+- Start with one or two important chatbots and 20 to 30 questions each. Include some questions without an answer.
+
+### 16.3. Running a test
+Offer two modes for one chatbot or a selection:
+
+| Mode | Measures | Cost |
+|---|---|---|
+| Sources only | Whether the correct source is among the results and at which position | No chat model. Uses the embedding service |
+| Sources and answers | Also whether the required facts are in the answer, or whether the chatbot correctly found nothing | One model call or more per question. Show the number of questions and an estimate of tokens before the start |
+
+- Use the same path as chat (`ChatService.openEvidence` and the prompt assembly of `LlmService`). A separate copy would measure something that users never see.
+- Create no chat session, message or feedback, and do not count the tokens against a user's quota. Report the tokens of the run separately.
+- Run in the background with low priority, few parallel calls, progress and cancel. Only one run per chatbot at a time. Chat keeps priority over the model.
+- An unreachable service marks a question as not measured. It never counts as a wrong answer.
+- Questions about a report run against the live database, so their figures change. Check the selected report and filters, not the amounts.
+- Allow a manual run only at first. A nightly run is a later option.
+
+### 16.4. Scoring
+- **Source found:** the correct document is among the passages given to the model. Also record its first position. Check the page or section only when the question names one.
+- **Answer correct:** every required fact is in the answer. Compare after normalizing Persian and Arabic letters and digits, thousands separators, spaces and date separators. Compare numbers as whole numbers, so `26` does not match `126`.
+- **Correctly found nothing:** detect it from the result of retrieval and the agreed sentence, not from the length of the answer.
+- An answer without required facts is shown for manual review and is not scored. The reviewer can overrule an automatic result, and the change is recorded.
+- A local model as a judge is optional and comes later. Compare it with manual reviews first and never mix its score with the exact checks.
+
+Show the results per chatbot, so the cause is visible:
+
+```text
+Human resources:  source found 18 of 20, answer correct 16 of 20  -> the model misreads found passages
+Tenders:          source found 11 of 15, answer correct 11 of 15  -> retrieval misses documents
+```
+
+### 16.5. Comparing runs
+- Save with every run the time, the person, the chatbot, the chat and embedding model, the sampling values, `RAG_TOP_K`, the similarity threshold, the chunking settings, a hash of the system prompt and the application version. Never save keys or passwords.
+- Show two runs side by side with the questions that became better, worse or stayed equal. Open a question to see both answers and the passages used.
+- Mark runs with different questions as not directly comparable, and compare only the common ones.
+- With 20 questions, one question changes the result by five points, and a model can answer differently each time. Show counts as well as percentages, and repeat a small difference before acting on it.
+- Use the comparison to choose a chat or embedding model, the threshold and chunk size, and to decide about the reranker and query rewriting of Phase 11. An embedding model or chunking change needs re-indexing, so test it on a staging copy.
+
+### 16.6. Keeping the set correct
+- Mark a question for review when its source was replaced, disabled, deleted or removed from the chatbot. Do not count it until someone confirms it, because the correct answer may have changed.
+- Deleting a document or a report must not fail silently because of a test question. Extend `RecordUsage` or keep the name of the missing source, and show it.
+- Deleting a chatbot follows the existing rule: it is refused and the related questions are named.
+
+### 16.7. Data, access and delivery
+- Add the tables `test_questions`, `test_question_sources`, `test_runs` and `test_results` in a new Flyway migration. Keep a copy of the question and the expected result in `test_results`, so an old run stays readable after an edit.
+- Add the permission `ADMIN_MANAGE_TESTS` with its database constraint. Only `ROLE_ADMIN` has it at first. A department manager may be allowed later for the chatbots of the department.
+- A run reads everything the chatbot can reach, so its results can contain confidential text. Show them only to holders of the permission, keep them out of logs and delete old results after a configurable period.
+- When Phase 15 adds document levels per user, let the administrator choose the group for a run. The same question then also tests that a restricted source is not used.
+
+Deliver in this order:
+1. Questions per chatbot, the button on the feedback page, import and export.
+2. The sources-only run with saved results and comparison.
+3. The run with answers, required facts and manual review.
+4. Optional: a nightly run with a warning when the result drops, and a local model as a judge.
+
+Start step 1 when the pilot has produced real questions. Until then, ratings are already stored by the feedback page.
+
+### 16.8. Acceptance gate
+- A test question never appears in retrieval, chat history, usage quotas or the answers of any chatbot.
+- A run gives the same sources as the same question asked in chat with the same settings.
+- Persian and Latin digits, separators, `26` against `126`, several sources, a follow-up and a question without an answer are scored correctly.
+- An unreachable model, a cancelled run, a restart during a run and two application instances leave a clear state without duplicate results.
+- Users without the permission cannot open the questions, the runs or the export.
