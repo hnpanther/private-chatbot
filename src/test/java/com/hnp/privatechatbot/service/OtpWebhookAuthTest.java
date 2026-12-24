@@ -100,7 +100,7 @@ class OtpWebhookAuthTest {
         webhookUrl = "http://127.0.0.1:" + webhookServer.getAddress().getPort() + "/otp";
 
         appSettingService.updateOtpWebhookSettings(
-                true, webhookUrl, WEBHOOK_SECRET, false, 5, "127.0.0.1,localhost", "test");
+                true, true, webhookUrl, WEBHOOK_SECRET, false, 5, "127.0.0.1,localhost", "test");
     }
 
     @AfterEach
@@ -108,7 +108,7 @@ class OtpWebhookAuthTest {
         if (webhookServer != null) {
             webhookServer.stop(0);
         }
-        appSettingService.updateOtpWebhookSettings(false, "", "", true, 10, "localhost,127.0.0.1", "test");
+        appSettingService.updateOtpWebhookSettings(false, false, "", "", true, 10, "localhost,127.0.0.1", "test");
     }
 
     @Test
@@ -242,6 +242,51 @@ class OtpWebhookAuthTest {
 
         MockHttpSession session = (MockHttpSession) res.getRequest().getSession(false);
         mockMvc.perform(get("/chat").session(session))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login"));
+    }
+
+    @Test
+    void disabledMobileLoginHidesLoginTabAndBlocksDirectPostAndInFlightVerify() throws Exception {
+        ensureUser("otp_mobile_blocked", null, "09126667788", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.ONLY);
+
+        // Start a mobile-only challenge while enabled, then admin turns mobile login OFF before verification
+        MvcResult started = mockMvc.perform(post("/login/otp/request")
+                        .with(csrf())
+                        .param("mobile", "09126667788"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login/otp"))
+                .andReturn();
+        MockHttpSession inFlightSession = (MockHttpSession) started.getRequest().getSession(false);
+        String inFlightCode = JSON.readTree(lastBody.get()).path("code").asText();
+        lastBody.set(null);
+
+        // Admin disables mobile-phone login while keeping OTP webhook enabled for SECOND_STEP
+        appSettingService.updateOtpWebhookSettings(
+                true, false, webhookUrl, WEBHOOK_SECRET, false, 5, "127.0.0.1,localhost", "test");
+
+        // 1. Login page must NOT render mobileLoginForm or /login/otp/request (even with ?mode=mobile)
+        String loginHtml = mockMvc.perform(get("/login").param("mode", "mobile"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(loginHtml).doesNotContain("mobileLoginForm").doesNotContain("/login/otp/request");
+
+        // 2. Direct POST /login/otp/request cannot bypass the setting
+        mockMvc.perform(post("/login/otp/request")
+                        .with(csrf())
+                        .param("mobile", "09126667788"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login"));
+        assertThat(lastBody.get()).isNull();
+
+        // 3. Even an in-flight MOBILE_ONLY code is rejected upon verify once disabled
+        mockMvc.perform(post("/login/otp/verify")
+                        .session(inFlightSession)
+                        .with(csrf())
+                        .param("code", inFlightCode))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login/otp"));
+        mockMvc.perform(get("/chat").session(inFlightSession))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/login"));
     }

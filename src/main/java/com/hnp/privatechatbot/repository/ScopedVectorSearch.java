@@ -52,6 +52,20 @@ public class ScopedVectorSearch {
             LIMIT ?
             """;
 
+    /** Strict SQL predicate for public unauthenticated chatbots: ONLY SCOPED rows assigned to this bot. */
+    static final String PUBLIC_SCOPED_SIMILARITY_SQL = """
+            SELECT id, content, metadata, 1 - (embedding <=> ?::vector) AS score
+            FROM vector_store
+            WHERE metadata->>'document_scope' = 'SCOPED'
+              AND (
+                  (? <> '' AND ? = ANY (string_to_array(coalesce(metadata->>'assigned_chatbot_ids', ''), ',')))
+               OR (? <> '' AND string_to_array(coalesce(metadata->>'chatbot_id', ''), ',') && string_to_array(?, ','))
+              )
+              AND 1 - (embedding <=> ?::vector) >= ?
+            ORDER BY embedding <=> ?::vector
+            LIMIT ?
+            """;
+
     private final JdbcTemplate jdbc;
     private final ObjectProvider<EmbeddingModel> embeddingModelProvider;
     private final EmbeddingModel directEmbeddingModel;
@@ -124,8 +138,11 @@ public class ScopedVectorSearch {
         // Over-fetch only when legacy untagged/JSON-array rows without document_scope must be tag-filtered in Java
         int sqlLimit = tagsCsv.isEmpty() ? Math.max(1, topK) : Math.max(1, topK * 5);
 
+        boolean publicBot = bot != null && bot.isPublicAccess();
+        String sql = publicBot ? PUBLIC_SCOPED_SIMILARITY_SQL : SCOPED_SIMILARITY_SQL;
+
         return jdbc.query(connection -> {
-            var ps = connection.prepareStatement(SCOPED_SIMILARITY_SQL);
+            var ps = connection.prepareStatement(sql);
             ps.setQueryTimeout(10);
             ps.setString(1, vectorLiteral);
             ps.setString(2, botIdStr);

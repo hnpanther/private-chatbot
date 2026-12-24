@@ -64,8 +64,8 @@
             <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
         </div>
 
-        <!-- Optional mode switcher (default stays username + password) -->
-        <div th:if="${otpEnabled}" style="display:flex;gap:0.4rem;margin-bottom:1.1rem;padding:0.25rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);" role="tablist">
+        <!-- Optional mode switcher (default stays username + password; hidden unless admin enables mobile login) -->
+        <div th:if="${mobileLoginEnabled}" style="display:flex;gap:0.4rem;margin-bottom:1.1rem;padding:0.25rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);" role="tablist">
             <button type="button" id="tabPasswordBtn"
                     th:class="${loginMode != 'mobile'} ? 'pcb-btn pcb-btn-primary pcb-btn-sm' : 'pcb-btn pcb-btn-ghost pcb-btn-sm'"
                     style="flex:1;justify-content:center;" role="tab">
@@ -115,7 +115,7 @@
         </form>
 
         <!-- Optional Mobile-Phone OTP Request Form -->
-        <form th:if="${otpEnabled}" id="mobileLoginForm" th:action="@{/login/otp/request}" method="post"
+        <form th:if="${mobileLoginEnabled}" id="mobileLoginForm" th:action="@{/login/otp/request}" method="post"
               th:style="${loginMode == 'mobile'} ? '' : 'display:none;'">
             <div class="pcb-field" style="margin-bottom:1.3rem;">
                 <label for="mobileInput" class="pcb-label">شماره تلفن همراه</label>

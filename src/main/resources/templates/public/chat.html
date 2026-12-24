@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<!--
+  Isolated Public Chatbot View (/public/chat/{slug})
+  100% Offline Bespoke RTL Design System — zero inline scripts, zero internal navigation,
+  zero file uploads, and strict session/daily token + IP rate enforcement.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="${bot.name} + ' | ' + (${brandTitle} ?: 'دستیار هوشمند سازمانی')">چت‌بات عمومی</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body th:data-public-slug="${slug}"
+      th:data-max-chars="${maxMessageChars}"
+      th:data-session-limit="${usage.sessionLimit}"
+      th:data-session-used="${usage.tokensUsed}">
+
+<div style="min-height:100vh;display:flex;flex-direction:column;background:var(--bg-canvas);">
+    <!-- Standalone Public Header (zero access to internal admin/chat navigation) -->
+    <header style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.75rem 1.25rem;border-bottom:1px solid var(--border-default);background:var(--bg-surface);flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:0.75rem;min-width:0;">
+            <span style="width:2.3rem;height:2.3rem;border-radius:var(--radius-md);background:var(--brand-soft);color:var(--brand);display:inline-flex;align-items:center;justify-content:center;font-size:1.15rem;flex-shrink:0;">
+                <i th:class="${bot.icon != null and !bot.icon.isBlank()} ? ${bot.icon} : 'bi bi-robot'"></i>
+            </span>
+            <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                    <h1 style="margin:0;font-size:1rem;font-weight:700;" th:text="${bot.name}">دستیار عمومی</h1>
+                    <span class="pcb-badge pcb-badge-info">دسترسی عمومی</span>
+                </div>
+                <p style="margin:0.15rem 0 0 0;font-size:0.78rem;color:var(--text-muted);"
+                   th:if="${bot.description != null and !bot.description.isBlank()}"
+                   th:text="${bot.description}"></p>
+            </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <span id="publicUsagePill" class="pcb-badge pcb-badge-neutral"
+                  th:if="${usage.sessionLimit > 0}"
+                  th:text="'سقف نشست: ' + ${usage.tokensUsed} + ' / ' + ${usage.sessionLimit} + ' توکن'"></span>
+
+            <button type="button" class="pcb-btn pcb-btn-sm" id="publicResetBtn" title="شروع گفتگوی تازه">
+                <i class="bi bi-arrow-counterclockwise"></i>
+                <span>گفتگوی جدید</span>
+            </button>
+
+            <button type="button" class="pcb-btn pcb-btn-icon sm" data-action="toggle-theme"
+                    title="تغییر حالت نمایش (تاریک / روشن)">
+                <i data-theme-toggle-icon class="bi bi-moon-stars"></i>
+            </button>
+
+            <a th:href="@{/login}" class="pcb-btn pcb-btn-ghost pcb-btn-sm">
+                <i class="bi bi-box-arrow-in-left"></i>
+                <span>ورود کارکنان</span>
+            </a>
+        </div>
+    </header>
+
+    <!-- Chat Thread Container -->
+    <main style="flex:1;display:flex;flex-direction:column;max-width:860px;width:100%;margin:0 auto;padding:1rem;gap:0.9rem;">
+        <div id="publicErrorBox" class="pcb-alert pcb-alert-danger" style="display:none;" role="alert">
+            <div class="pcb-alert-content">
+                <i class="bi bi-exclamation-triangle-fill"></i>
+                <span id="publicErrorText"></span>
+            </div>
+            <button type="button" class="pcb-alert-close" id="publicErrorClose" aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div id="publicMessages" style="flex:1;display:flex;flex-direction:column;gap:0.85rem;overflow-y:auto;padding-bottom:0.5rem;">
+            <div id="publicEmptyState" class="pcb-card" style="padding:1.6rem;text-align:center;color:var(--text-muted);margin:auto 0;">
+                <i th:class="${bot.icon != null and !bot.icon.isBlank()} ? ${bot.icon} : 'bi bi-robot'"
+                   style="font-size:2rem;color:var(--brand);display:block;margin-bottom:0.5rem;"></i>
+                <h2 style="margin:0 0 0.35rem 0;font-size:1rem;color:var(--text-primary);" th:text="'سلام! با ' + ${bot.name} + ' گفتگو کنید'"></h2>
+                <p style="margin:0;font-size:0.84rem;">
+                    این صفحه عمومی است و تاریخچه گفتگو تنها در همین نشست موقت نگهداری می‌شود.
+                </p>
+            </div>
+        </div>
+
+        <!-- Composer -->
+        <form id="publicChatForm" class="pcb-card" style="padding:0.75rem;display:flex;flex-direction:column;gap:0.5rem;">
+            <textarea id="publicPromptInput" class="pcb-input" rows="2"
+                      th:attr="maxlength=${maxMessageChars}"
+                      placeholder="سوال خود را اینجا بنویسید... (Enter برای ارسال، Shift+Enter برای خط جدید)"
+                      style="resize:vertical;min-height:2.8rem;max-height:10rem;"></textarea>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+                <span id="publicCharHint" style="font-size:0.74rem;color:var(--text-muted);"
+                      th:text="'حداکثر ' + ${maxMessageChars} + ' کاراکتر'"></span>
+                <div style="display:flex;align-items:center;gap:0.45rem;">
+                    <button type="button" id="publicStopBtn" class="pcb-btn pcb-btn-danger pcb-btn-sm" style="display:none;">
+                        <i class="bi bi-stop-circle"></i>
+                        <span>توقف</span>
+                    </button>
+                    <button type="submit" id="publicSendBtn" class="pcb-btn pcb-btn-primary pcb-btn-sm">
+                        <i class="bi bi-send"></i>
+                        <span>ارسال</span>
+                    </button>
+                </div>
+            </div>
+        </form>
+    </main>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/pages/public-chat.js}"></script>
+</body>
+</html>

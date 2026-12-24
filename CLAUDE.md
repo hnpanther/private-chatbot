@@ -47,6 +47,23 @@ Authentication mirrors the `file-management` enterprise security architecture:
 - **LDAPS Truststore & Multi-Controller Failover:** `url` accepts multiple space- or comma-separated controllers (`ldaps://dc01:636 ldaps://dc02:636`). `LdapTrustStoreSocketFactory` pins self-signed DC or private CA certificates from a PKCS12/JKS file without altering JVM `cacerts`. Setting `verify-hostname=false` requires a truststore pin.
 - **Brute-Force Lockout:** `LockoutAuthenticationManager` + `LoginAttempts` lock a username for `lock-minutes` (default 15) after `max-failed-attempts` (default 5) consecutive wrong passwords and redirect to `/login?locked=true`. Admins can unlock locked users early from `/admin/users`.
 
+### OTP Webhook Sign-In (Flyway V9)
+- `User.mobile` (unique normalized index `uq_users_mobile`) and `User.otpMode` (`NONE`, `SECOND_STEP`, `ONLY`) are enforced both in `UserService` and in `/admin/users`. Active Directory-only users (`loginType=2`) cannot select `ONLY`.
+- `OtpService` issues HMAC-hashed challenges in `otp_challenges` with expiry, resend cooldown, max-attempt lockout, and session ID rotation after verification.
+- `OtpSecretCrypto` encrypts the webhook secret at rest with AES-256-GCM (`APP_OTP_ENCRYPTION_KEY`).
+- `OtpWebhookClient` signs webhook POST payloads with `HMAC-SHA256` (`X-OTP-Signature`) and enforces SSRF checks (blocks embedded URL credentials, `0.0.0.0`, `::`, and link-local `169.254.0.0/16`).
+- Independent fail-closed admin setting `otp.webhook.mobile-login-enabled` (default `false`): when disabled, `/login` hides the mobile sign-in tab and `OtpLoginController` rejects mobile-only `/login/otp/request`, `/login/otp/verify`, and `/login/otp/resend` requests server-side.
+
+### Isolated Public Unauthenticated Chatbots (Flyway V10)
+- Gated by deployment-level fail-closed property `app.public-chat.enabled` (`PUBLIC_CHAT_ENABLED=false` default). When `false`, public routes return `404` and admin UI/service reject enabling public access.
+- `PublicChatController` (`/public/chat/{slug}`) and `PublicChatApiController` (`/api/public/chat/{slug}/...`) serve isolated anonymous sessions backed by `PublicChatService`, `PublicChatRateLimiter`, and `public_chat_usage`.
+- **Strict RAG isolation:** Public chatbots only search `SCOPED` documents explicitly assigned to that chatbot in both `ScopedVectorSearch` and `LlmService`; `GLOBAL` documents are never exposed to public sessions.
+- Enforces non-resettable per-session token caps, per-bot and global daily token budgets, per-IP hourly rate limits, and a dedicated public concurrency cap.
+
+### OWASP Security Controls
+- **CSRF:** Enforced on all browser forms and all authenticated `/api/chat/**` routes. Only `/api/v1/external/**` (API-key authenticated) and `/api/public/chat/**` (unauthenticated public bots) are exempt in `SecurityConfig`.
+- **Headers & Cookies:** `SecurityConfig` sets `Content-Security-Policy`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `X-Frame-Options: DENY`. `application.properties` enforces `HttpOnly`, `SameSite=Lax`, cookie-only session tracking, configurable `SESSION_COOKIE_SECURE`, and suppresses error stack traces/messages.
+
 ### Account Changes During a Session
 Every request reads the account again (`CurrentAccessFilter`). A disabled or deleted account, a new password and a changed sign-in method end the session with the next request, and changed groups apply without a new sign-in. An answer that is already being written is still finished. Keep the ASYNC branch of the filter: a stream is authorized again when it ends, and must see the permissions of its start.
 
@@ -190,7 +207,7 @@ src/main/java/com/hnp/privatechatbot/
 ├── PrivateChatbotApplication.java
 ├── config/
 │   ├── AppConfig.java          — PasswordEncoder + ChatClient + EmbeddingModel (custom, apikey interceptor)
-│   ├── SecurityConfig.java     — Spring Security filter chain (CSRF disabled for /api/**)
+│   ├── SecurityConfig.java     — Spring Security filter chain (CSRF enforced on forms & /api/chat/**; exempt only for /api/v1/external/** and /api/public/chat/**)
 │   └── DataInitializer.java    — seeds ROLE_ADMIN, ROLE_USER, ROLE_DEPT_ADMIN + default admin user
 ├── entity/
 │   ├── User.java               — username, password (BCrypt), fullName, email, enabled, createdAt, roles, departments
@@ -306,6 +323,11 @@ src/test/java/com/hnp/privatechatbot/
 | `AD_TRUSTSTORE_TYPE`   | `PKCS12`                                         | Truststore format (`PKCS12` or `JKS`) |
 | `AD_VERIFY_HOSTNAME`   | `true`                                           | Verify LDAPS certificate SAN/CN against URL host (`false` requires `AD_TRUSTSTORE`) |
 | `AD_VERIFY_CERTIFICATE`| `true`                                           | `false` disables all TLS certificate checks (`CERT_NONE`, logs warning) |
+| `SESSION_COOKIE_SECURE`| `false`                                          | Set `true` behind HTTPS to mark `JSESSIONID` as `Secure` |
+| `APP_OTP_ENCRYPTION_KEY` | *(empty)*                                      | Base64 32-byte AES-256-GCM key for encrypting the OTP webhook secret at rest |
+| `PUBLIC_CHAT_ENABLED`  | `false`                                          | Deployment-level fail-closed switch for `/public/chat/{slug}` and `/api/public/chat/**` |
+| `QUOTA_GLOBAL_DAILY_TOKENS` | `0`                                         | Fallback global daily token quota (`0` = unlimited) |
+| `QUOTA_GLOBAL_MONTHLY_TOKENS` | `0`                                       | Fallback global monthly token quota (`0` = unlimited) |
 | `CHAT_IMAGE_MAX_EDGE`  | `8000`                                           | Longest accepted image edge, read from the header before decode |
 | `CHAT_IMAGE_MAX_PIXELS`| `16000000`                                       | Maximum width times height before decode |
 | `CHAT_IMAGE_VISION_MAX_EDGE` | `1024`                                     | Longest edge of the PNG copy sent to a declared vision model |
@@ -365,7 +387,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /chat               | Chat home (no bot selected)       |
 | GET    | /chat/{chatbotId}   | Open bot; optional `?sessionId=X` |
 
-### Chat REST & SSE API (CSRF disabled, JS sends token via `X-XSRF-TOKEN` header)
+### Chat REST & SSE API (CSRF enforced — JS sends token via `X-XSRF-TOKEN` / `X-CSRF-TOKEN` header)
 | Method | Path                        | Description |
 |---|---|---|
 | POST   | /api/chat/stream            | Real-time SSE token streaming (`meta`, `citations`, `token`, `done`, `error`); supports `?regenerate=true` |
@@ -436,7 +458,8 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 Deployment manifests live under `deploy/docker/`:
 - `deploy/docker/db/` — `docker-compose.yml`, `.env.example`, and `init-pgvector.sql` for PostgreSQL 18.7 + pgVector (`pgvector/pgvector:0.8.7-pg18-trixie`, volume mounted at `/var/lib/postgresql`).
-- `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (`--target prebuilt` and full source build, Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, and `.env.example`.
+- `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (`--target prebuilt` and full source build, Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, and `.env.example` (uses external Tika).
+- `deploy/docker/app-tika/` — All-in-one single-container image (`Dockerfile`, `entrypoint.sh`, `config/text.json`, `config/ocr.json`, `docker-compose.yml`, `.env.example`) bundling Java 25 + Apache Tika 4.1 (`fas+eng` OCR + JPEG 2000) with both Tika lanes bound strictly to `127.0.0.1` (ports `9998`/`9999` never exposed externally).
 - `deploy/docker/tools/vllm/` — Sample GPU `vLLM` OpenAI-compatible inference Compose stack and `.env.example`.
 - `deploy/docker/tools/tika/` — Hardened two-lane Apache Tika 4.1 (`tika-text` on 9998 + `tika-ocr` Persian/English `fas+eng` & JPEG 2000 support on 9999), matching the `file-management` platform architecture.
 

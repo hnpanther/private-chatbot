@@ -33,6 +33,7 @@ import org.springframework.security.web.header.HeaderWriter;
 import org.springframework.security.web.header.writers.CompositeHeaderWriter;
 import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.security.web.header.writers.frameoptions.XFrameOptionsHeaderWriter;
 import java.util.List;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
@@ -154,6 +155,8 @@ public class SecurityConfig {
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
                 .requestMatchers("/login", "/login/otp", "/login/otp/**", "/error", "/brand/logo").permitAll()
+                // Isolated public chatbots (rate-limited, token-capped, strictly SCOPED RAG only)
+                .requestMatchers("/public/chat/**", "/api/public/chat/**").permitAll()
 
                 // External machine-to-machine pgVector & document ingestion REST API
                 .requestMatchers("/api/v1/external/**").hasAnyAuthority(
@@ -240,6 +243,8 @@ public class SecurityConfig {
             .requestCache(cache -> cache.requestCache(pageOnlyRequestCache()))
             .headers(headers -> headers
                 .referrerPolicy(referrer -> referrer.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN))
+                .addHeaderWriter(new StaticHeadersWriter(
+                        "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"))
                 // Replaced by the path-aware writers below, which also cover the diagram frame.
                 .frameOptions(frame -> frame.disable())
                 .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(diagramFrame,
@@ -248,7 +253,9 @@ public class SecurityConfig {
                         framePolicy(CONTENT_SECURITY_POLICY, XFrameOptionsHeaderWriter.XFrameOptionsMode.DENY)))
             )
             .csrf(csrf -> csrf
-                .ignoringRequestMatchers("/api/**")
+                // Enforce CSRF on all cookie-authenticated browser APIs (/api/chat/**);
+                // exempt only stateless API-key ingestion and unauthenticated public chat endpoints.
+                .ignoringRequestMatchers("/api/v1/external/**", "/api/public/chat/**")
             );
 
         return http.build();
@@ -281,6 +288,7 @@ public class SecurityConfig {
                         PathPatternRequestMatcher.pathPattern("/favicon.ico"),
                         PathPatternRequestMatcher.pathPattern("/login"),
                         PathPatternRequestMatcher.pathPattern("/login/otp/**"),
+                        PathPatternRequestMatcher.pathPattern("/public/chat/**"),
                         PathPatternRequestMatcher.pathPattern("/logout"),
                         PathPatternRequestMatcher.pathPattern("/error"))),
                 request -> !isScriptCall(request));

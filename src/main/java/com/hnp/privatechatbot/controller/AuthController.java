@@ -78,22 +78,23 @@ public class AuthController {
             log.debug("Login page rendered after successful logout");
             model.addAttribute("logoutMsg", "شما با موفقیت از سیستم خارج شدید");
         }
-        boolean otpEnabled = otpAuthService != null && otpAuthService.isOtpEnabled();
-        model.addAttribute("otpEnabled", otpEnabled);
-        model.addAttribute("loginMode", "mobile".equalsIgnoreCase(mode) && otpEnabled ? "mobile" : "password");
+        boolean mobileLoginEnabled = otpAuthService != null && otpAuthService.isMobileLoginEnabled();
+        model.addAttribute("mobileLoginEnabled", mobileLoginEnabled);
+        model.addAttribute("loginMode", "mobile".equalsIgnoreCase(mode) && mobileLoginEnabled ? "mobile" : "password");
         return "auth/login";
     }
 
     /**
      * Starts a passwordless mobile-phone OTP login flow. Always redirects to {@code /login/otp}
-     * with a uniform non-disclosing notice unless the webhook itself is unavailable or rate-limited.
+     * with a uniform non-disclosing notice unless mobile login is disabled, the webhook is unavailable,
+     * or the caller is rate-limited.
      */
     @PostMapping("/login/otp/request")
     public String requestMobileOtp(@RequestParam String mobile,
                                    HttpServletRequest request,
                                    RedirectAttributes ra) {
-        if (otpAuthService == null || !otpAuthService.isOtpEnabled()) {
-            ra.addFlashAttribute("errorMsg", "ورود با کد یک‌بارمصرف در حال حاضر فعال نیست.");
+        if (otpAuthService == null || !otpAuthService.isMobileLoginEnabled()) {
+            ra.addFlashAttribute("errorMsg", "ورود مستقیم با شماره تلفن همراه توسط مدیر سامانه غیرفعال شده است.");
             return "redirect:/login";
         }
         HttpSession session = request.getSession(true);

@@ -105,6 +105,7 @@ class DocumentAdminAndStreamingControllerTest {
         when(llmService.streamChat(eq(hrBot), anyList(), eq("table"), any(), any()))
                 .thenReturn(Flux.just(reply.substring(0, 2), reply.substring(2)));
         var result = mockMvc.perform(post("/api/chat/stream")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"chatbotId":5,"message":"table"}
@@ -133,6 +134,7 @@ class DocumentAdminAndStreamingControllerTest {
                 .thenReturn(Flux.empty()).thenReturn(Flux.just(reply));
 
         var result = mockMvc.perform(post("/api/chat/stream")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"chatbotId":5,"message":"chart"}
@@ -175,6 +177,7 @@ class DocumentAdminAndStreamingControllerTest {
         req.setMessage("سلام");
 
         MvcResult asyncResult = mockMvc.perform(post("/api/chat/stream")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(request().asyncStarted())
@@ -212,13 +215,14 @@ class DocumentAdminAndStreamingControllerTest {
         request.setChatbotId(5L);
         request.setMessage("hello");
         MvcResult stream = mockMvc.perform(post("/api/chat/stream")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(request)))
                 .andExpect(request().asyncStarted()).andReturn();
         request.setSessionId(77L);
         String payload = objectMapper.writeValueAsString(request);
         try {
             for (String endpoint : List.of("/api/chat/send", "/api/chat/stream")) {
-                mockMvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(payload))
+                mockMvc.perform(post(endpoint).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(payload))
                         .andExpect(status().isTooManyRequests())
                         .andExpect(header().string("Retry-After", "2"))
                         .andExpect(jsonPath("$.success").value(false));
@@ -232,7 +236,7 @@ class DocumentAdminAndStreamingControllerTest {
 
         when(chatService.sendMessage(eq(alice), eq(5L), eq(77L), eq("hello"), any(), any(), any(), any(), anyBoolean()))
                 .thenReturn(new ChatService.ChatResult(77L, "hello", "ok"));
-        mockMvc.perform(post("/api/chat/send").contentType(MediaType.APPLICATION_JSON).content(payload))
+        mockMvc.perform(post("/api/chat/send").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isOk());
     }
 
@@ -266,6 +270,7 @@ class DocumentAdminAndStreamingControllerTest {
         req.setMessage("سلام");
 
         MvcResult asyncResult = mockMvc.perform(post("/api/chat/stream")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(request().asyncStarted())
@@ -306,12 +311,13 @@ class DocumentAdminAndStreamingControllerTest {
                 .thenReturn("# قوانین مرخصی\n\nمتن گفتگو");
 
         mockMvc.perform(patch("/api/chat/session/42/rename")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"title\":\"عنوان جدید\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sessionTitle").value("عنوان جدید"));
 
-        mockMvc.perform(patch("/api/chat/session/42/pin"))
+        mockMvc.perform(patch("/api/chat/session/42/pin").with(csrf()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pinned").value(true));
 

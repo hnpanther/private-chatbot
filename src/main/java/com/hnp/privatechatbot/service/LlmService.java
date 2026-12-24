@@ -373,6 +373,57 @@ public class LlmService {
     }
 
     /**
+     * Synchronous chat call for isolated public chatbots: forces thinking off, hides sources unless
+     * explicitly enabled, and enforces the configured public {@code maxOutputTokens} ceiling.
+     */
+    public String publicChat(ChatBot chatBot,
+                             List<ChatMessage> history,
+                             String userMessage,
+                             RagRetrievalResult rag,
+                             int maxOutputTokens) {
+        if (rag != null && rag.directAnswer() != null) return rag.directAnswer();
+        String ragContext = rag != null ? rag.contextText() : "";
+        List<Message> messages = buildMessages(chatBot, history, userMessage, ragContext,
+                rag != null && rag.noEvidence(), false, List.of(), false, !chatBot.isPublicShowSources());
+        ChatClient client = resolveChatClient(chatBot);
+        Integer effectiveCap = effectivePublicOutputCap(chatBot, maxOutputTokens);
+        try {
+            String response = request(client, chatBot, messages, false, effectiveCap).call().content();
+            return AnswerText.clean(response).strip();
+        } catch (Exception e) {
+            log.error("Public LLM call failed: chatbotId={}, error={}", chatBot.getId(), e.getMessage());
+            throw new RuntimeException("LLM communication error: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Streaming chat call for isolated public chatbots: forces thinking off and enforces the
+     * configured public {@code maxOutputTokens} ceiling.
+     */
+    public Flux<String> publicStreamChat(ChatBot chatBot,
+                                         List<ChatMessage> history,
+                                         String userMessage,
+                                         RagRetrievalResult rag,
+                                         int maxOutputTokens) {
+        if (rag != null && rag.directAnswer() != null) return Flux.just(rag.directAnswer());
+        String ragContext = rag != null ? rag.contextText() : "";
+        List<Message> messages = buildMessages(chatBot, history, userMessage, ragContext,
+                rag != null && rag.noEvidence(), false, List.of(), false, !chatBot.isPublicShowSources());
+        ChatClient client = resolveChatClient(chatBot);
+        Integer effectiveCap = effectivePublicOutputCap(chatBot, maxOutputTokens);
+        var stream = request(client, chatBot, messages, false, effectiveCap).stream().chatResponse();
+        return AnswerText.visible(ChatStream.text(stream, chatBot.getId()));
+    }
+
+    private static Integer effectivePublicOutputCap(ChatBot bot, int publicMaxOutputTokens) {
+        int cap = Math.max(64, publicMaxOutputTokens);
+        if (bot != null && bot.getLlmMaxTokens() != null && bot.getLlmMaxTokens() > 0) {
+            return Math.min(bot.getLlmMaxTokens(), cap);
+        }
+        return cap;
+    }
+
+    /**
      * Streams token chunks incrementally from the configured LLM using Spring AI's reactive {@code .stream()}.
      *
      * @param chatBot          target chatbot configuration
@@ -489,7 +540,8 @@ public class LlmService {
             return RagRetrievalResult.empty();
         }
         String ragQuery = buildRagQuery(history, userMessage);
-        if (catalogRetrieval != null && chatBot.getId() != null) {
+        // Public chatbots never query the organizational document catalog to guarantee strict SCOPED isolation.
+        if (catalogRetrieval != null && chatBot.getId() != null && !chatBot.isPublicAccess()) {
             try {
                 String scopedQuestion = ragQueryHistoryTurns > 0
                         ? CatalogQuery.resolveReference(userMessage, history) : userMessage;
@@ -988,11 +1040,16 @@ public class LlmService {
 
     /**
      * Determines whether a vector chunk is authorized for the given chatbot.
+     *
+     * <p>Security invariant: public chatbots ({@link ChatBot#isPublicAccess()}) may ONLY access
+     * {@code SCOPED} documents explicitly assigned to that chatbot — never {@code GLOBAL}
+     * organizational documents or untagged legacy rows.
      */
-    private boolean isDocumentVisibleToChatBot(Document doc, ChatBot chatBot, Set<String> filterTags) {
+    boolean isDocumentVisibleToChatBot(Document doc, ChatBot chatBot, Set<String> filterTags) {
+        boolean publicBot = chatBot != null && chatBot.isPublicAccess();
         Map<String, Object> meta = doc.getMetadata();
         if (meta == null || meta.isEmpty()) {
-            return true;
+            return !publicBot;
         }
 
         // 1. Check in-app uploaded KnowledgeDocument scoping metadata if present
@@ -1004,14 +1061,14 @@ public class LlmService {
                 return false;
             }
             if ("GLOBAL".equalsIgnoreCase(scope)) {
-                return true;
+                return !publicBot;
             }
             if ("SCOPED".equalsIgnoreCase(scope)) {
                 Set<String> assignedIds = parseTagSet(meta.get("assigned_chatbot_ids"));
-                if (chatBot.getId() != null && assignedIds.contains(String.valueOf(chatBot.getId()))) {
+                if (chatBot != null && chatBot.getId() != null && assignedIds.contains(String.valueOf(chatBot.getId()))) {
                     return true;
                 }
-                if (!filterTags.isEmpty()) {
+                if (filterTags != null && !filterTags.isEmpty()) {
                     Set<String> docTags = parseTagSet(meta.get("chatbot_id"));
                     return docTags.stream().anyMatch(filterTags::contains);
                 }
@@ -1019,13 +1076,18 @@ public class LlmService {
             }
         }
 
-        // 2. Legacy / external vector chunks without document_scope
-        if (filterTags.isEmpty()) {
+        // Public chatbots strictly forbid untagged or legacy documents without explicit SCOPED assignment.
+        if (publicBot) {
+            return false;
+        }
+
+        // 2. Legacy / external vector chunks without document_scope (internal chatbots only)
+        if (filterTags == null || filterTags.isEmpty()) {
             return true;
         }
         Object val = meta.get("chatbot_id");
         if (val == null) {
-            return true; // untagged = shared across chatbots
+            return true; // untagged = shared across internal chatbots
         }
         Set<String> docTags = parseTagSet(val);
         if (docTags.isEmpty()) {

@@ -125,9 +125,14 @@
             <form th:action="@{/admin/settings/otp}" method="post">
                 <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
 
-                <label class="chatbot-check-card" style="margin-bottom:0.9rem;">
+                <label class="chatbot-check-card" style="margin-bottom:0.55rem;">
                     <input type="checkbox" name="otpEnabled" value="true" th:checked="${otp != null and otp.enabled}">
-                    <span>فعال‌سازی ورود با کد یک‌بارمصرف (OTP)</span>
+                    <span>فعال‌سازی وب‌هوک کد یک‌بارمصرف (OTP — برای تایید دومرحله‌ای)</span>
+                </label>
+
+                <label class="chatbot-check-card" style="margin-bottom:0.9rem;">
+                    <input type="checkbox" name="otpMobileLoginEnabled" value="true" th:checked="${otp != null and otp.mobileLoginEnabled}">
+                    <span>فعال‌سازی تب «ورود با تلفن همراه» در صفحه ورود (ورود مستقیم بدون رمز عبور)</span>
                 </label>
 
                 <div class="pcb-field">
@@ -184,6 +189,99 @@
                     <i class="bi bi-send-check"></i>
                     <span>ارسال درخواست تست وب‌هوک</span>
                 </button>
+            </form>
+        </div>
+
+        <!-- Isolated Public Chatbots Policy & Limits -->
+        <div th:if="${publicChatFeatureAllowed}" class="pcb-card" style="max-width:680px;padding:1.4rem;margin-top:1rem;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.4rem;">
+                <h2 style="margin:0;font-size:1rem;font-weight:700;">
+                    <i class="bi bi-globe2" style="color:var(--brand);"></i>
+                    <span>تنظیمات و محدودیت‌های چت‌بات‌های عمومی (بدون احراز هویت)</span>
+                </h2>
+                <span class="pcb-badge pcb-badge-info" th:if="${publicToday != null}"
+                      th:text="'مصرف امروز: ' + ${publicToday.totalRequests} + ' درخواست | ' + ${publicToday.totalTokens} + ' توکن'"></span>
+            </div>
+            <p style="margin:0 0 1.1rem 0;font-size:0.82rem;color:var(--text-muted);">
+                این محدودیت‌ها برای محافظت از ظرفیت GPU و جلوگیری از سوءاستفاده روی مسیر عمومی <code dir="ltr">/public/chat/{slug}</code> اعمال می‌شوند. مقدار <code>0</code> برای سقف توکن به معنای بدون سقف است.
+            </p>
+            <form th:action="@{/admin/settings/public-chat}" method="post">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+
+                <label class="chatbot-check-card" style="margin-bottom:0.9rem;">
+                    <input type="checkbox" name="publicEnabled" value="true" th:checked="${publicChat == null or publicChat.enabled}">
+                    <span>فعال بودن کلید اصلی چت‌بات‌های عمومی (با برداشتن این تیک، همه آدرس‌های عمومی فوراً از دسترس خارج می‌شوند)</span>
+                </label>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicSessionTokenLimit">سقف مصرف توکن هر نشست ناشناس</label>
+                        <input type="number" min="0" step="500" class="pcb-input mono" dir="ltr"
+                               id="publicSessionTokenLimit" name="publicSessionTokenLimit"
+                               th:value="${publicChat != null ? publicChat.sessionTokenLimit : 8000}">
+                        <span class="pcb-hint">با زدن «گفتگوی جدید» هم ریست نمی‌شود.</span>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicGlobalDailyTokenLimit">سقف مصرف روزانه کل چت‌بات‌های عمومی</label>
+                        <input type="number" min="0" step="5000" class="pcb-input mono" dir="ltr"
+                               id="publicGlobalDailyTokenLimit" name="publicGlobalDailyTokenLimit"
+                               th:value="${publicChat != null ? publicChat.globalDailyTokenLimit : 200000}">
+                        <span class="pcb-hint">مجموع کل توکن روزانه همه چت‌بات‌های عمومی با هم</span>
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicBotDailyTokenLimit">سقف روزانه پیش‌فرض هر چت‌بات عمومی</label>
+                        <input type="number" min="0" step="1000" class="pcb-input mono" dir="ltr"
+                               id="publicBotDailyTokenLimit" name="publicBotDailyTokenLimit"
+                               th:value="${publicChat != null ? publicChat.defaultBotDailyTokenLimit : 50000}">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicIpRequestsPerHour">حداکثر درخواست هر IP در ساعت</label>
+                        <input type="number" min="1" max="10000" class="pcb-input mono" dir="ltr"
+                               id="publicIpRequestsPerHour" name="publicIpRequestsPerHour"
+                               th:value="${publicChat != null ? publicChat.ipRequestsPerHour : 20}">
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicMaxConcurrent">حداکثر درخواست هم‌زمان عمومی</label>
+                        <input type="number" min="1" max="64" class="pcb-input mono" dir="ltr"
+                               id="publicMaxConcurrent" name="publicMaxConcurrent"
+                               th:value="${publicChat != null ? publicChat.maxConcurrentRequests : 3}">
+                        <span class="pcb-hint">ظرفیت جداگانه تا کاربران داخلی سازمان معطل نشوند</span>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicMaxMessageChars">حداکثر طول هر پیام (کاراکتر)</label>
+                        <input type="number" min="100" max="20000" step="100" class="pcb-input mono" dir="ltr"
+                               id="publicMaxMessageChars" name="publicMaxMessageChars"
+                               th:value="${publicChat != null ? publicChat.maxMessageChars : 2000}">
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicMaxOutputTokens">سقف توکن خروجی هر پاسخ عمومی</label>
+                        <input type="number" min="64" max="16384" step="64" class="pcb-input mono" dir="ltr"
+                               id="publicMaxOutputTokens" name="publicMaxOutputTokens"
+                               th:value="${publicChat != null ? publicChat.maxOutputTokens : 1024}">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="publicMaxHistoryTurns">تعداد نوبت تاریخچه ارسالی به مدل</label>
+                        <input type="number" min="0" max="30" class="pcb-input mono" dir="ltr"
+                               id="publicMaxHistoryTurns" name="publicMaxHistoryTurns"
+                               th:value="${publicChat != null ? publicChat.maxHistoryTurns : 6}">
+                    </div>
+                </div>
+
+                <div style="margin-top:0.9rem;display:flex;justify-content:flex-end;">
+                    <button type="submit" class="pcb-btn pcb-btn-primary">
+                        <i class="bi bi-check2-circle"></i>
+                        <span>ذخیره محدودیت‌های چت‌بات عمومی</span>
+                    </button>
+                </div>
             </form>
         </div>
     </main>

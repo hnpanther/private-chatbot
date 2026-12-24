@@ -136,4 +136,34 @@ public class ChatBot {
     /** Optional OpenAI-compatible/vLLM {@code presence_penalty} ({@code -2.0 .. 2.0}); {@code null} keeps default. */
     @Column(name = "llm_presence_penalty")
     private Double llmPresencePenalty;
+
+    // ── Isolated public unauthenticated access settings (ROLE_ADMIN only) ──
+
+    /**
+     * When true, exposes this chatbot on the isolated {@code /public/chat/{publicSlug}} endpoint
+     * without requiring login. Strictly limited to {@code SCOPED} documents assigned to this bot
+     * (never {@code GLOBAL} organizational documents, database reports, or private attachments).
+     */
+    @Column(name = "public_access", nullable = false, columnDefinition = "boolean default false")
+    private boolean publicAccess = false;
+
+    /** Unique URL-safe slug ({@code [a-z0-9-]+}) used at {@code /public/chat/{publicSlug}}. */
+    @Column(name = "public_slug", length = 80)
+    private String publicSlug;
+
+    /** Whether sanitized document source titles may be displayed beneath public replies. */
+    @Column(name = "public_show_sources", nullable = false, columnDefinition = "boolean default false")
+    private boolean publicShowSources = false;
+
+    /** Optional per-bot override for max tokens per anonymous session ({@code null} = global public default). */
+    @Column(name = "public_session_token_limit")
+    private Long publicSessionTokenLimit;
+
+    /** Optional per-bot override for max daily tokens across all anonymous visitors ({@code null} = global default). */
+    @Column(name = "public_daily_token_limit")
+    private Long publicDailyTokenLimit;
+
+    /** Optional per-bot override for max input message length in characters ({@code null} = global default). */
+    @Column(name = "public_max_message_chars")
+    private Integer publicMaxMessageChars;
 }

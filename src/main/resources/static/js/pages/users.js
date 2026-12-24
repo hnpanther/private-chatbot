@@ -102,7 +102,7 @@ function syncPasswordRequirement(fromOtp) {
             ? 'در حالت «فقط Active Directory» نیازی به تعیین رمز داخلی نیست.'
             : (isOtpOnly ? 'در حالت ورود مستقیم با تلفن همراه، تعیین رمز عبور اختیاری است.' : '');
     }
-    if (!fromOtp) {
+    if (fromOtp !== true) {
         syncOtpControls();
     }
 }

@@ -17,6 +17,7 @@ import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.ChatbotDelegationService;
 import com.hnp.privatechatbot.service.OtpAuthService;
 import com.hnp.privatechatbot.service.OtpWebhookClient;
+import com.hnp.privatechatbot.service.PublicChatService;
 import com.hnp.privatechatbot.service.RoleService;
 import com.hnp.privatechatbot.service.UserService;
 import lombok.RequiredArgsConstructor;
@@ -73,6 +74,9 @@ public class AccessAndSettingsAdminController {
 
     @Autowired(required = false)
     private OtpAuthService otpAuthService;
+
+    @Autowired(required = false)
+    private PublicChatService publicChatService;
 
     // ── Groups / Roles Management (/admin/roles) ──────────────────────────────
 
@@ -192,12 +196,51 @@ public class AccessAndSettingsAdminController {
         model.addAttribute("globalMonthlyLimit", appSettingService.getGlobalMonthlyTokenLimit());
         model.addAttribute("brand", appSettingService.brand());
         model.addAttribute("otp", appSettingService.getOtpWebhookSettings());
+        model.addAttribute("publicChatFeatureAllowed", appSettingService.isPublicChatFeatureAllowed());
+        model.addAttribute("publicChat", appSettingService.getPublicChatSettings());
+        model.addAttribute("publicToday", publicChatService != null
+                ? publicChatService.todaySummary()
+                : new PublicChatService.TodaySummary(0L, 0L));
         return "admin/settings";
+    }
+
+    /** Saves global limits and master switch for isolated public (unauthenticated) chatbots. */
+    @PostMapping("/settings/public-chat")
+    public String savePublicChatSettings(@RequestParam(defaultValue = "false") boolean publicEnabled,
+                                         @RequestParam(defaultValue = "8000") Long publicSessionTokenLimit,
+                                         @RequestParam(defaultValue = "200000") Long publicGlobalDailyTokenLimit,
+                                         @RequestParam(defaultValue = "50000") Long publicBotDailyTokenLimit,
+                                         @RequestParam(defaultValue = "20") Integer publicIpRequestsPerHour,
+                                         @RequestParam(defaultValue = "3") Integer publicMaxConcurrent,
+                                         @RequestParam(defaultValue = "2000") Integer publicMaxMessageChars,
+                                         @RequestParam(defaultValue = "1024") Integer publicMaxOutputTokens,
+                                         @RequestParam(defaultValue = "6") Integer publicMaxHistoryTurns,
+                                         Authentication authentication,
+                                         RedirectAttributes ra) {
+        String actor = authentication != null ? authentication.getName() : "admin";
+        try {
+            appSettingService.updatePublicChatSettings(
+                    publicEnabled,
+                    publicSessionTokenLimit,
+                    publicGlobalDailyTokenLimit,
+                    publicBotDailyTokenLimit,
+                    publicIpRequestsPerHour,
+                    publicMaxConcurrent,
+                    publicMaxMessageChars,
+                    publicMaxOutputTokens,
+                    publicMaxHistoryTurns,
+                    actor);
+            ra.addFlashAttribute("success", "تنظیمات و محدودیت‌های چت‌بات‌های عمومی با موفقیت ذخیره شد.");
+        } catch (IllegalStateException ex) {
+            ra.addFlashAttribute("error", ex.getMessage());
+        }
+        return "redirect:/admin/settings";
     }
 
     /** Saves Phase 14 OTP webhook settings (encrypting any newly supplied signing secret at rest). */
     @PostMapping("/settings/otp")
     public String saveOtpSettings(@RequestParam(defaultValue = "false") boolean otpEnabled,
+                                  @RequestParam(defaultValue = "false") boolean otpMobileLoginEnabled,
                                   @RequestParam(required = false) String otpUrl,
                                   @RequestParam(required = false) String otpSecret,
                                   @RequestParam(defaultValue = "false") boolean clearOtpSecret,
@@ -211,7 +254,8 @@ public class AccessAndSettingsAdminController {
                 otpWebhookClient.validateTargetUri(otpUrl, otpAllowedHosts);
             }
             appSettingService.updateOtpWebhookSettings(
-                    otpEnabled, otpUrl, otpSecret, clearOtpSecret, otpTimeoutSeconds, otpAllowedHosts, actor);
+                    otpEnabled, otpMobileLoginEnabled, otpUrl, otpSecret, clearOtpSecret,
+                    otpTimeoutSeconds, otpAllowedHosts, actor);
             ra.addFlashAttribute("success", "تنظیمات وب‌هوک کد یک‌بارمصرف (OTP) با موفقیت ذخیره شد.");
         } catch (IllegalArgumentException ex) {
             ra.addFlashAttribute("error", ex.getMessage());

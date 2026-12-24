@@ -35,13 +35,31 @@ public class AppSettingService {
     public static final String KEY_BRAND_SUBTITLE = "brand.subtitle";
     public static final String KEY_BRAND_LOGO = "brand.logo";
     public static final String KEY_OTP_ENABLED = "otp.webhook.enabled";
+    public static final String KEY_OTP_MOBILE_LOGIN_ENABLED = "otp.webhook.mobile-login-enabled";
     public static final String KEY_OTP_URL = "otp.webhook.url";
     public static final String KEY_OTP_SECRET = "otp.webhook.secret";
     public static final String KEY_OTP_TIMEOUT_SECONDS = "otp.webhook.timeout-seconds";
     public static final String KEY_OTP_ALLOWED_HOSTS = "otp.webhook.allowed-hosts";
+    public static final String KEY_PUBLIC_ENABLED = "public.chat.enabled";
+    public static final String KEY_PUBLIC_SESSION_TOKENS = "public.chat.session-token-limit";
+    public static final String KEY_PUBLIC_GLOBAL_DAILY_TOKENS = "public.chat.global-daily-token-limit";
+    public static final String KEY_PUBLIC_BOT_DAILY_TOKENS = "public.chat.bot-daily-token-limit";
+    public static final String KEY_PUBLIC_IP_RATE_PER_HOUR = "public.chat.ip-requests-per-hour";
+    public static final String KEY_PUBLIC_MAX_CONCURRENT = "public.chat.max-concurrent";
+    public static final String KEY_PUBLIC_MAX_MESSAGE_CHARS = "public.chat.max-message-chars";
+    public static final String KEY_PUBLIC_MAX_OUTPUT_TOKENS = "public.chat.max-output-tokens";
+    public static final String KEY_PUBLIC_MAX_HISTORY_TURNS = "public.chat.max-history-turns";
     public static final String DEFAULT_BRAND_TITLE = "دستیار هوشمند سازمانی";
     public static final String DEFAULT_BRAND_SUBTITLE = "فضای کار و دانش سازمان";
     public static final int DEFAULT_OTP_TIMEOUT_SECONDS = 10;
+    public static final long DEFAULT_PUBLIC_SESSION_TOKENS = 8_000L;
+    public static final long DEFAULT_PUBLIC_GLOBAL_DAILY_TOKENS = 200_000L;
+    public static final long DEFAULT_PUBLIC_BOT_DAILY_TOKENS = 50_000L;
+    public static final int DEFAULT_PUBLIC_IP_RATE_PER_HOUR = 20;
+    public static final int DEFAULT_PUBLIC_MAX_CONCURRENT = 3;
+    public static final int DEFAULT_PUBLIC_MAX_MESSAGE_CHARS = 2_000;
+    public static final int DEFAULT_PUBLIC_MAX_OUTPUT_TOKENS = 1_024;
+    public static final int DEFAULT_PUBLIC_MAX_HISTORY_TURNS = 6;
     private static final int TITLE_LIMIT = 80;
     private static final int SUBTITLE_LIMIT = 140;
     private static final int LOGO_BYTES = 1_000_000;
@@ -63,6 +81,13 @@ public class AppSettingService {
     @Value("${app.otp.encryption-key:}")
     private String configuredOtpEncryptionKey = "";
 
+    /**
+     * Deployment-level hard switch ({@code app.public-chat.enabled}, default {@code false}).
+     * When false, public unauthenticated chatbots are completely disabled and cannot be enabled by any admin.
+     */
+    @Value("${app.public-chat.enabled:false}")
+    private boolean publicChatFeatureAllowed = false;
+
     private volatile byte[] cachedOtpKey32;
 
     /** Visible product name, tagline, and whether a custom login mark is stored. */
@@ -74,11 +99,28 @@ public class AppSettingService {
      */
     public record OtpWebhookSettings(
             boolean enabled,
+            boolean mobileLoginEnabled,
             String url,
             String secret,
             boolean hasSecret,
             int timeoutSeconds,
             String allowedHosts
+    ) {}
+
+    /**
+     * Global safety and quota limits governing all isolated public (unauthenticated) chatbots.
+     * Zero on a token cap disables that cap; rate, concurrency, and length limits stay strictly bounded.
+     */
+    public record PublicChatSettings(
+            boolean enabled,
+            long sessionTokenLimit,
+            long globalDailyTokenLimit,
+            long defaultBotDailyTokenLimit,
+            int ipRequestsPerHour,
+            int maxConcurrentRequests,
+            int maxMessageChars,
+            int maxOutputTokens,
+            int maxHistoryTurns
     ) {}
 
     /**
@@ -219,6 +261,8 @@ public class AppSettingService {
     @Transactional(readOnly = true)
     public OtpWebhookSettings getOtpWebhookSettings() {
         boolean enabled = "true".equalsIgnoreCase(rawSetting(KEY_OTP_ENABLED, "false"));
+        boolean mobileLoginEnabled = enabled
+                && "true".equalsIgnoreCase(rawSetting(KEY_OTP_MOBILE_LOGIN_ENABLED, "false"));
         String url = rawSetting(KEY_OTP_URL, "");
         String encryptedSecret = rawSetting(KEY_OTP_SECRET, "");
         String secret = "";
@@ -234,7 +278,7 @@ public class AppSettingService {
                 parseLongOrDefault(rawSetting(KEY_OTP_TIMEOUT_SECONDS, ""), DEFAULT_OTP_TIMEOUT_SECONDS),
                 2, 30);
         String allowedHosts = rawSetting(KEY_OTP_ALLOWED_HOSTS, "localhost,127.0.0.1");
-        return new OtpWebhookSettings(enabled, url, secret, hasSecret, timeout, allowedHosts);
+        return new OtpWebhookSettings(enabled, mobileLoginEnabled, url, secret, hasSecret, timeout, allowedHosts);
     }
 
     /**
@@ -242,13 +286,16 @@ public class AppSettingService {
      * When {@code rawSecret} is blank and {@code clearSecret} is false, any existing secret is retained.
      */
     @Transactional
-    public void updateOtpWebhookSettings(boolean enabled, String url, String rawSecret, boolean clearSecret,
+    public void updateOtpWebhookSettings(boolean enabled, boolean mobileLoginEnabled, String url,
+                                         String rawSecret, boolean clearSecret,
                                          Integer timeoutSeconds, String allowedHosts, String actorUsername) {
         String cleanUrl = url == null ? "" : url.trim();
         String cleanHosts = allowedHosts == null ? "" : allowedHosts.trim();
         int safeTimeout = (int) Math.clamp(timeoutSeconds == null ? DEFAULT_OTP_TIMEOUT_SECONDS : timeoutSeconds, 2, 30);
+        boolean safeMobileEnabled = enabled && mobileLoginEnabled;
 
         upsert(KEY_OTP_ENABLED, String.valueOf(enabled), actorUsername);
+        upsert(KEY_OTP_MOBILE_LOGIN_ENABLED, String.valueOf(safeMobileEnabled), actorUsername);
         upsert(KEY_OTP_URL, cleanUrl, actorUsername);
         upsert(KEY_OTP_TIMEOUT_SECONDS, String.valueOf(safeTimeout), actorUsername);
         upsert(KEY_OTP_ALLOWED_HOSTS, cleanHosts, actorUsername);
@@ -259,8 +306,76 @@ public class AppSettingService {
             String encrypted = OtpCryptoUtil.encryptSecret(otpKey32(), rawSecret.trim());
             upsert(KEY_OTP_SECRET, encrypted, actorUsername);
         }
-        log.info("Updated OTP webhook settings by {}: enabled={}, timeoutSeconds={}",
-                actorUsername, enabled, safeTimeout);
+        log.info("Updated OTP webhook settings by {}: enabled={}, mobileLoginEnabled={}, timeoutSeconds={}",
+                actorUsername, enabled, safeMobileEnabled, safeTimeout);
+    }
+
+    /** Returns true only when {@code app.public-chat.enabled=true} in server configuration. */
+    public boolean isPublicChatFeatureAllowed() {
+        return publicChatFeatureAllowed;
+    }
+
+    /** Reads global limits and master switch for isolated public (unauthenticated) chatbots. */
+    @Transactional(readOnly = true)
+    public PublicChatSettings getPublicChatSettings() {
+        boolean enabled = publicChatFeatureAllowed
+                && !"false".equalsIgnoreCase(rawSetting(KEY_PUBLIC_ENABLED, "true"));
+        long sessionLimit = Math.max(0L, parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_SESSION_TOKENS, ""), DEFAULT_PUBLIC_SESSION_TOKENS));
+        long globalDaily = Math.max(0L, parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_GLOBAL_DAILY_TOKENS, ""), DEFAULT_PUBLIC_GLOBAL_DAILY_TOKENS));
+        long botDaily = Math.max(0L, parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_BOT_DAILY_TOKENS, ""), DEFAULT_PUBLIC_BOT_DAILY_TOKENS));
+        int ipPerHour = (int) Math.clamp(parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_IP_RATE_PER_HOUR, ""), DEFAULT_PUBLIC_IP_RATE_PER_HOUR), 1, 10_000);
+        int maxConcurrent = (int) Math.clamp(parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_MAX_CONCURRENT, ""), DEFAULT_PUBLIC_MAX_CONCURRENT), 1, 64);
+        int maxChars = (int) Math.clamp(parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_MAX_MESSAGE_CHARS, ""), DEFAULT_PUBLIC_MAX_MESSAGE_CHARS), 100, 20_000);
+        int maxOutput = (int) Math.clamp(parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_MAX_OUTPUT_TOKENS, ""), DEFAULT_PUBLIC_MAX_OUTPUT_TOKENS), 64, 16_384);
+        int maxTurns = (int) Math.clamp(parseLongOrDefault(
+                rawSetting(KEY_PUBLIC_MAX_HISTORY_TURNS, ""), DEFAULT_PUBLIC_MAX_HISTORY_TURNS), 0, 30);
+        return new PublicChatSettings(enabled, sessionLimit, globalDaily, botDaily,
+                ipPerHour, maxConcurrent, maxChars, maxOutput, maxTurns);
+    }
+
+    /** Updates global public chatbot policies from {@code /admin/settings}. */
+    @Transactional
+    public void updatePublicChatSettings(boolean enabled,
+                                         Long sessionTokenLimit,
+                                         Long globalDailyTokenLimit,
+                                         Long defaultBotDailyTokenLimit,
+                                         Integer ipRequestsPerHour,
+                                         Integer maxConcurrentRequests,
+                                         Integer maxMessageChars,
+                                         Integer maxOutputTokens,
+                                         Integer maxHistoryTurns,
+                                         String actorUsername) {
+        if (!publicChatFeatureAllowed) {
+            throw new IllegalStateException("قابلیت چت‌بات عمومی در تنظیمات سرور (app.public-chat.enabled) غیرفعال است");
+        }
+        long safeSession = sessionTokenLimit == null ? DEFAULT_PUBLIC_SESSION_TOKENS : Math.max(0L, sessionTokenLimit);
+        long safeGlobalDaily = globalDailyTokenLimit == null ? DEFAULT_PUBLIC_GLOBAL_DAILY_TOKENS : Math.max(0L, globalDailyTokenLimit);
+        long safeBotDaily = defaultBotDailyTokenLimit == null ? DEFAULT_PUBLIC_BOT_DAILY_TOKENS : Math.max(0L, defaultBotDailyTokenLimit);
+        int safeIp = (int) Math.clamp(ipRequestsPerHour == null ? DEFAULT_PUBLIC_IP_RATE_PER_HOUR : ipRequestsPerHour, 1, 10_000);
+        int safeConcurrent = (int) Math.clamp(maxConcurrentRequests == null ? DEFAULT_PUBLIC_MAX_CONCURRENT : maxConcurrentRequests, 1, 64);
+        int safeChars = (int) Math.clamp(maxMessageChars == null ? DEFAULT_PUBLIC_MAX_MESSAGE_CHARS : maxMessageChars, 100, 20_000);
+        int safeOutput = (int) Math.clamp(maxOutputTokens == null ? DEFAULT_PUBLIC_MAX_OUTPUT_TOKENS : maxOutputTokens, 64, 16_384);
+        int safeTurns = (int) Math.clamp(maxHistoryTurns == null ? DEFAULT_PUBLIC_MAX_HISTORY_TURNS : maxHistoryTurns, 0, 30);
+
+        upsert(KEY_PUBLIC_ENABLED, String.valueOf(enabled), actorUsername);
+        upsert(KEY_PUBLIC_SESSION_TOKENS, String.valueOf(safeSession), actorUsername);
+        upsert(KEY_PUBLIC_GLOBAL_DAILY_TOKENS, String.valueOf(safeGlobalDaily), actorUsername);
+        upsert(KEY_PUBLIC_BOT_DAILY_TOKENS, String.valueOf(safeBotDaily), actorUsername);
+        upsert(KEY_PUBLIC_IP_RATE_PER_HOUR, String.valueOf(safeIp), actorUsername);
+        upsert(KEY_PUBLIC_MAX_CONCURRENT, String.valueOf(safeConcurrent), actorUsername);
+        upsert(KEY_PUBLIC_MAX_MESSAGE_CHARS, String.valueOf(safeChars), actorUsername);
+        upsert(KEY_PUBLIC_MAX_OUTPUT_TOKENS, String.valueOf(safeOutput), actorUsername);
+        upsert(KEY_PUBLIC_MAX_HISTORY_TURNS, String.valueOf(safeTurns), actorUsername);
+
+        log.info("Updated public chatbot settings by {}: enabled={}, sessionTokens={}, globalDaily={}, botDaily={}, ipPerHour={}, maxConcurrent={}",
+                actorUsername, enabled, safeSession, safeGlobalDaily, safeBotDaily, safeIp, safeConcurrent);
     }
 
     /** Keyed HMAC secret derived from the installation's OTP master key for hashing 6-digit OTP challenges. */

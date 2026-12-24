@@ -82,6 +82,13 @@ public class OtpAuthService {
         return cfg.enabled() && cfg.url() != null && !cfg.url().isBlank();
     }
 
+    /** Returns true only when both OTP webhook delivery AND passwordless mobile-phone login are enabled. */
+    @Transactional(readOnly = true)
+    public boolean isMobileLoginEnabled() {
+        AppSettingService.OtpWebhookSettings cfg = appSettingService.getOtpWebhookSettings();
+        return cfg.enabled() && cfg.mobileLoginEnabled() && cfg.url() != null && !cfg.url().isBlank();
+    }
+
     /**
      * Issues a second-step OTP challenge after password authentication succeeded.
      * Refuses sign-in if the webhook is disabled, unreachable, or the user has no delivery contact.
@@ -114,12 +121,12 @@ public class OtpAuthService {
      */
     @Transactional
     public StartResult requestMobileOnlyLogin(String rawMobile, String sessionId, String remoteIp) {
+        AppSettingService.OtpWebhookSettings cfg = appSettingService.getOtpWebhookSettings();
+        if (!cfg.enabled() || !cfg.mobileLoginEnabled() || cfg.url().isBlank()) {
+            return StartResult.fail("mobile_disabled", "ورود مستقیم با شماره تلفن همراه توسط مدیر سامانه غیرفعال شده است.");
+        }
         if (!allowIpRequest(remoteIp)) {
             return StartResult.fail("rate_limited", "تعداد درخواست‌ها بیش از حد مجاز است. دقایقی دیگر تلاش کنید.");
-        }
-        AppSettingService.OtpWebhookSettings cfg = appSettingService.getOtpWebhookSettings();
-        if (!cfg.enabled() || cfg.url().isBlank()) {
-            return StartResult.fail("unavailable", "ورود با کد یک‌بارمصرف در حال حاضر فعال نیست.");
         }
         String normalized;
         try {
@@ -183,6 +190,11 @@ public class OtpAuthService {
         if (!cfg.enabled() || cfg.url().isBlank()) {
             return StartResult.fail("unavailable", "سرویس ارسال کد یک‌بارمصرف در دسترس نیست.");
         }
+        if (OtpChallenge.PURPOSE_MOBILE_ONLY.equals(current.getPurpose()) && !cfg.mobileLoginEnabled()) {
+            current.setCancelled(true);
+            challengeRepository.save(current);
+            return StartResult.fail("mobile_disabled", "ورود مستقیم با شماره تلفن همراه غیرفعال شده است.");
+        }
         return issueAndDispatch(user, sessionId, current.getPurpose(), current.getMaskedDestination(), cfg);
     }
 
@@ -202,6 +214,12 @@ public class OtpAuthService {
         OtpChallenge challenge = challengeRepository.findById(challengeId).orElse(null);
         if (challenge == null || !sessionId.equals(challenge.getSessionId())) {
             return VerifyResult.fail(false, "کد تایید نامعتبر یا منقضی شده است.");
+        }
+        // Re-check policy at verification time so turning off mobile login immediately invalidates in-flight codes.
+        if (OtpChallenge.PURPOSE_MOBILE_ONLY.equals(challenge.getPurpose()) && !isMobileLoginEnabled()) {
+            challenge.setCancelled(true);
+            challengeRepository.save(challenge);
+            return VerifyResult.fail(false, "ورود مستقیم با شماره تلفن همراه توسط مدیر سامانه غیرفعال شده است.");
         }
         User user = userRepository.findById(challenge.getUser().getId()).orElse(null);
         if (user == null || !user.isEnabled()) {

@@ -26,4 +26,10 @@ public interface ChatBotRepository extends JpaRepository<ChatBot, Long> {
     /** All chatbots (active and inactive) belonging to the given departments for ROLE_DEPT_ADMIN management. */
     @Query("SELECT cb FROM ChatBot cb WHERE cb.department IN :departments ORDER BY cb.department.name ASC, cb.name ASC")
     List<ChatBot> findByDepartmentIn(@Param("departments") java.util.Collection<Department> departments);
+
+    /** Finds an active chatbot published under the given URL slug for unauthenticated public chat. */
+    java.util.Optional<ChatBot> findByPublicSlugIgnoreCaseAndPublicAccessTrueAndActiveTrue(String publicSlug);
+
+    /** Looks up any chatbot using the given public slug to enforce uniqueness on save. */
+    java.util.Optional<ChatBot> findByPublicSlugIgnoreCase(String publicSlug);
 }

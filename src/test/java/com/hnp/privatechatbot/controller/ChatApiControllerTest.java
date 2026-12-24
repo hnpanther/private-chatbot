@@ -24,6 +24,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -60,6 +61,7 @@ class ChatApiControllerTest {
     @Test
     void sendMessage_unauthenticated_redirectsToLogin() throws Exception {
         mockMvc.perform(post("/api/chat/send")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"chatbotId\":1,\"message\":\"Hello\"}"))
                 .andExpect(status().is3xxRedirection());
@@ -77,6 +79,7 @@ class ChatApiControllerTest {
         req.setMessage("Hello");
 
         mockMvc.perform(post("/api/chat/send")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isOk())
@@ -97,6 +100,7 @@ class ChatApiControllerTest {
         req.setMessage("Hello");
 
         mockMvc.perform(post("/api/chat/send")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isForbidden())
@@ -115,6 +119,7 @@ class ChatApiControllerTest {
         req.setMessage("Hello");
 
         mockMvc.perform(post("/api/chat/send")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isInternalServerError())
@@ -128,6 +133,7 @@ class ChatApiControllerTest {
         req.setMessage("Hello"); // chatbotId is null → @NotNull fails
 
         mockMvc.perform(post("/api/chat/send")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isBadRequest());
@@ -141,6 +147,7 @@ class ChatApiControllerTest {
         req.setMessage("   "); // @NotBlank fails
 
         mockMvc.perform(post("/api/chat/send")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isBadRequest());
@@ -157,7 +164,7 @@ class ChatApiControllerTest {
         created.setTitle("New conversation");
         when(chatService.createSession(any(), eq(1L))).thenReturn(created);
 
-        mockMvc.perform(post("/api/chat/session/new").param("chatbotId", "1"))
+        mockMvc.perform(post("/api/chat/session/new").with(csrf()).param("chatbotId", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sessionId").value(50))
                 .andExpect(jsonPath("$.success").value(true));
@@ -165,7 +172,7 @@ class ChatApiControllerTest {
 
     @Test
     void newSession_unauthenticated_redirectsToLogin() throws Exception {
-        mockMvc.perform(post("/api/chat/session/new").param("chatbotId", "1"))
+        mockMvc.perform(post("/api/chat/session/new").with(csrf()).param("chatbotId", "1"))
                 .andExpect(status().is3xxRedirection());
     }
 
@@ -176,13 +183,13 @@ class ChatApiControllerTest {
     void deleteSession_authenticated_returns204() throws Exception {
         when(userService.findByUsername("alice")).thenReturn(mockUser);
 
-        mockMvc.perform(delete("/api/chat/session/100"))
+        mockMvc.perform(delete("/api/chat/session/100").with(csrf()))
                 .andExpect(status().isNoContent());
     }
 
     @Test
     void deleteSession_unauthenticated_redirectsToLogin() throws Exception {
-        mockMvc.perform(delete("/api/chat/session/100"))
+        mockMvc.perform(delete("/api/chat/session/100").with(csrf()))
                 .andExpect(status().is3xxRedirection());
     }
 

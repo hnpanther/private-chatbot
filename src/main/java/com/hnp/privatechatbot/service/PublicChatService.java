@@ -1,0 +1,461 @@
+package com.hnp.privatechatbot.service;
+
+import com.hnp.privatechatbot.dto.RagCitationDto;
+import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.ChatMessage;
+import com.hnp.privatechatbot.entity.PublicChatUsage;
+import com.hnp.privatechatbot.repository.ChatBotRepository;
+import com.hnp.privatechatbot.repository.PublicChatUsageRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+
+/**
+ * Isolated orchestration and security guard for unauthenticated public chatbots ({@code /public/chat/{slug}}).
+ *
+ * <p>Enforces every operational safeguard before invoking the LLM:
+ * <ol>
+ *   <li>Global master switch ({@code public.chat.enabled}) and active {@code publicAccess} flag on the chatbot</li>
+ *   <li>Strict input message length limit</li>
+ *   <li>Per-IP rolling 60-minute request rate limit</li>
+ *   <li>Per-session anonymous token budget (preserved even when the visitor clears chat history)</li>
+ *   <li>Per-chatbot daily token cap and global daily token cap across ALL public chatbots combined</li>
+ *   <li>Dedicated public concurrency ceiling so anonymous traffic can never starve internal staff</li>
+ *   <li>Strict {@code SCOPED}-only RAG isolation (no {@code GLOBAL} docs, no database reports, no attachments, no thinking)</li>
+ * </ol>
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class PublicChatService {
+
+    /** Allowed slug syntax for public URLs ({@code /public/chat/{slug}}). */
+    public static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$");
+    private static final long SESSION_TTL_MS = Duration.ofHours(2).toMillis();
+    private static final long ONE_HOUR_MS = Duration.ofHours(1).toMillis();
+
+    private final ChatBotRepository chatBotRepository;
+    private final PublicChatUsageRepository usageRepository;
+    private final AppSettingService appSettingService;
+    private final LlmService llmService;
+    private final ChatCapacity chatCapacity;
+
+    /** Dedicated in-flight counter isolating public concurrency from internal staff capacity. */
+    private final AtomicInteger publicInFlight = new AtomicInteger(0);
+
+    /** Rolling hourly request timestamps keyed by client IP address. */
+    private final Map<String, ConcurrentLinkedDeque<Long>> ipWindows = new ConcurrentHashMap<>();
+
+    /** Ephemeral anonymous session state (messages + non-resettable session token counter). */
+    private final Map<String, AnonymousSession> anonymousSessions = new ConcurrentHashMap<>();
+
+    /** Validated context handed to synchronous or streaming execution once all gates pass. */
+    public record PreparedPublicTurn(
+            ChatBot chatBot,
+            String sessionKey,
+            String clientIp,
+            String userMessage,
+            List<ChatMessage> history,
+            LlmService.RagRetrievalResult rag,
+            List<RagCitationDto> publicCitations,
+            long estimatedPromptTokens,
+            long sessionTokenLimit,
+            int maxOutputTokens,
+            PublicSlot slot
+    ) {}
+
+    /** Snapshot of remaining anonymous session budget returned to the public UI. */
+    public record SessionUsageView(long tokensUsed, long sessionLimit, long remaining) {}
+
+    /** Aggregate daily usage across all public chatbots for the admin settings dashboard. */
+    public record TodaySummary(long totalRequests, long totalTokens) {}
+
+    /** Result of a synchronous public chat exchange. */
+    public record SyncReply(String answer, List<RagCitationDto> citations, SessionUsageView usage) {}
+
+    /** Exception carrying an HTTP status code (400, 404, 429, 503) and safe Persian message. */
+    public static final class PublicChatException extends RuntimeException {
+        private final int status;
+
+        public PublicChatException(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+
+        public int status() {
+            return status;
+        }
+    }
+
+    /** Holds both the dedicated public concurrency slot and a shared {@link ChatCapacity} reservation. */
+    public final class PublicSlot implements AutoCloseable {
+        private final ChatCapacity.Reservation sharedReservation;
+        private boolean closed;
+
+        private PublicSlot(ChatCapacity.Reservation sharedReservation) {
+            this.sharedReservation = sharedReservation;
+        }
+
+        @Override
+        public void close() {
+            synchronized (this) {
+                if (!closed) {
+                    closed = true;
+                    publicInFlight.decrementAndGet();
+                    if (sharedReservation != null) {
+                        sharedReservation.close();
+                    }
+                }
+            }
+        }
+    }
+
+    /** Validates and normalizes a public slug configured by {@code ROLE_ADMIN}. */
+    public static String normalizeSlug(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if (!SLUG_PATTERN.matcher(normalized).matches()) {
+            throw new IllegalArgumentException(
+                    "شناسه آدرس عمومی (Slug) باید ۳ تا ۸۰ کاراکتر و شامل حروف کوچک انگلیسی، عدد و خط تیره (-) باشد");
+        }
+        return normalized;
+    }
+
+    /** Resolves an active, published public chatbot by slug (requires master switch enabled). */
+    @Transactional(readOnly = true)
+    public ChatBot resolveActivePublicBot(String slug) {
+        AppSettingService.PublicChatSettings settings = appSettingService.getPublicChatSettings();
+        if (!settings.enabled()) {
+            throw new PublicChatException(404, "دسترسی عمومی چت‌بات‌ها در حال حاضر غیرفعال است.");
+        }
+        if (slug == null || slug.isBlank()) {
+            throw new PublicChatException(404, "چت‌بات عمومی مورد نظر یافت نشد.");
+        }
+        return chatBotRepository.findByPublicSlugIgnoreCaseAndPublicAccessTrueAndActiveTrue(slug.trim())
+                .orElseThrow(() -> new PublicChatException(404, "چت‌بات عمومی مورد نظر یافت نشد یا غیرفعال است."));
+    }
+
+    /** Returns current session token consumption for display on the public page. */
+    @Transactional(readOnly = true)
+    public SessionUsageView currentSessionUsage(ChatBot bot, String httpSessionId) {
+        AppSettingService.PublicChatSettings settings = appSettingService.getPublicChatSettings();
+        long limit = effectiveSessionTokenLimit(bot, settings);
+        String key = sessionKey(httpSessionId, bot.getId());
+        AnonymousSession session = anonymousSessions.get(key);
+        long used = session != null ? session.tokensUsed : 0L;
+        long remaining = limit > 0 ? Math.max(0L, limit - used) : -1L;
+        return new SessionUsageView(used, limit, remaining);
+    }
+
+    /** Clears ephemeral conversation messages for this anonymous session while preserving its token tally. */
+    public void resetSessionHistory(ChatBot bot, String httpSessionId) {
+        String key = sessionKey(httpSessionId, bot.getId());
+        AnonymousSession session = anonymousSessions.get(key);
+        if (session != null) {
+            synchronized (session) {
+                session.history.clear();
+                session.lastTouchedMs = System.currentTimeMillis();
+            }
+        }
+    }
+
+    /** Returns today's aggregate public request and token counters for {@code /admin/settings}. */
+    @Transactional(readOnly = true)
+    public TodaySummary todaySummary() {
+        LocalDate today = LocalDate.now();
+        return new TodaySummary(
+                usageRepository.sumRequestsByDate(today),
+                usageRepository.sumTotalTokensByDate(today)
+        );
+    }
+
+    /**
+     * Enforces all public safety gates, acquires a dedicated concurrency slot, and runs strict
+     * {@code SCOPED}-only RAG retrieval. Caller MUST close {@link PreparedPublicTurn#slot()}.
+     */
+    public PreparedPublicTurn prepareTurn(String slug, String httpSessionId, String clientIp, String rawMessage) {
+        evictExpiredSessions();
+        AppSettingService.PublicChatSettings settings = appSettingService.getPublicChatSettings();
+        ChatBot bot = resolveActivePublicBot(slug);
+
+        String message = rawMessage == null ? "" : rawMessage.trim();
+        if (message.isEmpty()) {
+            throw new PublicChatException(400, "متن پیام نمی‌تواند خالی باشد.");
+        }
+        int maxChars = effectiveMaxMessageChars(bot, settings);
+        if (message.length() > maxChars) {
+            throw new PublicChatException(400, "طول پیام بیش از حد مجاز (" + maxChars + " کاراکتر) است.");
+        }
+
+        // 1. Check daily caps (per-bot and combined global public cap) BEFORE acquiring slots or counting IP
+        LocalDate today = LocalDate.now();
+        long botDailyLimit = effectiveBotDailyTokenLimit(bot, settings);
+        if (botDailyLimit > 0) {
+            long botUsedToday = usageRepository.findByUsageDateAndChatbotId(today, bot.getId())
+                    .map(PublicChatUsage::getTotalTokens)
+                    .orElse(0L);
+            if (botUsedToday >= botDailyLimit) {
+                log.info("Public bot daily token cap reached: chatbotId={}, used={}/{}",
+                        bot.getId(), botUsedToday, botDailyLimit);
+                throw new PublicChatException(429, "سقف مصرف روزانه این چت‌بات عمومی تکمیل شده است. لطفاً فردا دوباره تلاش کنید.");
+            }
+        }
+        if (settings.globalDailyTokenLimit() > 0) {
+            long globalUsedToday = usageRepository.sumTotalTokensByDate(today);
+            if (globalUsedToday >= settings.globalDailyTokenLimit()) {
+                log.info("Global public daily token cap reached: used={}/{}",
+                        globalUsedToday, settings.globalDailyTokenLimit());
+                throw new PublicChatException(429, "سقف مصرف روزانه چت‌بات‌های عمومی سازمان تکمیل شده است. لطفاً فردا دوباره تلاش کنید.");
+            }
+        }
+
+        // 2. Check anonymous session token cap
+        long sessionLimit = effectiveSessionTokenLimit(bot, settings);
+        String key = sessionKey(httpSessionId, bot.getId());
+        AnonymousSession session = anonymousSessions.computeIfAbsent(key, k -> new AnonymousSession());
+        List<ChatMessage> historySnapshot;
+        long sessionTokensUsed;
+        synchronized (session) {
+            session.lastTouchedMs = System.currentTimeMillis();
+            sessionTokensUsed = session.tokensUsed;
+            historySnapshot = copyHistory(session.history, settings.maxHistoryTurns());
+        }
+        if (sessionLimit > 0 && sessionTokensUsed >= sessionLimit) {
+            log.info("Public session token limit reached: chatbotId={}, ip={}, used={}/{}",
+                    bot.getId(), sanitizeIp(clientIp), sessionTokensUsed, sessionLimit);
+            throw new PublicChatException(429, "سقف مصرف توکن این نشست به پایان رسیده است.");
+        }
+
+        // 3. Enforce per-IP hourly rate limit
+        if (!tryConsumeIpQuota(clientIp, settings.ipRequestsPerHour())) {
+            log.warn("Public chat IP rate limit exceeded: chatbotId={}, ip={}, limit={}/hr",
+                    bot.getId(), sanitizeIp(clientIp), settings.ipRequestsPerHour());
+            throw new PublicChatException(429, "تعداد درخواست‌های شما در یک ساعت گذشته بیش از حد مجاز بوده است. لطفاً کمی بعد دوباره تلاش کنید.");
+        }
+
+        // 4. Acquire dedicated public concurrency slot + shared inference slot
+        PublicSlot slot = tryAcquirePublicSlot(settings.maxConcurrentRequests());
+        if (slot == null) {
+            log.info("Public chat concurrency ceiling reached: chatbotId={}, inFlight={}/{}",
+                    bot.getId(), publicInFlight.get(), settings.maxConcurrentRequests());
+            throw new PublicChatException(429, "ظرفیت پاسخ‌گویی چت‌بات عمومی در حال حاضر پر است. لحظاتی بعد دوباره تلاش کنید.");
+        }
+
+        try {
+            LlmService.RagRetrievalResult rag = llmService.retrieveRag(bot, historySnapshot, message);
+            List<RagCitationDto> publicCitations = sanitizePublicCitations(bot, rag);
+            long promptTokens = estimateTokens(historySnapshot, message, rag);
+            if (sessionLimit > 0 && (sessionTokensUsed + promptTokens) > sessionLimit + 200) {
+                slot.close();
+                throw new PublicChatException(429, "سقف مصرف توکن این نشست برای پردازش این پیام کافی نیست.");
+            }
+            return new PreparedPublicTurn(
+                    bot, key, sanitizeIp(clientIp), message, historySnapshot, rag, publicCitations,
+                    promptTokens, sessionLimit, settings.maxOutputTokens(), slot
+            );
+        } catch (RuntimeException ex) {
+            slot.close();
+            throw ex;
+        }
+    }
+
+    /** Executes a synchronous public turn and records token usage. */
+    public SyncReply sendSync(String slug, String httpSessionId, String clientIp, String rawMessage) {
+        PreparedPublicTurn turn = prepareTurn(slug, httpSessionId, clientIp, rawMessage);
+        try (PublicSlot ignored = turn.slot()) {
+            String answer = llmService.publicChat(
+                    turn.chatBot(), turn.history(), turn.userMessage(), turn.rag(), turn.maxOutputTokens());
+            SessionUsageView usage = recordCompletedTurn(turn, answer);
+            return new SyncReply(answer, turn.publicCitations(), usage);
+        }
+    }
+
+    /** Records ephemeral history and durable daily usage once a public turn completes. */
+    @Transactional
+    public SessionUsageView recordCompletedTurn(PreparedPublicTurn turn, String assistantAnswer) {
+        long outputTokens = estimateTextTokens(assistantAnswer);
+        long totalTurnTokens = Math.max(1L, turn.estimatedPromptTokens() + outputTokens);
+
+        AnonymousSession session = anonymousSessions.computeIfAbsent(turn.sessionKey(), k -> new AnonymousSession());
+        long newSessionTotal;
+        synchronized (session) {
+            session.tokensUsed += totalTurnTokens;
+            session.lastTouchedMs = System.currentTimeMillis();
+            if (assistantAnswer != null && !assistantAnswer.isBlank()) {
+                session.history.addLast(ephemeralMessage(ChatMessage.Role.USER, turn.userMessage()));
+                session.history.addLast(ephemeralMessage(ChatMessage.Role.ASSISTANT, assistantAnswer));
+                int maxEntries = Math.max(0, appSettingService.getPublicChatSettings().maxHistoryTurns()) * 2;
+                while (session.history.size() > maxEntries) {
+                    session.history.pollFirst();
+                }
+            }
+            newSessionTotal = session.tokensUsed;
+        }
+
+        incrementDailyUsage(turn.chatBot().getId(), totalTurnTokens);
+        log.info("Public chat completed: chatbotId={}, slug={}, ip={}, tokens={}",
+                turn.chatBot().getId(), turn.chatBot().getPublicSlug(), turn.clientIp(), totalTurnTokens);
+
+        long remaining = turn.sessionTokenLimit() > 0
+                ? Math.max(0L, turn.sessionTokenLimit() - newSessionTotal)
+                : -1L;
+        return new SessionUsageView(newSessionTotal, turn.sessionTokenLimit(), remaining);
+    }
+
+    /** Synchronized daily usage upsert safe under concurrent public requests on both PostgreSQL and H2. */
+    private synchronized void incrementDailyUsage(Long chatbotId, long tokens) {
+        LocalDate today = LocalDate.now();
+        PublicChatUsage usage = usageRepository.findByUsageDateAndChatbotId(today, chatbotId)
+                .orElseGet(() -> new PublicChatUsage(today, chatbotId));
+        usage.setRequestCount(usage.getRequestCount() + 1L);
+        usage.setTotalTokens(usage.getTotalTokens() + tokens);
+        usageRepository.save(usage);
+    }
+
+    private PublicSlot tryAcquirePublicSlot(int maxPublicConcurrent) {
+        while (true) {
+            int current = publicInFlight.get();
+            if (current >= maxPublicConcurrent) {
+                return null;
+            }
+            if (publicInFlight.compareAndSet(current, current + 1)) {
+                ChatCapacity.Reservation shared = chatCapacity.tryAcquire(-1L, null);
+                if (shared == null) {
+                    publicInFlight.decrementAndGet();
+                    return null;
+                }
+                return new PublicSlot(shared);
+            }
+        }
+    }
+
+    private boolean tryConsumeIpQuota(String clientIp, int maxPerHour) {
+        String key = sanitizeIp(clientIp);
+        long now = System.currentTimeMillis();
+        long cutoff = now - ONE_HOUR_MS;
+        ConcurrentLinkedDeque<Long> window = ipWindows.computeIfAbsent(key, k -> new ConcurrentLinkedDeque<>());
+        synchronized (window) {
+            while (!window.isEmpty() && window.peekFirst() < cutoff) {
+                window.pollFirst();
+            }
+            if (window.size() >= maxPerHour) {
+                return false;
+            }
+            window.addLast(now);
+            return true;
+        }
+    }
+
+    /** Clears in-memory IP rate-limit windows and ephemeral sessions (used in tests). */
+    public void resetInMemoryGuards() {
+        ipWindows.clear();
+        anonymousSessions.clear();
+    }
+
+    private static List<RagCitationDto> sanitizePublicCitations(ChatBot bot, LlmService.RagRetrievalResult rag) {
+        if (!bot.isPublicShowSources() || rag == null || rag.citations() == null || rag.citations().isEmpty()) {
+            return List.of();
+        }
+        return rag.citations().stream()
+                .map(c -> new RagCitationDto(c.source(), c.location(), c.snippet(), null))
+                .toList();
+    }
+
+    private static long effectiveSessionTokenLimit(ChatBot bot, AppSettingService.PublicChatSettings settings) {
+        if (bot.getPublicSessionTokenLimit() != null && bot.getPublicSessionTokenLimit() > 0) {
+            return bot.getPublicSessionTokenLimit();
+        }
+        return settings.sessionTokenLimit();
+    }
+
+    private static long effectiveBotDailyTokenLimit(ChatBot bot, AppSettingService.PublicChatSettings settings) {
+        if (bot.getPublicDailyTokenLimit() != null && bot.getPublicDailyTokenLimit() > 0) {
+            return bot.getPublicDailyTokenLimit();
+        }
+        return settings.defaultBotDailyTokenLimit();
+    }
+
+    private static int effectiveMaxMessageChars(ChatBot bot, AppSettingService.PublicChatSettings settings) {
+        if (bot.getPublicMaxMessageChars() != null && bot.getPublicMaxMessageChars() >= 100) {
+            return Math.min(bot.getPublicMaxMessageChars(), 20_000);
+        }
+        return settings.maxMessageChars();
+    }
+
+    private static long estimateTokens(List<ChatMessage> history, String userMessage, LlmService.RagRetrievalResult rag) {
+        long chars = userMessage != null ? userMessage.length() : 0L;
+        if (history != null) {
+            for (ChatMessage m : history) {
+                if (m.getContent() != null) chars += m.getContent().length();
+            }
+        }
+        if (rag != null && rag.contextText() != null) {
+            chars += rag.contextText().length();
+        }
+        return Math.max(1L, chars / 3L);
+    }
+
+    private static long estimateTextTokens(String text) {
+        if (text == null || text.isBlank()) {
+            return 0L;
+        }
+        return Math.max(1L, text.length() / 3L);
+    }
+
+    private static List<ChatMessage> copyHistory(Deque<ChatMessage> source, int maxTurns) {
+        if (maxTurns <= 0 || source.isEmpty()) {
+            return List.of();
+        }
+        int maxItems = maxTurns * 2;
+        List<ChatMessage> all = new ArrayList<>(source);
+        if (all.size() <= maxItems) {
+            return all;
+        }
+        return new ArrayList<>(all.subList(all.size() - maxItems, all.size()));
+    }
+
+    private static ChatMessage ephemeralMessage(ChatMessage.Role role, String content) {
+        ChatMessage m = new ChatMessage();
+        m.setRole(role);
+        m.setContent(content);
+        return m;
+    }
+
+    private static String sessionKey(String httpSessionId, Long botId) {
+        return (httpSessionId == null ? "anon" : httpSessionId) + ":" + botId;
+    }
+
+    private static String sanitizeIp(String rawIp) {
+        if (rawIp == null || rawIp.isBlank()) {
+            return "unknown";
+        }
+        return rawIp.trim().length() > 64 ? rawIp.trim().substring(0, 64) : rawIp.trim();
+    }
+
+    private void evictExpiredSessions() {
+        long cutoff = System.currentTimeMillis() - SESSION_TTL_MS;
+        anonymousSessions.entrySet().removeIf(e -> e.getValue().lastTouchedMs < cutoff);
+    }
+
+    private static final class AnonymousSession {
+        final Deque<ChatMessage> history = new ArrayDeque<>();
+        long tokensUsed = 0L;
+        volatile long lastTouchedMs = System.currentTimeMillis();
+    }
+}

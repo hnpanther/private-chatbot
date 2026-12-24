@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -112,7 +113,7 @@ class ChatAttachmentControllerTest {
         String json = mvc.perform(multipart("/api/chat/attachments")
                         .file(new MockMultipartFile("file", name, type, bytes))
                         .param("chatbotId", bot.getId().toString())
-                        .param("draftKey", UUID.randomUUID().toString()).with(as(owner)))
+                        .param("draftKey", UUID.randomUUID().toString()).with(as(owner)).with(csrf()))
                 .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
         return new ObjectMapper().readTree(json).get("id").asText();
     }

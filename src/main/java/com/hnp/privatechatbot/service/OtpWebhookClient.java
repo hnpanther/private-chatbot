@@ -5,6 +5,7 @@ import com.hnp.privatechatbot.util.OtpCryptoUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.net.InetAddress;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -74,6 +75,12 @@ public class OtpWebhookClient {
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
         if (host.isBlank() || (!"https".equals(scheme) && !"http".equals(scheme))) {
             throw new IllegalArgumentException("آدرس وب‌هوک باید با http:// یا https:// شروع شود");
+        }
+        if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isBlank()) {
+            throw new IllegalArgumentException("آدرس وب‌هوک نباید شامل نام کاربری یا رمز عبور باشد");
+        }
+        if (isLinkLocalOrUnspecifiedHost(host)) {
+            throw new IllegalArgumentException("میزبان وب‌هوک مجاز نیست: " + host);
         }
         Set<String> allowlist = parseHosts(allowedHostsCsv);
         if (!allowlist.isEmpty() && !allowlist.contains(host)) {
@@ -150,6 +157,20 @@ public class OtpWebhookClient {
             log.warn("OTP webhook unreachable: requestId={}, purpose={}, error={}",
                     payload.requestId(), payload.purpose(), ex.getClass().getSimpleName());
             return new DeliveryResult(false, 0, ex.getClass().getSimpleName());
+        }
+    }
+
+    /** Blocks cloud metadata / link-local (169.254.0.0/16, fe80::/10) and unspecified (0.0.0.0, ::) targets. */
+    private static boolean isLinkLocalOrUnspecifiedHost(String host) {
+        String clean = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+        if ("0.0.0.0".equals(clean) || "::".equals(clean) || clean.startsWith("169.254.")) {
+            return true;
+        }
+        try {
+            InetAddress addr = InetAddress.getByName(clean);
+            return addr.isLinkLocalAddress() || addr.isAnyLocalAddress() || addr.isMulticastAddress();
+        } catch (Exception ignored) {
+            return false;
         }
     }
 

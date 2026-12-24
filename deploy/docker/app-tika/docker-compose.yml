@@ -1,0 +1,168 @@
+# =============================================================================
+# Private Chatbot + Embedded Private Apache Tika 4.1 — All-in-One Compose
+#
+# In this deployment profile, Apache Tika 4.1 (text + Persian/English OCR) runs
+# strictly on 127.0.0.1 inside the same container as the Spring Boot app and is
+# never reachable from the host or from other Docker containers.
+#
+# Prerequisite:
+#   Start PostgreSQL 18.7 + pgVector in ../db first so ${DOCKER_NETWORK_NAME:-private-chatbot-net} exists:
+#     cd ../db && cp .env.example .env && docker compose up -d
+#
+# Run All-in-One Application + Private Tika:
+#     cd ../app-tika && cp .env.example .env && docker compose up -d --build
+# =============================================================================
+
+name: private-chatbot-app-tika
+
+services:
+  app:
+    image: ${APP_IMAGE:-private-chatbot-tika:latest}
+    build:
+      context: ../../..
+      dockerfile: deploy/docker/app-tika/Dockerfile
+      target: ${APP_BUILD_TARGET:-runtime}
+    container_name: ${APP_CONTAINER_NAME:-private-chatbot-app-tika}
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    ports:
+      # Expose ONLY the Spring Boot application port; internal Tika ports (9998/9999) are loopback-only
+      - "${SERVER_PORT:-8081}:8081"
+    environment:
+      TZ: ${TZ:-Asia/Tehran}
+      SERVER_PORT: 8081
+      LOG_PATH: /app/ProdLogs
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=50.0 -Dfile.encoding=UTF-8}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+
+      # Database
+      DB_URL: ${DB_URL:-jdbc:postgresql://private-chatbot-db:5432/chatbot_db}
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+
+      # Global OpenAI-Compatible Chat Model
+      AI_BASE_URL: ${AI_BASE_URL:-http://host.docker.internal:8001/v1}
+      AI_API_KEY: ${AI_API_KEY:-changeme}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-Llama-4-Maverick-17B-128E-Instruct-FP8}
+      AI_MAX_TOKENS: ${AI_MAX_TOKENS:-3000}
+      AI_TEMPERATURE: ${AI_TEMPERATURE:-0.2}
+
+      # Ollama Defaults
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3}
+      OLLAMA_CONTEXT_TOKENS: ${OLLAMA_CONTEXT_TOKENS:-16384}
+
+      # Embedding & pgVector Settings
+      AI_EMBEDDING_PROVIDER: ${AI_EMBEDDING_PROVIDER:-OPENAI_COMPATIBLE}
+      AI_EMBEDDING_BASE_URL: ${AI_EMBEDDING_BASE_URL:-}
+      AI_EMBEDDING_API_KEY: ${AI_EMBEDDING_API_KEY:-}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-text-embedding-ada-002}
+      AI_EMBEDDING_SEND_DIMENSIONS: ${AI_EMBEDDING_SEND_DIMENSIONS:-false}
+      PGVECTOR_DIMENSIONS: ${PGVECTOR_DIMENSIONS:-1024}
+
+      # Chat, LLM, Token Quotas & RAG Behavior
+      CHAT_HISTORY_LIMIT: ${CHAT_HISTORY_LIMIT:-20}
+      AI_CONTEXT_TOKENS: ${AI_CONTEXT_TOKENS:-64000}
+      QUOTA_GLOBAL_DAILY_TOKENS: ${QUOTA_GLOBAL_DAILY_TOKENS:-0}
+      QUOTA_GLOBAL_MONTHLY_TOKENS: ${QUOTA_GLOBAL_MONTHLY_TOKENS:-0}
+      RAG_CATALOG_LOCAL_MODEL: ${RAG_CATALOG_LOCAL_MODEL:-}
+      RAG_TOP_K: ${RAG_TOP_K:-5}
+      RAG_SIMILARITY_THRESHOLD: ${RAG_SIMILARITY_THRESHOLD:-0.60}
+      RAG_QUERY_HISTORY_TURNS: ${RAG_QUERY_HISTORY_TURNS:-3}
+      RAG_CHUNKING: ${RAG_CHUNKING:-STRUCTURED}
+      RAG_CHUNK_SIZE: ${RAG_CHUNK_SIZE:-1800}
+      RAG_CHUNK_MAX_SIZE: ${RAG_CHUNK_MAX_SIZE:-2600}
+      RAG_CHUNK_OVERLAP: ${RAG_CHUNK_OVERLAP:-200}
+      RAG_NEIGHBOR_WINDOW: ${RAG_NEIGHBOR_WINDOW:-1}
+      LOG_CHAT_DETAILS: ${LOG_CHAT_DETAILS:-false}
+      LLM_QWEN_THINKING_MODE: ${LLM_QWEN_THINKING_MODE:-CHAT_TEMPLATE}
+      LLM_MAX_CONCURRENT_REQUESTS: ${LLM_MAX_CONCURRENT_REQUESTS:-16}
+      LLM_CONNECT_TIMEOUT_SECONDS: ${LLM_CONNECT_TIMEOUT_SECONDS:-15}
+      LLM_READ_TIMEOUT_SECONDS: ${LLM_READ_TIMEOUT_SECONDS:-300}
+
+      # Isolated Public Chatbots (fail-closed false by default)
+      PUBLIC_CHAT_ENABLED: ${PUBLIC_CHAT_ENABLED:-false}
+
+      # File Storage (filesystem under /app/data or S3-compatible bucket)
+      APP_STORAGE_TYPE: ${APP_STORAGE_TYPE:-filesystem}
+      APP_DATA_DIR: /app/data
+      APP_STORAGE_S3_ENDPOINT: ${APP_STORAGE_S3_ENDPOINT:-}
+      APP_STORAGE_S3_REGION: ${APP_STORAGE_S3_REGION:-us-east-1}
+      APP_STORAGE_S3_BUCKET: ${APP_STORAGE_S3_BUCKET:-}
+      APP_STORAGE_S3_PREFIX: ${APP_STORAGE_S3_PREFIX:-chatbot/}
+      APP_STORAGE_S3_PATH_STYLE: ${APP_STORAGE_S3_PATH_STYLE:-true}
+      APP_STORAGE_S3_ACCESS_KEY: ${APP_STORAGE_S3_ACCESS_KEY:-}
+      APP_STORAGE_S3_SECRET_KEY: ${APP_STORAGE_S3_SECRET_KEY:-}
+      UPLOAD_MAX_FILE_SIZE: ${UPLOAD_MAX_FILE_SIZE:-50MB}
+      UPLOAD_MAX_REQUEST_SIZE: ${UPLOAD_MAX_REQUEST_SIZE:-55MB}
+      RAG_CLAMD_ENABLED: ${RAG_CLAMD_ENABLED:-false}
+      RAG_CLAMD_HOST: ${RAG_CLAMD_HOST:-127.0.0.1}
+      RAG_CLAMD_PORT: ${RAG_CLAMD_PORT:-3310}
+      RAG_JOB_MAX_ATTEMPTS: ${RAG_JOB_MAX_ATTEMPTS:-4}
+      RAG_EMBEDDING_REVISION: ${RAG_EMBEDDING_REVISION:-1}
+
+      # Embedded Private Loopback Apache Tika 4.1 (unreachable outside this container)
+      TIKA_ENABLED: ${TIKA_ENABLED:-true}
+      TIKA_OCR_ENABLED: ${TIKA_OCR_ENABLED:-true}
+      TIKA_TEXT_URL: http://127.0.0.1:9998
+      TIKA_OCR_URL: http://127.0.0.1:9999
+      TIKA_TEXT_JAVA_OPTS: ${TIKA_TEXT_JAVA_OPTS:--Xms128m -Xmx1g}
+      TIKA_OCR_JAVA_OPTS: ${TIKA_OCR_JAVA_OPTS:--Xms128m -Xmx2g}
+      TIKA_OMP_THREAD_LIMIT: ${TIKA_OMP_THREAD_LIMIT:-1}
+
+      # Private Chat Attachments & Images
+      CHAT_ATTACHMENT_RETENTION_DAYS: ${CHAT_ATTACHMENT_RETENTION_DAYS:-0}
+      CHAT_IMAGE_MAX_EDGE: ${CHAT_IMAGE_MAX_EDGE:-8000}
+      CHAT_IMAGE_MAX_PIXELS: ${CHAT_IMAGE_MAX_PIXELS:-16000000}
+      CHAT_IMAGE_VISION_MAX_EDGE: ${CHAT_IMAGE_VISION_MAX_EDGE:-1024}
+      CHAT_IMAGE_VISION_MAX_COUNT: ${CHAT_IMAGE_VISION_MAX_COUNT:-4}
+      CHAT_IMAGE_VISION_MODELS: ${CHAT_IMAGE_VISION_MODELS:-}
+
+      # Read-Only External Database Reports (Phase 13.1)
+      REPORT_DB_ENABLED: ${REPORT_DB_ENABLED:-false}
+      REPORT_DB_TYPE: ${REPORT_DB_TYPE:-postgresql}
+      REPORT_DB_URL: ${REPORT_DB_URL:-}
+      REPORT_DB_USERNAME: ${REPORT_DB_USERNAME:-}
+      REPORT_DB_PASSWORD: ${REPORT_DB_PASSWORD:-}
+      REPORT_DB_CONNECT_TIMEOUT: ${REPORT_DB_CONNECT_TIMEOUT:-5s}
+      REPORT_DB_QUERY_TIMEOUT: ${REPORT_DB_QUERY_TIMEOUT:-10s}
+      REPORT_DB_MAX_ROWS: ${REPORT_DB_MAX_ROWS:-200}
+      REPORT_DB_POOL_SIZE: ${REPORT_DB_POOL_SIZE:-4}
+
+      # Authentication Lockout, OTP Encryption Key & Active Directory / LDAPS
+      AUTH_MAX_FAILED_ATTEMPTS: ${AUTH_MAX_FAILED_ATTEMPTS:-5}
+      AUTH_LOCK_MINUTES: ${AUTH_LOCK_MINUTES:-15}
+      APP_OTP_ENCRYPTION_KEY: ${APP_OTP_ENCRYPTION_KEY:-}
+      AD_ENABLED: ${AD_ENABLED:-false}
+      AD_DOMAIN: ${AD_DOMAIN:-}
+      AD_URL: ${AD_URL:-}
+      AD_CONNECT_TIMEOUT_MS: ${AD_CONNECT_TIMEOUT_MS:-5000}
+      AD_READ_TIMEOUT_MS: ${AD_READ_TIMEOUT_MS:-10000}
+      AD_TRUSTSTORE: ${AD_TRUSTSTORE:-}
+      AD_TRUSTSTORE_PASSWORD: ${AD_TRUSTSTORE_PASSWORD:-}
+      AD_TRUSTSTORE_TYPE: ${AD_TRUSTSTORE_TYPE:-PKCS12}
+      AD_VERIFY_HOSTNAME: ${AD_VERIFY_HOSTNAME:-true}
+      AD_VERIFY_CERTIFICATE: ${AD_VERIFY_CERTIFICATE:-true}
+    volumes:
+      # Persist daily rolling application logs on the host
+      - ../../../ProdLogs:/app/ProdLogs
+      # Persist uploaded RAG knowledge base documents and OTP key material on the host
+      - ../../../data:/app/data
+      # Dedicated temporary volume for internal Tika / Tesseract extraction scratch files
+      - tika-tmp:/tmp
+      # Uncomment to mount an internal AD/LDAPS PKCS12 truststore:
+      # - ./certs/ad-truststore.p12:/app/certs/ad-truststore.p12:ro
+    extra_hosts:
+      # Allows reaching local Ollama / vLLM services running on the host OS
+      - "host.docker.internal:host-gateway"
+    networks:
+      - chatbot_net
+
+volumes:
+  tika-tmp: {}
+
+networks:
+  chatbot_net:
+    name: ${DOCKER_NETWORK_NAME:-private-chatbot-net}
+    external: true

@@ -5,9 +5,11 @@ import com.hnp.privatechatbot.dto.UserCreateRequest;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.ChatBotRepository;
 import com.hnp.privatechatbot.repository.RoleRepository;
 import com.hnp.privatechatbot.security.LoginAttempts;
 import com.hnp.privatechatbot.service.AdminService;
+import com.hnp.privatechatbot.service.PublicChatService;
 import com.hnp.privatechatbot.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +44,12 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 public class AdminController {
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatBotRepository chatBotRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.AppSettingService appSettingService;
 
     private final AdminService adminService;
     private final UserService userService;
@@ -266,6 +274,8 @@ public class AdminController {
                 b.getDepartment() == null ? "" : b.getDepartment().getFullHierarchyName())));
         model.addAttribute("departments", visibleDepts);
         model.addAttribute("canCreateOrDeleteBots", canCreateOrDelete);
+        model.addAttribute("publicChatFeatureAllowed",
+                appSettingService != null && appSettingService.isPublicChatFeatureAllowed());
         model.addAttribute("canEditChatBots", fullAdmin);
         model.addAttribute("restrictedSettingsBotIds", restrictedSettingsBotIds);
         model.addAttribute("newBot", new ChatBot());
@@ -327,6 +337,7 @@ public class AdminController {
             }
 
             validateLlmTuningParameters(chatBot);
+            validateAndNormalizePublicSettings(chatBot);
             chatBot.setDepartment(dept);
 
             // Retain previously stored API key when editing if the password input was left blank
@@ -435,6 +446,61 @@ public class AdminController {
                 .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
         if (existing.getDepartment() == null || !allowedIds.contains(existing.getDepartment().getId())) {
             throw new AccessDeniedException("شما مجوز مدیریت چت‌بات خارج از واحد سازمانی خود را ندارید");
+        }
+    }
+
+    /** Validates and normalizes isolated public chatbot settings (full admins only). */
+    private void validateAndNormalizePublicSettings(ChatBot chatBot) {
+        boolean featureAllowed = appSettingService != null && appSettingService.isPublicChatFeatureAllowed();
+        if (!featureAllowed) {
+            if (chatBot.isPublicAccess()) {
+                throw new IllegalArgumentException(
+                        "قابلیت چت‌بات عمومی در تنظیمات سرور (app.public-chat.enabled) غیرفعال است و نمی‌توان آن را فعال کرد");
+            }
+            // Preserve existing slug/settings untouched when editing unrelated fields while feature is off
+            if (chatBot.getId() != null) {
+                adminService.getChatBotById(chatBot.getId()).ifPresent(existing -> {
+                    chatBot.setPublicAccess(false);
+                    chatBot.setPublicSlug(existing.getPublicSlug());
+                    chatBot.setPublicShowSources(existing.isPublicShowSources());
+                    chatBot.setPublicSessionTokenLimit(existing.getPublicSessionTokenLimit());
+                    chatBot.setPublicDailyTokenLimit(existing.getPublicDailyTokenLimit());
+                    chatBot.setPublicMaxMessageChars(existing.getPublicMaxMessageChars());
+                });
+            } else {
+                chatBot.setPublicAccess(false);
+                chatBot.setPublicSlug(null);
+                chatBot.setPublicShowSources(false);
+                chatBot.setPublicSessionTokenLimit(null);
+                chatBot.setPublicDailyTokenLimit(null);
+                chatBot.setPublicMaxMessageChars(null);
+            }
+            return;
+        }
+        String normalizedSlug = PublicChatService.normalizeSlug(chatBot.getPublicSlug());
+        if (chatBot.isPublicAccess() && normalizedSlug == null) {
+            throw new IllegalArgumentException("برای انتشار عمومی چت‌بات، وارد کردن شناسه آدرس عمومی (Slug) الزامی است");
+        }
+        if (normalizedSlug != null && chatBotRepository != null) {
+            chatBotRepository.findByPublicSlugIgnoreCase(normalizedSlug).ifPresent(other -> {
+                if (chatBot.getId() == null || !other.getId().equals(chatBot.getId())) {
+                    throw new IllegalArgumentException("این شناسه آدرس عمومی قبلاً برای چت‌بات دیگری ثبت شده است: " + normalizedSlug);
+                }
+            });
+        }
+        chatBot.setPublicSlug(normalizedSlug);
+        if (chatBot.getPublicSessionTokenLimit() != null && chatBot.getPublicSessionTokenLimit() <= 0) {
+            chatBot.setPublicSessionTokenLimit(null);
+        }
+        if (chatBot.getPublicDailyTokenLimit() != null && chatBot.getPublicDailyTokenLimit() <= 0) {
+            chatBot.setPublicDailyTokenLimit(null);
+        }
+        if (chatBot.getPublicMaxMessageChars() != null) {
+            if (chatBot.getPublicMaxMessageChars() <= 0) {
+                chatBot.setPublicMaxMessageChars(null);
+            } else if (chatBot.getPublicMaxMessageChars() < 100 || chatBot.getPublicMaxMessageChars() > 20_000) {
+                throw new IllegalArgumentException("حداکثر طول پیام چت‌بات عمومی باید بین ۱۰۰ تا ۲۰۰۰۰ کاراکتر باشد");
+            }
         }
     }
 

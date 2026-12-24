@@ -1,0 +1,25 @@
+{
+  // Internal loopback-only text lane (127.0.0.1:9998): Office documents, spreadsheets,
+  // OpenDocument, RTF, and text-layer PDFs. OCR is strictly disabled here.
+  // Bound strictly to 127.0.0.1 so Tika is unreachable from outside the container.
+
+  "text-recognizers": [],
+
+  "parse-context": {
+    "pdf-parser": { "sortByPosition": true },
+    "pages": { "text": "EXTRACT" },
+    "timeout-limits": {
+      "totalTaskTimeoutMillis": 300000,
+      "progressTimeoutMillis": 120000
+    }
+  },
+
+  "pipes": {
+    "numClients": 1
+  },
+
+  "server": {
+    "host": "127.0.0.1",
+    "port": 9998
+  }
+}

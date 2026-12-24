@@ -15,6 +15,14 @@ function toggleLlmFields(select) {
     apiKeyGroup.style.display = isOllama ? 'none' : 'block';
 }
 
+function togglePublicFields() {
+    const enabled = document.getElementById('botPublicAccess')?.checked;
+    const fields = document.getElementById('publicAccessFields');
+    const slugInput = document.getElementById('botPublicSlug');
+    if (fields) fields.style.display = enabled ? '' : 'none';
+    if (slugInput) slugInput.required = Boolean(enabled);
+}
+
 function resetModal() {
     document.getElementById('botId').value = '';
     document.getElementById('botName').value = '';
@@ -39,6 +47,19 @@ function resetModal() {
     document.getElementById('botTablesEnabled').checked = true;
     document.getElementById('botChartsEnabled').checked = true;
     document.getElementById('botActive').checked = true;
+    const pubCheck = document.getElementById('botPublicAccess');
+    if (pubCheck) pubCheck.checked = false;
+    const pubShow = document.getElementById('botPublicShowSources');
+    if (pubShow) pubShow.checked = false;
+    const pubSlug = document.getElementById('botPublicSlug');
+    if (pubSlug) pubSlug.value = '';
+    const pubSess = document.getElementById('botPublicSessionLimit');
+    if (pubSess) pubSess.value = '';
+    const pubDaily = document.getElementById('botPublicDailyLimit');
+    if (pubDaily) pubDaily.value = '';
+    const pubChars = document.getElementById('botPublicMaxChars');
+    if (pubChars) pubChars.value = '';
+    togglePublicFields();
     setDelegatedMode(false);
     updateBotIconPreview('');
     toggleLlmFields(document.getElementById('llmProviderSelect'));
@@ -51,6 +72,8 @@ function setDelegatedMode(restricted) {
     document.getElementById('botRagKeyGroup').style.display = restricted ? 'none' : '';
     document.getElementById('llmProviderGroup').style.display = restricted ? 'none' : '';
     document.getElementById('llmSamplingGroup').style.display = restricted ? 'none' : '';
+    const pubGroup = document.getElementById('publicAccessGroup');
+    if (pubGroup) pubGroup.style.display = restricted ? 'none' : '';
     if (restricted) {
         document.getElementById('llmCustomFields').style.display = 'none';
     }
@@ -84,6 +107,19 @@ function editBot(btn) {
     document.getElementById('botTablesEnabled').checked = btn.dataset.tables !== 'false';
     document.getElementById('botChartsEnabled').checked = btn.dataset.charts !== 'false';
     document.getElementById('botActive').checked        = btn.dataset.active === 'true';
+    const pubCheck = document.getElementById('botPublicAccess');
+    if (pubCheck) pubCheck.checked = btn.dataset.publicaccess === 'true';
+    const pubShow = document.getElementById('botPublicShowSources');
+    if (pubShow) pubShow.checked = btn.dataset.publicshowsources === 'true';
+    const pubSlug = document.getElementById('botPublicSlug');
+    if (pubSlug) pubSlug.value = btn.dataset.publicslug || '';
+    const pubSess = document.getElementById('botPublicSessionLimit');
+    if (pubSess) pubSess.value = btn.dataset.publicsessionlimit || '';
+    const pubDaily = document.getElementById('botPublicDailyLimit');
+    if (pubDaily) pubDaily.value = btn.dataset.publicdailylimit || '';
+    const pubChars = document.getElementById('botPublicMaxChars');
+    if (pubChars) pubChars.value = btn.dataset.publicmaxchars || '';
+    togglePublicFields();
 
     updateBotIconPreview(btn.dataset.icon || '');
     document.getElementById('botDeptId').value = btn.dataset.departmentid || '';
@@ -102,5 +138,6 @@ window.PcbUI.actions({
     openNewBotModal,
     editBot,
     toggleLlmFields,
+    togglePublicFields,
     updateBotIconPreview: (input) => updateBotIconPreview(input.value)
 });

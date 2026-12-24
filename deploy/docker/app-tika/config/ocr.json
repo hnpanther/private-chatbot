@@ -1,0 +1,44 @@
+{
+  // Internal loopback-only OCR lane (127.0.0.1:9999): images and scanned PDFs in Persian and English.
+  // Bound strictly to 127.0.0.1 so Tika is unreachable from outside the container.
+
+  "engines": {
+    "tesseract": {
+      "tesseract-ocr-parser": {
+        "language": "fas+eng",
+        "pageSegMode": "1",
+        "timeoutMillis": 600000
+      }
+    }
+  },
+  "text-recognizers": [
+    { "engine": "tesseract" }
+  ],
+
+  "parse-context": {
+    "pdf-parser": { "sortByPosition": true },
+    "pages": {
+      "text": "AUTO",
+      "render": { "dpi": 300 }
+    },
+    "timeout-limits": {
+      "totalTaskTimeoutMillis": 1800000,
+      "progressTimeoutMillis": 120000
+    }
+  },
+
+  "pipes": {
+    "numClients": 1
+  },
+
+  "server": {
+    "host": "127.0.0.1",
+    "port": 9999
+  },
+
+  "presets": {
+    "every-page": { "pages": { "text": "EXTRACT_AND_OCR", "render": { "dpi": 300 } } },
+    "text-layer-only": { "pages": { "text": "EXTRACT" } },
+    "ocr-only": { "pages": { "text": "OCR", "render": { "dpi": 300 } } }
+  }
+}

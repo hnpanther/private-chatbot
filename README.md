@@ -16,7 +16,9 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 - **Grounded RAG source citations** — assistant replies display interactive source pills (`filename • page/chunk`) with expandable chunk snippet previews for authorized roles (`ROLE_ADMIN`, `ROLE_DEPT_ADMIN`, or custom groups with `CHAT_VIEW_CITATIONS`)
 - **Granular Role Groups, Cloning & 3-Tier Token Quotas** — 3 built-in system groups (`ROLE_ADMIN` full access, `ROLE_DEPT_ADMIN` department-scoped chat, file, image and department tools, `ROLE_USER` pure chat only), one-click group cloning and custom permission groups (`/admin/roles`), chat session auditing (`/admin/chats`), and hierarchical daily/monthly token quotas (`User → Group → Global App Settings` at `/admin/settings`)
 - **External pgVector & File Ingestion REST API + API Key Management** — external OCR/chunking/embedding pipelines can push physical files together with pre-computed vector embeddings via `/api/v1/external/documents`, receive a `documentId`, and delete both the stored file and all `pgVector` chunks by `documentId`, authenticated with revocable SHA-256 API keys created in `/admin/api-keys`
-- **Enterprise authentication (Local + Active Directory / LDAPS)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), brute-force account lockout, and department-scoped `ROLE_DEPT_ADMIN` management
+- **Enterprise authentication (Local + Active Directory / LDAPS + OTP Webhook)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), brute-force account lockout, optional webhook-delivered OTP (two-step after password or admin-enabled mobile-only sign-in), and department-scoped `ROLE_DEPT_ADMIN` management
+- **Isolated Public Unauthenticated Chatbots (Opt-In, Fail-Closed)** — disabled by default at deployment level (`PUBLIC_CHAT_ENABLED=false`); when explicitly enabled, selected chatbots can be published at `/public/chat/{slug}` with strict `SCOPED`-only RAG isolation (never reading global documents), non-resettable session token caps, per-bot and combined daily token budgets, per-IP rate limiting, and dedicated concurrency caps
+- **OWASP Security Hardening** — enforced `Content-Security-Policy` (no inline scripts), `Permissions-Policy`, CSRF enforcement on all browser forms and authenticated `/api/chat/**` routes, `HttpOnly` + `SameSite=Lax` + `SESSION_COOKIE_SECURE` session cookies, SSRF validation on outbound OTP webhooks, and zero error stack-trace disclosure
 - **Hierarchical department-scoped access** — departments support multi-level parent/child hierarchies (e.g., `IT › Helpdesk`); members and department admins of a parent unit automatically inherit access to chatbots of all its child sub-departments
 - **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides (vLLM, OpenAI), or local Ollama
 - **Bespoke 100% Offline Persian/RTL Enterprise Workspace** — custom high-density RTL design system (no Bootstrap CSS/JS template dependency) with Light/Dark themes, `Ctrl+K` global quick switcher, GFM tables, offline code syntax highlighting, session pinning, inline rename, full-text conversation search, regenerate, and Markdown export
@@ -218,6 +220,12 @@ Default credentials (change immediately in production):
 | `AD_TRUSTSTORE_TYPE`    | `PKCS12`                                         | Truststore type (`PKCS12` or `JKS`) |
 | `AD_VERIFY_HOSTNAME`    | `true`                                           | Verify certificate hostname (`false` is allowed behind load balancers only when `AD_TRUSTSTORE` is set) |
 | `AD_VERIFY_CERTIFICATE` | `true`                                           | `false` accepts any LDAPS certificate without verification (logs a startup warning) |
+| `SESSION_COOKIE_SECURE` | `false`                                          | Set to `true` when served over HTTPS (marks the `JSESSIONID` cookie as `Secure` in addition to `HttpOnly` and `SameSite=Lax`) |
+| `APP_OTP_ENCRYPTION_KEY`| *(empty — derives fallback key)*                 | Base64-encoded 32-byte AES-256-GCM key used to encrypt the OTP webhook secret at rest (strongly recommended in production) |
+| `PUBLIC_CHAT_ENABLED`   | `false`                                          | Deployment-level fail-closed kill switch for unauthenticated public chatbots (`/public/chat/{slug}`). When `false`, public routes return 404 and cannot be enabled from the Admin Panel |
+| `QUOTA_GLOBAL_DAILY_TOKENS` | `0`                                          | Fallback global daily token quota (`0` = unlimited) when not overridden in `/admin/settings` |
+| `QUOTA_GLOBAL_MONTHLY_TOKENS` | `0`                                        | Fallback global monthly token quota (`0` = unlimited) when not overridden in `/admin/settings` |
+| `RAG_CATALOG_LOCAL_MODEL` | *(empty)*                                      | Optional local loopback Ollama model for opt-in manual catalog subject enrichment |
 
 ### URL format — important
 
@@ -310,7 +318,7 @@ On startup, three protected system groups are automatically seeded and synchroni
 ### 2. Cloning Built-in Groups & Creating Custom Groups (`/admin/roles`)
 
 - **Clone & Customize:** Any of the 3 default groups (or any existing custom group) can be **cloned in one click** at **`/admin/roles`** into a new group (e.g., `ROLE_SENIOR_ANALYST` cloned from `ROLE_USER` with `CHAT_VIEW_CITATIONS` and `CHAT_THINKING_TOGGLE` enabled, without granting admin panel access).
-- **Hidden sources:** Without `CHAT_VIEW_CITATIONS`, a user sees neither the document nor the report behind an answer. File names, locations and report names are also removed from the prompt, so the model cannot repeat them. An automatic document title is the file name, so a document list shows this user only the number and subject, or "سند بدون شماره". The title appears in the list after an administrator verified the catalog entry. Text inside the document itself is not changed. To allow it, clone `ROLE_USER` and add this permission. Audit pages always show the sources.
+- **Hidden sources:** Without `CHAT_VIEW_CITATIONS`, a user sees neither the document nor the report behind an answer. File names, locations and report names are also removed from the prompt, so the model cannot repeat them. An automatic document title is the file name, so a document list shows this user only the number and subject, or "unnumbered document". The title appears in the list after an administrator verified the catalog entry. Text inside the document itself is not changed. To allow it, clone `ROLE_USER` and add this permission. Audit pages always show the sources.
 - **Create from Scratch:** Administrators create a custom group from any subset of `Permission`. The matrix on `/admin/roles` is the current list: chat (`CHAT_USE`, `CHAT_FEEDBACK`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`), images (`CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`), department (`DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`) and administration (`ADMIN_ALL_DEPARTMENTS`, `ADMIN_MANAGE_USERS`, `ADMIN_MANAGE_DEPARTMENTS`, `ADMIN_MANAGE_API_KEYS`, `ADMIN_MANAGE_SETTINGS`, `ADMIN_AUDIT_CHATS`, `ADMIN_MANAGE_ATTACHMENTS`). File formats and image formats are chosen separately. An empty format list means every kind allowed by the checked upload permission.
 - **Per-Chatbot Delegated Group Ownership (`/admin/roles`):** Without granting full admin or department-wide roles, administrators can bind any group to **specific individual chatbots** (for example, granting a "Tender Managers" group ownership of the "Tender Chatbot") with three independent capabilities per chatbot:
   1. **Manage Chatbot RAG Files:** Upload, assign/detach, re-index, and delete RAG documents scoped to that chatbot at `/admin/documents` (shared documents also attached to other chatbots cannot be deleted by a single-bot manager).
@@ -1272,10 +1280,11 @@ private-chatbot/
 ├── deploy/
 │   └── docker/
 │       ├── db/             — PostgreSQL 18.7 + pgVector Docker Compose, init SQL, and .env.example
-│       ├── app/            — Multi-stage Java 25 Dockerfile, application Compose, and .env.example
+│       ├── app/            — Multi-stage Java 25 Dockerfile, application Compose, and .env.example (external Tika)
+│       ├── app-tika/       — All-in-one Java 25 + embedded Apache Tika 4.1 image (Tika bound to 127.0.0.1 only)
 │       └── tools/
 │           ├── vllm/       — Sample GPU vLLM OpenAI-compatible inference stack (.env.example + Compose)
-│           └── tika/       — Two-lane Apache Tika 4.1 stack (text + Persian/English OCR, matching file-management)
+│           └── tika/       — Standalone two-lane Apache Tika 4.1 stack (text + Persian/English OCR)
 ├── ProdLogs/               — runtime logs (git-ignored)
 │   └── ArchiveLog/         — daily compressed log archives
 ├── .dockerignore
@@ -1287,11 +1296,23 @@ private-chatbot/
 
 ## API Endpoints
 
-### Authentication
-| Method | Path     | Description             |
-|--------|----------|-------------------------|
-| GET    | /login   | Login page              |
-| POST   | /logout  | Logout (CSRF-protected) |
+### Authentication & OTP Sign-In
+| Method | Path                 | Description                                                                 |
+|--------|----------------------|-----------------------------------------------------------------------------|
+| GET    | /login               | Login page (shows mobile-OTP tab only when enabled by an administrator)     |
+| POST   | /login/otp/request   | Request a mobile-only OTP code (returns 404/refused if mobile login is off) |
+| POST   | /login/otp/verify    | Verify a second-step or mobile-only OTP code and complete sign-in           |
+| POST   | /login/otp/resend    | Resend a pending OTP challenge subject to cooldown and rate limits          |
+| POST   | /logout              | Logout (CSRF-protected)                                                     |
+
+### Public Unauthenticated Chatbots (only active when `PUBLIC_CHAT_ENABLED=true`)
+| Method | Path                             | Description                                                                   |
+|--------|----------------------------------|-------------------------------------------------------------------------------|
+| GET    | /public/chat/{slug}              | Isolated anonymous chat UI for a published public chatbot                     |
+| POST   | /api/public/chat/{slug}/stream   | Public SSE token stream (session token cap, daily cap, per-IP rate limit)     |
+| POST   | /api/public/chat/{slug}/send     | Synchronous JSON turn for a published public chatbot                          |
+| POST   | /api/public/chat/{slug}/reset    | Clear visible message history while preserving the non-resettable token count |
+| GET    | /api/public/chat/{slug}/status   | Read remaining session/daily budget metadata                                  |
 
 ### Chat UI
 | Method | Path                | Description                       |
@@ -1299,7 +1320,7 @@ private-chatbot/
 | GET    | /chat               | Chat home (no bot selected)       |
 | GET    | /chat/{chatbotId}   | Open bot; optional `?sessionId=X` |
 
-### Chat REST & SSE API (consumed by frontend JS)
+### Chat REST & SSE API (CSRF-protected — frontend sends `X-XSRF-TOKEN` / `X-CSRF-TOKEN` header)
 | Method | Path                            | Description |
 |--------|---------------------------------|-------------|
 | POST   | /api/chat/stream                | Real-time SSE token stream (`meta`, `citations`, `token`, `done`, `error`); supports `?regenerate=true` |
@@ -1370,9 +1391,12 @@ private-chatbot/
 | POST   | /admin/api-keys/create          | Generate a new API key (raw token displayed once) |
 | POST   | /admin/api-keys/{id}/toggle     | Enable or disable an API key |
 | POST   | /admin/api-keys/{id}/delete     | Permanently revoke an API key |
-| GET    | /admin/settings                 | Global token quotas plus the product name, tagline, and login mark |
+| GET    | /admin/settings                 | Global token quotas, brand settings, OTP webhook config, and public-chat limits |
 | POST   | /admin/settings/save            | Update global token quota settings at runtime |
 | POST   | /admin/settings/brand           | Update the product name, tagline, and login mark |
+| POST   | /admin/settings/otp             | Configure OTP webhook settings and independent mobile-only login toggle |
+| POST   | /admin/settings/otp/test        | Send a test OTP webhook payload to verify connectivity and signature |
+| POST   | /admin/settings/public-chat     | Configure global public-chatbot daily budget, IP rate limits, and concurrency |
 | GET    | /brand/logo                     | Public PNG of the administrator-chosen login mark |
 | GET    | /admin/chats                    | Conversation audit & message monitoring across users (`ADMIN_AUDIT_CHATS`) |
 | GET    | /admin/departments              | Hierarchical department management |
@@ -1394,6 +1418,14 @@ private-chatbot/
 ## Building the Project & Docker Images (From Repository Root)
 
 Every command below is designed to run **directly from the project root directory** (`private-chatbot/`) — **no `cd` into subdirectories is required**.
+
+### Image Selection Overview
+
+| Deployment Variant | Dockerfile | Default Image Tag | Build Command (from repo root, after `mvn clean package -DskipTests`) | When to Use |
+|---|---|---|---|---|
+| **App only** | `deploy/docker/app/Dockerfile` | `private-chatbot:latest` | `docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:latest .` | Run alongside standalone Tika (`deploy/docker/tools/tika/`) or external extraction services |
+| **All-in-One App + Internal Tika** | `deploy/docker/app-tika/Dockerfile` | `private-chatbot-tika:latest` | `docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .` | Single container with private loopback-only Tika (`127.0.0.1:9998`/`9999`), zero external Tika exposure |
+| **Standalone Tika (Persian OCR)** | `deploy/docker/tools/tika/Dockerfile` | `private-chatbot/tika:4.1.0-1-fas` | `docker build -f deploy/docker/tools/tika/Dockerfile -t private-chatbot/tika:4.1.0-1-fas deploy/docker/tools/tika` | Dedicated two-lane Tika container stack (`deploy/docker/tools/tika/`) |
 
 ### 1. Build the Application JAR (`mvn clean package`)
 
@@ -1438,7 +1470,7 @@ docker build -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
 
 ---
 
-### 3. Build the Apache Tika (Persian OCR + JPEG 2000) Docker Image (`docker build`)
+### 3. Build the Standalone Apache Tika (Persian OCR + JPEG 2000) Docker Image (`docker build`)
 
 Build the custom Apache Tika 4.1 image (bundling `tesseract-ocr-fas` Persian OCR and `jai-imageio-jpeg2000` for scanned PDFs) directly from the **repository root** without changing directories:
 
@@ -1455,18 +1487,61 @@ docker run --rm --entrypoint tesseract private-chatbot/tika:4.1.0-1-fas --list-l
 
 ---
 
-### 4. Export & Load Images for Air-Gapped Servers (`docker save` / `docker load`)
+### 4. Build the All-in-One Application + Internal Apache Tika Docker Image (`deploy/docker/app-tika`)
 
-To move both built images to an isolated offline server:
+If you prefer a **single container** that bundles both the Spring Boot application (Java 25) and Apache Tika 4.1 (text + Persian/English OCR) with **zero external Tika network exposure**, use `deploy/docker/app-tika/Dockerfile` (see [`deploy/docker/app-tika/README.md`](./deploy/docker/app-tika/README.md) for the full standalone reference).
+
+Inside this image:
+- Both `tika-text` (`127.0.0.1:9998`) and `tika-ocr` (`127.0.0.1:9999`) bind **strictly to loopback (`127.0.0.1`)**.
+- Neither port `9998` nor `9999` is exposed in the `Dockerfile` or published in `docker-compose.yml` — **only the Spring Boot application inside the container can reach Tika**.
+- The container exposes **only** port `8081` and runs as a non-root user (`appuser`).
+
+After running `mvn clean package -DskipTests`, build directly from the **repository root** (no `cd` required):
 
 ```bash
-# On the build machine (from project root)
+# Single-line command from project root using pre-built target/*.jar (recommended)
+docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+```
+
+With an internal / air-gapped registry mirror:
+
+```bash
+docker build --target prebuilt \
+  --build-arg TIKA_BASE_IMAGE=registry.local/apache/tika:4.1.0-1-full \
+  --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
+  -f deploy/docker/app-tika/Dockerfile \
+  -t private-chatbot-tika:latest .
+```
+
+*(Optional — Full multi-stage source build inside Docker when you have NOT run `mvn clean package` beforehand:)*
+
+```bash
+docker build -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+```
+
+Verify that both Persian/English OCR and Java 25 are bundled inside the built image:
+
+```bash
+docker run --rm --entrypoint tesseract private-chatbot-tika:latest --list-langs
+docker run --rm --entrypoint /opt/java25/bin/java private-chatbot-tika:latest -version
+```
+
+---
+
+### 5. Export & Load Images for Air-Gapped Servers (`docker save` / `docker load`)
+
+To move the built images to an isolated offline server:
+
+```bash
+# Option A — Separate app + Tika deployment
 docker save -o private-chatbot-app.tar private-chatbot:latest
-docker save -o private-chatbot-tika.tar private-chatbot/tika:4.1.0-1-fas
+docker save -o private-chatbot-tika-tool.tar private-chatbot/tika:4.1.0-1-fas
+
+# Option B — All-in-one app + internal Tika deployment (single image)
+docker save -o private-chatbot-all-in-one.tar private-chatbot-tika:latest
 
 # On the air-gapped target server
-docker load -i private-chatbot-app.tar
-docker load -i private-chatbot-tika.tar
+docker load -i private-chatbot-all-in-one.tar
 ```
 
 ---
@@ -1481,8 +1556,34 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
    docker compose -f deploy/docker/db/docker-compose.yml --env-file deploy/docker/db/.env up -d
    ```
 
-2. **Application (`deploy/docker/app/`):**
-   - Start using the `private-chatbot:latest` image you built above with `docker build` (or loaded via `docker load`):
+2. **Option A — All-in-One Application + Internal Apache Tika (`deploy/docker/app-tika/`):**
+   - Recommended when you want a single container where Apache Tika (`127.0.0.1:9998` / `127.0.0.1:9999`) is strictly private inside the container and unreachable from the host or Docker network. See [`deploy/docker/app-tika/README.md`](./deploy/docker/app-tika/README.md) for sizing and verification details.
+   - Start with Docker Compose using the `private-chatbot-tika:latest` image built in Step 4:
+   ```bash
+   cp deploy/docker/app-tika/.env.example deploy/docker/app-tika/.env
+   docker compose -f deploy/docker/app-tika/docker-compose.yml --env-file deploy/docker/app-tika/.env up -d --no-build
+   ```
+   - Or run directly with `docker run` (exposing only port `8081`):
+   ```bash
+   docker run -d \
+     --name private-chatbot-app-tika \
+     --network private-chatbot-net \
+     -p 8081:8081 \
+     -v "$(pwd)/ProdLogs:/app/ProdLogs" \
+     -v "$(pwd)/data:/app/data" \
+     -e DB_URL=jdbc:postgresql://private-chatbot-db:5432/chatbot_db \
+     -e DB_USERNAME=postgres \
+     -e DB_PASSWORD=change_me_strong_password \
+     -e AI_BASE_URL=http://host.docker.internal:8001/v1 \
+     -e AI_API_KEY=changeme \
+     -e AI_CHAT_MODEL=Llama-4-Maverick-17B-128E-Instruct-FP8 \
+     --add-host=host.docker.internal:host-gateway \
+     private-chatbot-tika:latest
+   ```
+
+3. **Option B — Separate Application (`deploy/docker/app/`) + Standalone Tika (`deploy/docker/tools/tika/`):**
+   - Use this layout when scaling the app and Tika independently or sharing Tika with other internal containers.
+   - Start the application using the `private-chatbot:latest` image built in Step 2 (or loaded via `docker load`):
    ```bash
    cp deploy/docker/app/.env.example deploy/docker/app/.env
    docker compose -f deploy/docker/app/docker-compose.yml --env-file deploy/docker/app/.env up -d --no-build
@@ -1505,8 +1606,8 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
      private-chatbot:latest
    ```
 
-3. **Companion AI & Extraction Tools (`deploy/docker/tools/`):**
-   - **Apache Tika 4.1 Text & Persian/English OCR (`deploy/docker/tools/tika/`):** Uses the `private-chatbot/tika:4.1.0-1-fas` image built in Step 3 (`tika-text` on `:9998`, `tika-ocr` on `:9999`). See [`deploy/docker/tools/tika/README.md`](./deploy/docker/tools/tika/README.md) for details.
+4. **Companion AI & Extraction Tools (`deploy/docker/tools/`):**
+   - **Standalone Apache Tika 4.1 Text & Persian/English OCR (`deploy/docker/tools/tika/`):** Uses the `private-chatbot/tika:4.1.0-1-fas` image built in Step 3 (`tika-text` on `:9998`, `tika-ocr` on `:9999`). Only needed with Option B above (not needed with `app-tika`). See [`deploy/docker/tools/tika/README.md`](./deploy/docker/tools/tika/README.md) for details.
      ```bash
      cp deploy/docker/tools/tika/.env.example deploy/docker/tools/tika/.env
      docker compose -f deploy/docker/tools/tika/docker-compose.yml --env-file deploy/docker/tools/tika/.env up -d --no-build
@@ -1553,6 +1654,26 @@ How authentication works when Active Directory is enabled:
    - `2` — **Active Directory Only:** AD bind only (no local password required when creating the account).
 3. **Brute-force lockout:** After `AUTH_MAX_FAILED_ATTEMPTS` consecutive wrong passwords for a username, sign-in is blocked for `AUTH_LOCK_MINUTES` minutes (admins can unlock locked users early from `/admin/users`).
 
+### OTP Webhook Sign-In
+
+Optional one-time passcode (OTP) delivery is configured at **`/admin/settings`** and per-user at **`/admin/users`**:
+
+- **Webhook delivery & integrity:** Outbound OTP requests are POSTed as JSON to an internal SMS/notification webhook URL with an `X-OTP-Signature` (`HMAC-SHA256`) header. The shared webhook secret is encrypted at rest with AES-256-GCM using `APP_OTP_ENCRYPTION_KEY`. Outbound webhook URLs are validated against SSRF (rejecting embedded credentials, `0.0.0.0`, `::`, and link-local `169.254.0.0/16` metadata ranges).
+- **Per-user OTP modes (`/admin/users`):**
+  - `NONE` — standard password sign-in.
+  - `SECOND_STEP` — requires a valid local or Active Directory password first, then verifies a one-time code sent to the user's unique registered mobile number.
+  - `ONLY` — passwordless mobile-number sign-in (blocked for Active Directory-only accounts `loginType=2`, and requires a unique mobile number).
+- **Independent admin toggle for mobile-only sign-in:** `otpMobileLoginEnabled` in `/admin/settings` defaults to **`false`** (fail-closed). When disabled, the mobile-login tab is omitted from `/login` and direct requests to `/login/otp/request`, `/login/otp/verify`, and `/login/otp/resend` for mobile-only flows are rejected server-side.
+- **Challenge security:** Codes are stored as HMAC hashes in `otp_challenges` with expiry, resend cooldown, max-attempt lockout, and session ID rotation upon successful sign-in.
+
+## Isolated Public Unauthenticated Chatbots
+
+Public unauthenticated chatbots allow publishing selected assistants at `/public/chat/{slug}` without requiring user sign-in, under strict defense-in-depth controls:
+
+- **Deployment-level fail-closed kill switch:** Controlled by `PUBLIC_CHAT_ENABLED` (`app.public-chat.enabled`, default **`false`**). When `false`, every `/public/chat/**` and `/api/public/chat/**` route returns `404` and administrators cannot enable public chatbots from the UI.
+- **Strict RAG isolation:** Public chatbots execute RAG searches exclusively over documents explicitly assigned to that chatbot (`SCOPED`). Global/shared internal documents (`GLOBAL`) and documents belonging to other chatbots are never visible to public sessions.
+- **Abuse & cost controls:** Configurable per-bot and combined global daily token budgets (`/admin/settings` and `/admin/chatbots`), non-resettable per-session token caps (clearing chat history does not reset session spend), per-IP hourly request rate limits, and a dedicated public concurrency cap.
+
 ## Security Notes
 
 - Change the default admin password immediately after first login. Every user with a local password can change it at `/account/password`, from the account menu. The entry is hidden for Active Directory only accounts. The new password needs at least 8 characters, other sessions of the account end, and wrong current passwords count towards the sign-in lockout
@@ -1560,8 +1681,8 @@ How authentication works when Active Directory is enabled:
 - Per-chatbot upstream LLM API keys are stored in the database so the application can authenticate outbound LLM calls — use restricted database credentials or a secrets manager in production
 - Give the report database account `SELECT` on approved views only. See [Database reports](#database-reports)
 - Every request reads the account again (`CurrentAccessFilter`). A disabled or deleted account, a new password and a changed sign-in method end the session with the next request, and changed groups apply without a new sign-in. An answer that is already being written is still finished
-- CSRF protection is enabled for all form submissions
-- `/api/**` endpoints disable CSRF (`/api/chat/**` requires an authenticated user session; `/api/v1/external/**` requires a valid `pck_...` API key and returns `401` JSON when missing or invalid)
+- **CSRF protection:** Enforced on all browser forms **and** all authenticated `/api/chat/**` routes (frontend scripts include the CSRF token header automatically). Only stateless API-key endpoints (`/api/v1/external/**`) and unauthenticated public chatbot endpoints (`/api/public/chat/**`) are exempt from CSRF
+- **Security headers & session cookies:** Every response sets strict `Content-Security-Policy`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `X-Frame-Options: DENY`. Session cookies use `HttpOnly`, `SameSite=Lax`, cookie-only tracking, and optional `SESSION_COOKIE_SECURE=true` behind HTTPS. Stack traces and internal error details are suppressed from HTTP error responses
 
 ## License
 

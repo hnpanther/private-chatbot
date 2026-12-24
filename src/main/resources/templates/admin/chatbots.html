@@ -111,6 +111,14 @@
                                     <span th:unless="${b.thinkingEnabled}" class="pcb-badge pcb-badge-neutral" title="پاسخ مستقیم (/no_think)">
                                         پاسخ سریع
                                     </span>
+                                    <a th:if="${publicChatFeatureAllowed and b.publicAccess and b.publicSlug != null and !b.publicSlug.isBlank()}"
+                                       th:href="@{/public/chat/{slug}(slug=${b.publicSlug})}"
+                                       target="_blank" rel="noopener noreferrer"
+                                       class="pcb-badge pcb-badge-warning"
+                                       title="باز کردن صفحه عمومی چت‌بات در تب جدید">
+                                        <i class="bi bi-globe2"></i>
+                                        <span class="mono" dir="ltr" th:text="'/public/chat/' + ${b.publicSlug}"></span>
+                                    </a>
                                 </div>
                             </td>
                             <td>
@@ -147,6 +155,12 @@
                                             th:data-llmtopp="${b.llmTopP}"
                                             th:data-llmfreqpenalty="${b.llmFrequencyPenalty}"
                                             th:data-llmprespenalty="${b.llmPresencePenalty}"
+                                            th:data-publicaccess="${b.publicAccess}"
+                                            th:data-publicslug="${b.publicSlug ?: ''}"
+                                            th:data-publicshowsources="${b.publicShowSources}"
+                                            th:data-publicsessionlimit="${b.publicSessionTokenLimit ?: ''}"
+                                            th:data-publicdailylimit="${b.publicDailyTokenLimit ?: ''}"
+                                            th:data-publicmaxchars="${b.publicMaxMessageChars ?: ''}"
                                             th:data-active="${b.active}"
                                             th:data-restricted="${restrictedSettingsBotIds != null and restrictedSettingsBotIds.contains(b.id)}"
                                             data-click="editBot">
@@ -367,6 +381,58 @@
                         <input type="hidden" name="_active" value="on">
                         <span style="font-size:0.85rem;">چت‌بات فعال و قابل استفاده برای کاربران واحد باشد</span>
                     </label>
+                </div>
+
+                <!-- Isolated Public Access Configuration (ROLE_ADMIN only, and only when app.public-chat.enabled=true) -->
+                <div th:if="${publicChatFeatureAllowed}" id="publicAccessGroup" style="margin-top:0.9rem;padding:0.9rem 0.95rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);">
+                    <div style="font-size:0.8rem;font-weight:700;color:var(--text-primary);margin-bottom:0.45rem;">
+                        <i class="bi bi-globe2" style="color:var(--brand);"></i>
+                        <span>دسترسی عمومی بدون احراز هویت (ایزوله‌شده)</span>
+                    </div>
+                    <label class="pcb-switch-row" for="botPublicAccess">
+                        <input type="checkbox" name="publicAccess" value="true" id="botPublicAccess" data-change="togglePublicFields">
+                        <input type="hidden" name="_publicAccess" value="on">
+                        <span style="font-size:0.84rem;">انتشار این چت‌بات به‌صورت عمومی در آدرس مستقل <code>/public/chat/{slug}</code></span>
+                    </label>
+                    <div id="publicAccessFields" style="display:none;margin-top:0.7rem;">
+                        <div class="pcb-alert pcb-alert-warning" style="margin-bottom:0.75rem;font-size:0.78rem;">
+                            <div class="pcb-alert-content">
+                                <i class="bi bi-shield-lock"></i>
+                                <span>ایزوله‌سازی امنیتی: چت‌بات عمومی <strong>فقط</strong> به اسناد اختصاص‌یافته به همین چت‌بات (<code>SCOPED</code>) دسترسی دارد و هرگز اسناد <code>GLOBAL</code> سازمان، گزارش‌های دیتابیس یا پیوست فایل را نمی‌بیند.</span>
+                            </div>
+                        </div>
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="botPublicSlug">شناسه آدرس عمومی (Slug) *</label>
+                            <input type="text" class="pcb-input mono" dir="ltr" name="publicSlug" id="botPublicSlug"
+                                   placeholder="support-faq (فقط حروف کوچک انگلیسی، عدد و -)">
+                            <span class="pcb-hint">آدرس عمومی: <code dir="ltr">/public/chat/&lt;slug&gt;</code></span>
+                        </div>
+                        <div class="form-grid-2">
+                            <div class="pcb-field">
+                                <label class="pcb-label" for="botPublicSessionLimit">سقف توکن هر نشست (اختیاری)</label>
+                                <input type="number" min="0" step="500" class="pcb-input mono" dir="ltr"
+                                       name="publicSessionTokenLimit" id="botPublicSessionLimit"
+                                       placeholder="خالی = پیروی از تنظیمات سراسری">
+                            </div>
+                            <div class="pcb-field">
+                                <label class="pcb-label" for="botPublicDailyLimit">سقف توکن روزانه این چت‌بات (اختیاری)</label>
+                                <input type="number" min="0" step="1000" class="pcb-input mono" dir="ltr"
+                                       name="publicDailyTokenLimit" id="botPublicDailyLimit"
+                                       placeholder="خالی = پیروی از تنظیمات سراسری">
+                            </div>
+                        </div>
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="botPublicMaxChars">حداکثر طول هر پیام کاربر (کاراکتر، اختیاری)</label>
+                            <input type="number" min="100" max="20000" step="100" class="pcb-input mono" dir="ltr"
+                                   name="publicMaxMessageChars" id="botPublicMaxChars"
+                                   placeholder="خالی = پیروی از تنظیمات سراسری">
+                        </div>
+                        <label class="pcb-switch-row" for="botPublicShowSources">
+                            <input type="checkbox" name="publicShowSources" value="true" id="botPublicShowSources">
+                            <input type="hidden" name="_publicShowSources" value="on">
+                            <span style="font-size:0.83rem;">نمایش نام اسناد منبع (اختصاص‌یافته به همین بات) زیر پاسخ</span>
+                        </label>
+                    </div>
                 </div>
             </div>
             <div class="pcb-dialog-footer">

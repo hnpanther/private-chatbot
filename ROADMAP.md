@@ -24,6 +24,7 @@
 | **Phase 14** | One-Time Password Sign-In | **Delivered** | Choose local password, Active Directory, one-time code (`SECOND_STEP` or `ONLY`) or a combination per user, with HMAC-SHA256 signed codes delivered by an organization-owned webhook |
 | **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Planned** | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
 | **Phase 16** | Test Questions per Chatbot: Measuring Answer Quality | **Planned** | Keep real questions with the correct source and facts for each chatbot, run them from the admin panel and compare the results before and after a change |
+| **Phase 17** | Isolated Public (Unauthenticated) Chatbots | **Delivered** | Publish selected chatbots at `/public/chat/{slug}` with strict `SCOPED`-only RAG isolation, master kill switch, per-session token cap, per-bot & combined daily token caps, per-IP hourly rate limits, and dedicated concurrency cap |
 
 ---
 

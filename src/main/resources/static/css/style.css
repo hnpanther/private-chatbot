@@ -459,6 +459,27 @@ button, input, select, textarea {
     outline: none;
 }
 
+/* Keep input/textarea placeholder hints right-aligned and rendered in the Persian UI font,
+ * even on dir="ltr" or .mono numeric/URL/code fields. Once the user types, :placeholder-shown
+ * no longer matches and dir="ltr" inputs resume normal LTR entry.
+ * Exclude #otpCodeInput (centered 6-digit code) and #reportSql (multi-line SQL editor). */
+.pcb-input:not(#otpCodeInput):placeholder-shown,
+.pcb-textarea:not(#reportSql):placeholder-shown {
+    direction: rtl;
+    text-align: right;
+}
+
+.pcb-input:not(#otpCodeInput)::placeholder,
+.pcb-textarea:not(#reportSql)::placeholder,
+input:not(#otpCodeInput)::placeholder,
+textarea:not(#reportSql)::placeholder {
+    direction: rtl;
+    text-align: right;
+    font-family: 'Vazirmatn', 'Segoe UI', Tahoma, system-ui, -apple-system, sans-serif;
+    color: var(--text-muted);
+    opacity: 0.78;
+}
+
 .pcb-input:focus,
 .pcb-select:focus,
 .pcb-textarea:focus {
@@ -469,6 +490,23 @@ button, input, select, textarea {
 .pcb-input-group {
     display: flex;
     align-items: stretch;
+    border-radius: var(--radius-md);
+    transition: box-shadow 0.15s ease;
+}
+
+.pcb-input-group:focus-within {
+    box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.pcb-input-group:focus-within > .pcb-input,
+.pcb-input-group:focus-within > .pcb-input-addon {
+    border-color: var(--brand);
+}
+
+.pcb-input-group > .pcb-input:focus,
+.pcb-input-group > .pcb-input:focus-visible {
+    box-shadow: none;
+    outline: none;
 }
 
 .pcb-input-addon {
@@ -2018,12 +2056,13 @@ body.workspace-body { height: 100dvh; }
 /* The surrounding composer already provides the keyboard focus indicator. */
 .composer-input:focus-visible { outline: none; }
 @media (max-width: 960px) {
-    .admin-sidebar-card { position: static; display: flex; overflow-x: auto; gap: .3rem; }
+    .admin-sidebar-card { position: static; display: flex; flex-wrap: wrap; overflow-x: visible; gap: .35rem; }
     .admin-sidebar-heading { display: none; }
-    .admin-nav-item { flex: 0 0 auto; margin: 0; }
+    .admin-nav-item { flex: 0 0 auto; margin: 0; padding: 0.45rem 0.65rem; font-size: 0.83rem; }
     .admin-nav-item.active { box-shadow: inset 0 -2px var(--brand); }
 }
 @media (max-width: 520px) {
+    .admin-sidebar-card { flex-wrap: nowrap; overflow-x: auto; }
     .topbar { padding-inline: .6rem; gap: .4rem; }
     .brand-title-sub { display: none; }
     .brand-title-main { font-size: .82rem; }
@@ -2073,6 +2112,7 @@ body.workspace-body { height: 100dvh; }
     .session-actions button { min-width: 2.5rem; min-height: 2.5rem; }
     .thinking-pill-toggle, #retrievalMode { min-height: 2.6rem; }
     .pcb-table input[type="checkbox"], .pcb-dialog input[type="checkbox"] { width: 1.2rem; height: 1.2rem; flex-shrink: 0; }
+    .pcb-dialog .pcb-switch-row input[type="checkbox"] { width: 38px; height: 21px; }
 }
 @media (max-width: 700px) {
     /* iOS zooms into any field with a font smaller than 16px. */

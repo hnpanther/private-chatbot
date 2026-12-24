@@ -93,7 +93,7 @@ class FeedbackControllerTest {
         assertThat(feedback.count()).isEqualTo(1);
         assertThat(feedback.findByMessageId(reply.getId()).orElseThrow().getReason()).isNull();
 
-        mvc.perform(delete(path(reply.getId())).with(as(owner))).andExpect(status().isOk());
+        mvc.perform(delete(path(reply.getId())).with(as(owner)).with(csrf())).andExpect(status().isOk());
         assertThat(feedback.count()).isZero();
     }
 
@@ -110,7 +110,7 @@ class FeedbackControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(not(containsString("id=\"feedbackDialog\""))));
         rate(owner, reply.getId(), "{\"helpful\":true}", 403);
-        mvc.perform(delete(path(reply.getId())).with(as(owner))).andExpect(status().isForbidden());
+        mvc.perform(delete(path(reply.getId())).with(as(owner)).with(csrf())).andExpect(status().isForbidden());
         assertThat(feedback.count()).isZero();
     }
 
@@ -176,7 +176,7 @@ class FeedbackControllerTest {
     }
 
     private void rate(User who, Long messageId, String body, int expected) throws Exception {
-        mvc.perform(put(path(messageId)).contentType(MediaType.APPLICATION_JSON).content(body).with(as(who)))
+        mvc.perform(put(path(messageId)).contentType(MediaType.APPLICATION_JSON).content(body).with(as(who)).with(csrf()))
                 .andExpect(status().is(expected));
     }
 
