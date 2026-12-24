@@ -458,6 +458,15 @@ Regulated documents point to each other: a procedure names a work instruction, w
 
 A full entity graph built by a language model (GraphRAG) is out of scope. It costs one or more model calls per passage, must be rebuilt when documents change, and can store relations that the text does not state.
 
+### 11.6. Persian OCR Model Selection (optional)
+Start this step only when scanned documents are a real share of the knowledge base, or when users report wrong answers from scans. Word, Excel and PDF files with a text layer do not use OCR and do not benefit. The `file-management` project already has this feature in `deploy/tika` and can serve as the template.
+
+- **Selection:** `TIKA_FAS_MODEL` in `deploy/docker/tools/tika/.env` chooses the Persian Tesseract model of `tika-ocr`: `standard` (default, already in the image), `best` (from `tessdata_best`, about 3.3 MB), or a directory of `tessdata/` with another model. This replaces the commented volume line in `docker-compose.yml`. The application, the database and the image do not change.
+- **Checks before the start:** With a broken model file, Tika starts normally and reads Persian as unusable text, which would then be indexed. A start script therefore compares the file with a pinned SHA-256 and loads it with Tesseract. If a check fails, `tika-ocr` does not start and its log names the reason. The health check also notices a file that was replaced later.
+- **Compare first:** The results of `file-management` are mixed. On its real scans, `best` read 3 to 4 percentage points more words correctly and took about 30% longer. On one synthetic page, `standard` was better, with 133 against 126 of 144 words, and `best` misread two numbers. Compare both models on about ten real scans, and count wrong amounts, dates and document numbers separately from wrong words.
+- **After a change:** Only newly processed files use the new model. Re-index the scanned documents from `/admin/documents`. On an air-gapped server, transfer the model file separately.
+- **Acceptance gate:** `standard` stays the default and gives the same results as today. A missing, broken or unknown model stops the start with a clear log message. Both models run with the read-only container and without network access.
+
 ---
 
 ## Phase 12 — Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities)
