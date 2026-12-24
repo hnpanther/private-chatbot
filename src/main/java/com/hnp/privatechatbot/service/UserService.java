@@ -3,14 +3,18 @@ package com.hnp.privatechatbot.service;
 import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.dto.UserCreateRequest;
 import com.hnp.privatechatbot.entity.Department;
+import com.hnp.privatechatbot.entity.OtpMode;
 import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.repository.DepartmentRepository;
+import com.hnp.privatechatbot.repository.OtpChallengeRepository;
 import com.hnp.privatechatbot.repository.RoleRepository;
 import com.hnp.privatechatbot.repository.UserRepository;
 import com.hnp.privatechatbot.security.UserPrincipal;
+import com.hnp.privatechatbot.util.OtpCryptoUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -53,6 +57,9 @@ public class UserService implements UserDetailsService {
     private final RoleRepository roleRepository;
     private final DepartmentRepository departmentRepository;
     private final PasswordEncoder passwordEncoder;
+
+    @Autowired(required = false)
+    private OtpChallengeRepository otpChallengeRepository;
 
     private ChatbotDelegationService chatbotDelegationService;
 
@@ -159,8 +166,12 @@ public class UserService implements UserDetailsService {
     @Transactional
     public User createUser(UserCreateRequest req) {
         int loginType = normalizeLoginType(req.getLoginType());
-        log.info("Creating user: username={}, fullName={}, loginType={}",
-                req.getUsername(), req.getFullName(), loginType);
+        OtpMode otpMode = normalizeOtpMode(req.getOtpMode(), loginType);
+        String normalizedMobile = OtpCryptoUtil.normalizeMobile(req.getMobile());
+        validateMobileForOtp(normalizedMobile, otpMode, null);
+
+        log.info("Creating user: username={}, fullName={}, loginType={}, otpMode={}",
+                req.getUsername(), req.getFullName(), loginType, otpMode);
 
         if (userRepository.existsByUsername(req.getUsername())
                 || userRepository.existsByUsernameIgnoreCase(req.getUsername())) {
@@ -170,7 +181,7 @@ public class UserService implements UserDetailsService {
 
         String rawPassword = req.getPassword();
         if (rawPassword == null || rawPassword.isBlank()) {
-            if (loginType != User.LOGIN_TYPE_AD_ONLY) {
+            if (loginType != User.LOGIN_TYPE_AD_ONLY && otpMode != OtpMode.ONLY) {
                 throw new IllegalArgumentException("Password is required for local authentication accounts");
             }
             rawPassword = generateRandomPlaceholderSecret();
@@ -181,7 +192,9 @@ public class UserService implements UserDetailsService {
         user.setPassword(passwordEncoder.encode(rawPassword));
         user.setFullName(req.getFullName());
         user.setEmail(req.getEmail());
+        user.setMobile(normalizedMobile);
         user.setLoginType(loginType);
+        user.setOtpMode(otpMode);
         user.setDailyTokenLimit(normalizeTokenLimit(req.getDailyTokenLimit()));
         user.setMonthlyTokenLimit(normalizeTokenLimit(req.getMonthlyTokenLimit()));
 
@@ -216,13 +229,32 @@ public class UserService implements UserDetailsService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
 
+        String previousMobile = user.getMobile();
+        String previousEmail = user.getEmail();
+
         user.setFullName(req.getFullName());
         user.setEmail(req.getEmail());
         user.setDailyTokenLimit(normalizeTokenLimit(req.getDailyTokenLimit()));
         user.setMonthlyTokenLimit(normalizeTokenLimit(req.getMonthlyTokenLimit()));
 
-        if (req.getLoginType() != null) {
-            user.setLoginType(normalizeLoginType(req.getLoginType()));
+        int effectiveLoginType = req.getLoginType() != null
+                ? normalizeLoginType(req.getLoginType())
+                : user.getLoginType();
+        user.setLoginType(effectiveLoginType);
+
+        OtpMode effectiveOtpMode = req.getOtpMode() != null
+                ? normalizeOtpMode(req.getOtpMode(), effectiveLoginType)
+                : normalizeOtpMode(user.getOtpMode(), effectiveLoginType);
+        String normalizedMobile = OtpCryptoUtil.normalizeMobile(req.getMobile());
+        validateMobileForOtp(normalizedMobile, effectiveOtpMode, user.getId());
+        user.setMobile(normalizedMobile);
+        user.setOtpMode(effectiveOtpMode);
+
+        // Changing a user's OTP contact cancels any outstanding verification codes immediately.
+        if (otpChallengeRepository != null
+                && (!java.util.Objects.equals(previousMobile, normalizedMobile)
+                || !java.util.Objects.equals(previousEmail, req.getEmail()))) {
+            otpChallengeRepository.cancelActiveByUserId(user.getId());
         }
 
         if (req.getPassword() != null && !req.getPassword().isBlank()) {
@@ -367,6 +399,28 @@ public class UserService implements UserDetailsService {
             throw new IllegalArgumentException("Invalid loginType: " + candidate);
         }
         return candidate;
+    }
+
+    private static OtpMode normalizeOtpMode(OtpMode mode, int loginType) {
+        OtpMode resolved = mode == null ? OtpMode.NONE : mode;
+        if (loginType == User.LOGIN_TYPE_AD_ONLY && resolved == OtpMode.ONLY) {
+            throw new IllegalArgumentException("ورود فقط با شماره همراه برای حساب‌های فقط Active Directory مجاز نیست");
+        }
+        return resolved;
+    }
+
+    private void validateMobileForOtp(String normalizedMobile, OtpMode otpMode, Long currentUserId) {
+        if (otpMode != OtpMode.NONE && (normalizedMobile == null || normalizedMobile.isBlank())) {
+            throw new IllegalArgumentException("برای فعال‌سازی ورود با کد یک‌بارمصرف (OTP)، ثبت شماره تلفن همراه الزامی است");
+        }
+        if (normalizedMobile != null && !normalizedMobile.isBlank()) {
+            List<User> existing = userRepository.findByMobile(normalizedMobile);
+            boolean conflict = existing.stream()
+                    .anyMatch(other -> currentUserId == null || !other.getId().equals(currentUserId));
+            if (conflict) {
+                throw new IllegalArgumentException("این شماره تلفن همراه قبلاً برای کاربر دیگری ثبت شده است");
+            }
+        }
     }
 
     private Long normalizeTokenLimit(Long raw) {

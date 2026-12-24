@@ -5,6 +5,8 @@ import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.hnp.privatechatbot.dto.ReplyBlock;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatMessage;
@@ -351,6 +353,9 @@ public final class RichReply {
         if (kind.isEmpty()) return;
         try {
             JsonNode data = JSON.readTree(payload);
+            if ("chart".equals(kind)) {
+                data = normalizeChart(data);
+            }
             if (data.isObject() && (!data.has("title") || label(data.get("title")))
                     && ("chart".equals(kind) ? validChart(data) : validTable(data))) {
                 // Use plain maps for interoperability across the two Jackson generations.
@@ -381,7 +386,7 @@ public final class RichReply {
         if (!"json".equals(fence)) return "";
         try {
             JsonNode data = JSON.readTree(payload);
-            if (bot.isChartsEnabled() && validChart(data)) return "chart";
+            if (bot.isChartsEnabled() && validChart(normalizeChart(data))) return "chart";
             if (bot.isTablesEnabled() && validTable(data)) return "table";
         } catch (java.io.IOException ignored) {
             // Malformed JSON inside a json fence remains a code block.
@@ -407,6 +412,73 @@ public final class RichReply {
 
     private static boolean array(JsonNode value, int max) {
         return value.isArray() && !value.isEmpty() && value.size() <= max;
+    }
+
+    /**
+     * Converts labeled point series (such as {@code ["Mehr", 120]} or {@code {"name":"Mehr","value":120}})
+     * into the canonical {@code categories} + plain numeric {@code data} shape when {@code categories} is omitted.
+     *
+     * <p>Ambiguous payloads (unlabeled numbers, unexpected keys, or mismatched category lists across series)
+     * are returned unchanged so {@link #validChart(JsonNode)} refuses them.
+     */
+    static JsonNode normalizeChart(JsonNode data) {
+        if (data == null || !data.isObject()) return data;
+        JsonNode existingCategories = data.get("categories");
+        if (existingCategories != null && (!existingCategories.isArray() || !existingCategories.isEmpty())) {
+            return data;
+        }
+        JsonNode series = data.get("series");
+        if (series == null || !series.isArray() || series.isEmpty() || series.size() > 8) {
+            return data;
+        }
+        List<String> sharedCategories = null;
+        ArrayNode normalizedSeries = JSON.createArrayNode();
+        for (JsonNode item : series) {
+            if (!item.isObject() || !fields(item, "name", "type", "data")) return data;
+            JsonNode points = item.get("data");
+            if (points == null || !points.isArray() || points.isEmpty() || points.size() > MAX_POINTS) {
+                return data;
+            }
+            List<String> itemLabels = new ArrayList<>(points.size());
+            ArrayNode numericData = JSON.createArrayNode();
+            for (JsonNode point : points) {
+                JsonNode labelNode;
+                JsonNode valueNode;
+                if (point.isArray() && point.size() == 2) {
+                    labelNode = point.get(0);
+                    valueNode = point.get(1);
+                } else if (point.isObject() && fields(point, "name", "label", "value")
+                        && point.has("value")
+                        && (point.has("name") ^ point.has("label"))) {
+                    labelNode = point.has("name") ? point.get("name") : point.get("label");
+                    valueNode = point.get("value");
+                } else {
+                    return data;
+                }
+                if (!label(labelNode) || valueNode == null || !valueNode.isNumber()
+                        || !Double.isFinite(valueNode.doubleValue())) {
+                    return data;
+                }
+                itemLabels.add(labelNode.asText());
+                numericData.add(valueNode);
+            }
+            if (sharedCategories == null) {
+                sharedCategories = itemLabels;
+            } else if (!sharedCategories.equals(itemLabels)) {
+                // Mismatched labels across series are ambiguous; refuse normalization.
+                return data;
+            }
+            ObjectNode copyItem = ((ObjectNode) item).deepCopy();
+            copyItem.set("data", numericData);
+            normalizedSeries.add(copyItem);
+        }
+        if (sharedCategories == null || sharedCategories.isEmpty()) return data;
+        ObjectNode normalized = ((ObjectNode) data).deepCopy();
+        ArrayNode categoriesNode = JSON.createArrayNode();
+        sharedCategories.forEach(categoriesNode::add);
+        normalized.set("categories", categoriesNode);
+        normalized.set("series", normalizedSeries);
+        return normalized;
     }
 
     /** Constrain the chart to rectangular finite series. Mixed charts select bar or line per series. */
@@ -463,12 +535,19 @@ public final class RichReply {
         String request = prompt.toLowerCase(Locale.ROOT);
         if (!VISUAL_REQUEST.matcher(request).find()) return "";
         List<String> formats = new ArrayList<>();
-        if (bot.isChartsEnabled()) formats.add("""
+        if (bot.isChartsEnabled()) {
+            String pieExample = PIE_REQUEST.matcher(request).find()
+                    ? "\nPie example (categories is required): ```chart\n"
+                      + "{\"title\":\"Share\",\"chartType\":\"pie\",\"categories\":[\"A\",\"B\"],\"series\":[{\"name\":\"Share\",\"data\":[60,40]}]}\n"
+                      + "```"
+                    : "";
+            formats.add("""
                 ```chart
                 {"title":"Sales","chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
                 ```
                 Same-line form: chart: {"title":"Sales","chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
-                Types: bar, line, pie (one series), radar (3+ categories), mixed (add type bar or line per series). Optional unit.""");
+                Required: categories (string array) and numeric series[].data with the same length. Types: bar, line, pie (one series), radar (3+ categories), mixed (add type bar or line per series). Optional unit.""" + pieExample);
+        }
         if (bot.isTablesEnabled()) formats.add("""
                 ```table
                 {"title":"Sales","columns":["Month","Sales"],"rows":[["A",1],["B",2]]}
@@ -492,4 +571,6 @@ public final class RichReply {
 
     private static final Pattern VISUAL_REQUEST = Pattern.compile(
             "نمودار|چارت|جدول|دیاگرام|فلوچارت|گراف|گانت|نقشه|ترسیم|بکش|رسم|تصویری|chart|plot|table|diagram|graph|mermaid|gantt|mindmap");
+    private static final Pattern PIE_REQUEST = Pattern.compile(
+            "دایره|پای|سهم|درصد|pie|donut|doughnut");
 }

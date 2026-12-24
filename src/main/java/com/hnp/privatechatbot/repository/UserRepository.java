@@ -23,6 +23,9 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     /** Case-insensitive duplicate check so 'Ali' and 'ali' cannot coexist as separate accounts. */
     boolean existsByUsernameIgnoreCase(String username);
 
+    /** Finds all accounts matching a normalized mobile number (used to enforce unambiguous mobile-OTP login). */
+    java.util.List<User> findByMobile(String mobile);
+
     /**
      * One page of the user list. The text is searched in the name, username, email, groups and departments.
      *

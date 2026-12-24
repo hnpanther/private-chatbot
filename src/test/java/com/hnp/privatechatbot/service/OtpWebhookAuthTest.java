@@ -1,0 +1,326 @@
+package com.hnp.privatechatbot.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hnp.privatechatbot.dto.UserCreateRequest;
+import com.hnp.privatechatbot.entity.OtpMode;
+import com.hnp.privatechatbot.entity.Role;
+import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.RoleRepository;
+import com.hnp.privatechatbot.repository.UserRepository;
+import com.hnp.privatechatbot.util.OtpCryptoUtil;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * End-to-end operational test suite for Phase 14 OTP Webhook Sign-In.
+ *
+ * <p>Starts a real loopback {@link HttpServer} simulating an organization-owned SMS/n8n webhook,
+ * verifies HMAC-SHA256 request signatures, and exercises both {@code SECOND_STEP} and {@code ONLY}
+ * sign-in flows, session isolation, session ID rotation, AD-only guards, and webhook outage refusal.
+ */
+@SpringBootTest
+class OtpWebhookAuthTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String WEBHOOK_SECRET = "test-webhook-signing-secret-2026";
+
+    @Autowired
+    private WebApplicationContext context;
+
+    private MockMvc mockMvc;
+
+    @Autowired
+    private AppSettingService appSettingService;
+
+    @Autowired
+    private UserService userService;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private RoleRepository roleRepository;
+
+    @Autowired
+    private OtpWebhookClient webhookClient;
+
+    private HttpServer webhookServer;
+    private String webhookUrl;
+    private final AtomicReference<String> lastBody = new AtomicReference<>();
+    private final AtomicReference<String> lastTimestamp = new AtomicReference<>();
+    private final AtomicReference<String> lastSignature = new AtomicReference<>();
+    private final AtomicInteger webhookStatus = new AtomicInteger(200);
+
+    @BeforeEach
+    void startWebhookServer() throws Exception {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(SecurityMockMvcConfigurers.springSecurity())
+                .build();
+        lastBody.set(null);
+        lastTimestamp.set(null);
+        lastSignature.set(null);
+        webhookStatus.set(200);
+
+        webhookServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        webhookServer.createContext("/otp", exchange -> {
+            byte[] bodyBytes = exchange.getRequestBody().readAllBytes();
+            lastBody.set(new String(bodyBytes, StandardCharsets.UTF_8));
+            lastTimestamp.set(exchange.getRequestHeaders().getFirst(OtpWebhookClient.HEADER_TIMESTAMP));
+            lastSignature.set(exchange.getRequestHeaders().getFirst(OtpWebhookClient.HEADER_SIGNATURE));
+            int code = webhookStatus.get();
+            exchange.sendResponseHeaders(code, -1);
+            exchange.close();
+        });
+        webhookServer.start();
+        webhookUrl = "http://127.0.0.1:" + webhookServer.getAddress().getPort() + "/otp";
+
+        appSettingService.updateOtpWebhookSettings(
+                true, webhookUrl, WEBHOOK_SECRET, false, 5, "127.0.0.1,localhost", "test");
+    }
+
+    @AfterEach
+    void stopWebhookServer() {
+        if (webhookServer != null) {
+            webhookServer.stop(0);
+        }
+        appSettingService.updateOtpWebhookSettings(false, "", "", true, 10, "localhost,127.0.0.1", "test");
+    }
+
+    @Test
+    void cryptoAndNormalizationHelpersWorkForPersianDigitsAndAesGcm() {
+        assertThat(OtpCryptoUtil.normalizeMobile("+98 912-345-6789")).isEqualTo("09123456789");
+        assertThat(OtpCryptoUtil.normalizeMobile("۰۹۱۲۳۴۵۶۷۸۹")).isEqualTo("09123456789");
+        assertThat(OtpCryptoUtil.normalizeOtpCode("۱۲۳ ۴۵۶")).isEqualTo("123456");
+        assertThat(OtpCryptoUtil.maskMobile("09123456789")).isEqualTo("0912***6789");
+
+        byte[] key = OtpCryptoUtil.deriveKey32("master-seed");
+        String enc = OtpCryptoUtil.encryptSecret(key, "super-secret-value");
+        assertThat(enc).startsWith("enc:v1:").doesNotContain("super-secret-value");
+        assertThat(OtpCryptoUtil.decryptSecret(key, enc)).isEqualTo("super-secret-value");
+
+        assertThatThrownBy(() -> webhookClient.validateTargetUri("http://untrusted.example.com/otp", "localhost"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void secondStepOtpEnforcesZeroAuthoritiesBeforeCodeAndRotatesSessionOnSuccess() throws Exception {
+        ensureUser("otp_second_user", "Pass1234!", "09121112233", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.SECOND_STEP);
+
+        // Step 1: Username + password succeeds, but redirects to /login/otp instead of /chat
+        MvcResult loginRes = mockMvc.perform(post("/login")
+                        .with(csrf())
+                        .param("username", "otp_second_user")
+                        .param("password", "Pass1234!"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login/otp"))
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) loginRes.getRequest().getSession(false);
+        assertThat(session).isNotNull();
+        String initialSessionId = session.getId();
+
+        // Step 2: Protected /chat MUST NOT open between password and OTP
+        mockMvc.perform(get("/chat").session(session))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login"));
+
+        // Step 3: Verify real webhook received signed JSON with 6-digit code
+        assertThat(lastBody.get()).isNotNull();
+        String expectedSig = "sha256=" + OtpCryptoUtil.hmacSha256Hex(
+                WEBHOOK_SECRET.getBytes(StandardCharsets.UTF_8),
+                lastTimestamp.get() + "." + lastBody.get());
+        assertThat(lastSignature.get()).isEqualTo(expectedSig);
+
+        JsonNode payload = JSON.readTree(lastBody.get());
+        assertThat(payload.path("purpose").asText()).isEqualTo("SECOND_STEP");
+        assertThat(payload.path("mobile").asText()).isEqualTo("09121112233");
+        String code = payload.path("code").asText();
+        assertThat(code).matches("\\d{6}");
+
+        // Step 4: Wrong code is rejected and stays on /login/otp
+        String wrongCode = "000000".equals(code) ? "111111" : "000000";
+        mockMvc.perform(post("/login/otp/verify")
+                        .session(session)
+                        .with(csrf())
+                        .param("code", wrongCode))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login/otp"));
+
+        // Step 5: Correct code (submitted with Persian digits!) completes sign-in and rotates session ID
+        String persianCode = toPersianDigits(code);
+        MvcResult verifyRes = mockMvc.perform(post("/login/otp/verify")
+                        .session(session)
+                        .with(csrf())
+                        .param("code", persianCode))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/chat"))
+                .andReturn();
+
+        MockHttpSession authedSession = (MockHttpSession) verifyRes.getRequest().getSession(false);
+        assertThat(authedSession.getId()).isNotEqualTo(initialSessionId);
+
+        // Step 6: Protected /chat now opens cleanly
+        mockMvc.perform(get("/chat").session(authedSession))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void mobileOnlyOtpSignsInWithoutPasswordAndHidesUnknownMobiles() throws Exception {
+        ensureUser("otp_mobile_user", null, "09124445566", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.ONLY);
+
+        // Unknown mobile still redirects to /login/otp without disclosing account existence
+        mockMvc.perform(post("/login/otp/request")
+                        .with(csrf())
+                        .param("mobile", "09998887766"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login/otp"));
+        assertThat(lastBody.get()).isNull();
+
+        // Registered mobile-only user receives webhook code and signs in without password
+        MvcResult reqRes = mockMvc.perform(post("/login/otp/request")
+                        .with(csrf())
+                        .param("mobile", "۰۹۱۲۴۴۴۵۵۶۶"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login/otp"))
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) reqRes.getRequest().getSession(false);
+        assertThat(lastBody.get()).isNotNull();
+        JsonNode payload = JSON.readTree(lastBody.get());
+        assertThat(payload.path("purpose").asText()).isEqualTo("MOBILE_ONLY");
+        String code = payload.path("code").asText();
+
+        MvcResult verifyRes = mockMvc.perform(post("/login/otp/verify")
+                        .session(session)
+                        .with(csrf())
+                        .param("code", code))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/chat"))
+                .andReturn();
+
+        mockMvc.perform(get("/chat").session((MockHttpSession) verifyRes.getRequest().getSession(false)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void webhookOutageRefusesSignInAndNeverSkipsOtp() throws Exception {
+        ensureUser("otp_outage_user", "Pass1234!", "09127778899", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.SECOND_STEP);
+        webhookStatus.set(503);
+
+        MvcResult res = mockMvc.perform(post("/login")
+                        .with(csrf())
+                        .param("username", "otp_outage_user")
+                        .param("password", "Pass1234!"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login?otpError=unavailable"))
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) res.getRequest().getSession(false);
+        mockMvc.perform(get("/chat").session(session))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login"));
+    }
+
+    @Test
+    void adOnlyUserCannotUseMobileOnlyOtpMode() {
+        UserCreateRequest req = new UserCreateRequest();
+        req.setUsername("ad_only_otp_reject");
+        req.setFullName("AD Only User");
+        req.setLoginType(User.LOGIN_TYPE_AD_ONLY);
+        req.setOtpMode(OtpMode.ONLY);
+        req.setMobile("09120001122");
+
+        assertThatThrownBy(() -> userService.createUser(req))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Active Directory");
+    }
+
+    @Test
+    void otpCannotBeEnabledWithoutMobileAndDuplicateMobilesAreRejected() {
+        // SECOND_STEP without mobile must fail
+        UserCreateRequest noMobileSecond = new UserCreateRequest();
+        noMobileSecond.setUsername("otp_no_mobile_second");
+        noMobileSecond.setPassword("Pass1234!");
+        noMobileSecond.setFullName("No Mobile");
+        noMobileSecond.setLoginType(User.LOGIN_TYPE_LOCAL_ONLY);
+        noMobileSecond.setOtpMode(OtpMode.SECOND_STEP);
+        assertThat(noMobileSecond.isMobilePresentWhenOtpEnabled()).isFalse();
+        assertThatThrownBy(() -> userService.createUser(noMobileSecond))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("شماره تلفن همراه");
+
+        // ONLY without mobile must fail
+        UserCreateRequest noMobileOnly = new UserCreateRequest();
+        noMobileOnly.setUsername("otp_no_mobile_only");
+        noMobileOnly.setFullName("No Mobile Only");
+        noMobileOnly.setLoginType(User.LOGIN_TYPE_LOCAL_ONLY);
+        noMobileOnly.setOtpMode(OtpMode.ONLY);
+        assertThat(noMobileOnly.isMobilePresentWhenOtpEnabled()).isFalse();
+        assertThatThrownBy(() -> userService.createUser(noMobileOnly))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("شماره تلفن همراه");
+
+        // Duplicate mobile (even formatted differently with +98 / Persian digits) must fail
+        ensureUser("otp_unique_owner", "Pass1234!", "09123334455", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.SECOND_STEP);
+        UserCreateRequest duplicate = new UserCreateRequest();
+        duplicate.setUsername("otp_duplicate_mobile");
+        duplicate.setPassword("Pass1234!");
+        duplicate.setFullName("Duplicate Mobile");
+        duplicate.setLoginType(User.LOGIN_TYPE_LOCAL_ONLY);
+        duplicate.setOtpMode(OtpMode.NONE);
+        duplicate.setMobile("+98 912-333-4455");
+        assertThatThrownBy(() -> userService.createUser(duplicate))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("قبلاً");
+    }
+
+    private void ensureUser(String username, String password, String mobile, int loginType, OtpMode otpMode) {
+        if (userRepository.existsByUsernameIgnoreCase(username)) {
+            return;
+        }
+        Role userRole = roleRepository.findByName("ROLE_USER").orElseThrow();
+        UserCreateRequest req = new UserCreateRequest();
+        req.setUsername(username);
+        req.setPassword(password);
+        req.setFullName(username);
+        req.setMobile(mobile);
+        req.setLoginType(loginType);
+        req.setOtpMode(otpMode);
+        req.setRoleIds(Set.of(userRole.getId()));
+        userService.createUser(req);
+    }
+
+    private static String toPersianDigits(String ascii) {
+        StringBuilder sb = new StringBuilder(ascii.length());
+        for (int i = 0; i < ascii.length(); i++) {
+            char c = ascii.charAt(i);
+            sb.append(c >= '0' && c <= '9' ? (char) ('\u06F0' + (c - '0')) : c);
+        }
+        return sb.toString();
+    }
+}

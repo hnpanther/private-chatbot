@@ -111,6 +111,81 @@
                 </div>
             </form>
         </div>
+
+        <!-- Phase 14: OTP Webhook Settings -->
+        <div class="pcb-card" style="max-width:680px;padding:1.4rem;margin-top:1rem;">
+            <h2 style="margin:0 0 0.4rem 0;font-size:1rem;font-weight:700;">
+                <i class="bi bi-shield-lock" style="color:var(--brand);"></i>
+                <span>وب‌هوک ورود با کد یک‌بارمصرف (OTP)</span>
+            </h2>
+            <p style="margin:0 0 1.1rem 0;font-size:0.82rem;color:var(--text-muted);">
+                ارسال کد ۶ رقمی به سرویس پیامک یا وب‌هوک داخلی سازمان (مثل n8n) با امضای <code dir="ltr">HMAC-SHA256</code>.
+                برای آدرس‌های <code dir="ltr">http://</code> داخلی، نام میزبان را در فهرست میزبان‌های مجاز وارد کنید.
+            </p>
+            <form th:action="@{/admin/settings/otp}" method="post">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+
+                <label class="chatbot-check-card" style="margin-bottom:0.9rem;">
+                    <input type="checkbox" name="otpEnabled" value="true" th:checked="${otp != null and otp.enabled}">
+                    <span>فعال‌سازی ورود با کد یک‌بارمصرف (OTP)</span>
+                </label>
+
+                <div class="pcb-field">
+                    <label class="pcb-label" for="otpUrl">آدرس وب‌هوک (POST JSON)</label>
+                    <input type="url" class="pcb-input mono" dir="ltr" id="otpUrl" name="otpUrl"
+                           placeholder="https://sms-gateway.company.local/webhook/otp"
+                           th:value="${otp != null ? otp.url : ''}">
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="otpSecret">کلید امضای وب‌هوک (HMAC-SHA256)</label>
+                        <input type="password" class="pcb-input mono" dir="ltr" id="otpSecret" name="otpSecret"
+                               autocomplete="new-password"
+                               th:placeholder="${otp != null and otp.hasSecret} ? 'ذخیره شده (خالی = بدون تغییر)' : 'کلید محرمانه امضا'">
+                        <span class="pcb-hint" th:if="${otp != null and otp.hasSecret}">کلید امضا به‌صورت رمزگذاری‌شده ذخیره شده است و دوباره نمایش داده نمی‌شود.</span>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="otpTimeoutSeconds">مهلت پاسخ (ثانیه)</label>
+                        <input type="number" min="2" max="30" class="pcb-input mono" dir="ltr"
+                               id="otpTimeoutSeconds" name="otpTimeoutSeconds"
+                               th:value="${otp != null ? otp.timeoutSeconds : 10}">
+                    </div>
+                </div>
+
+                <div class="pcb-field">
+                    <label class="pcb-label" for="otpAllowedHosts">میزبان‌های داخلی مجاز (با کاما جدا شود)</label>
+                    <input type="text" class="pcb-input mono" dir="ltr" id="otpAllowedHosts" name="otpAllowedHosts"
+                           placeholder="localhost,127.0.0.1,n8n.internal"
+                           th:value="${otp != null ? otp.allowedHosts : 'localhost,127.0.0.1'}">
+                </div>
+
+                <label class="chatbot-check-card" style="margin-top:0.4rem;" th:if="${otp != null and otp.hasSecret}">
+                    <input type="checkbox" name="clearOtpSecret" value="true">
+                    <span>حذف کلید امضای ذخیره‌شده</span>
+                </label>
+
+                <div style="margin-top:0.9rem;display:flex;justify-content:flex-end;">
+                    <button type="submit" class="pcb-btn pcb-btn-primary">
+                        <i class="bi bi-check2-circle"></i>
+                        <span>ذخیره تنظیمات OTP</span>
+                    </button>
+                </div>
+            </form>
+
+            <hr style="border:none;border-top:1px solid var(--border-default);margin:1.1rem 0;">
+            <form th:action="@{/admin/settings/otp/test}" method="post" style="display:flex;gap:0.5rem;align-items:flex-end;flex-wrap:wrap;">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <div class="pcb-field" style="flex:1;min-width:200px;margin:0;">
+                    <label class="pcb-label" for="testMobile">شماره همراه جهت تست وب‌هوک (اختیاری)</label>
+                    <input type="tel" class="pcb-input mono" dir="ltr" id="testMobile" name="testMobile" placeholder="09123456789">
+                </div>
+                <button type="submit" class="pcb-btn">
+                    <i class="bi bi-send-check"></i>
+                    <span>ارسال درخواست تست وب‌هوک</span>
+                </button>
+            </form>
+        </div>
     </main>
 </div>
 

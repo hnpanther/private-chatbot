@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.dto;
 
+import com.hnp.privatechatbot.entity.OtpMode;
 import com.hnp.privatechatbot.entity.User;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
@@ -36,11 +37,17 @@ public class UserCreateRequest {
 
     private String email;
 
+    /** Optional normalized mobile number for OTP delivery. */
+    private String mobile;
+
     /**
      * Allowed authentication backend:
      * 0 = either local or Active Directory (default), 1 = local only, 2 = Active Directory only.
      */
     private Integer loginType = User.LOGIN_TYPE_ANY;
+
+    /** Optional per-user OTP mode ({@code NONE}, {@code SECOND_STEP}, or {@code ONLY}). */
+    private OtpMode otpMode = OtpMode.NONE;
 
     /** IDs of {@link com.hnp.privatechatbot.entity.Role} records to assign. */
     private Set<Long> roleIds;
@@ -56,15 +63,33 @@ public class UserCreateRequest {
 
     /**
      * Enforces password presence and minimum length during user creation ({@code @Valid}).
-     * Active Directory-only accounts ({@code loginType == 2}) may omit a local password.
+     * Active Directory-only accounts ({@code loginType == 2}) or mobile-OTP-only accounts
+     * ({@code otpMode == ONLY}) may omit a local password.
      */
     @AssertTrue(message = "Password must be at least 6 characters for local authentication")
     public boolean isPasswordValidForLoginType() {
         int type = loginType != null ? loginType : User.LOGIN_TYPE_ANY;
-        if (type == User.LOGIN_TYPE_AD_ONLY && (password == null || password.isBlank())) {
+        if ((type == User.LOGIN_TYPE_AD_ONLY || otpMode == OtpMode.ONLY)
+                && (password == null || password.isBlank())) {
             return true;
         }
         return password != null && password.trim().length() >= 6;
+    }
+
+    /** Prevents assigning passwordless OTP-only mode to an Active Directory-only account. */
+    @AssertTrue(message = "OTP-only mode is not allowed for Active Directory-only accounts")
+    public boolean isOtpModeCompatibleWithLoginType() {
+        int type = loginType != null ? loginType : User.LOGIN_TYPE_ANY;
+        return !(type == User.LOGIN_TYPE_AD_ONLY && otpMode == OtpMode.ONLY);
+    }
+
+    /** Requires a mobile phone number whenever any OTP mode is enabled. */
+    @AssertTrue(message = "Mobile number is required when OTP is enabled")
+    public boolean isMobilePresentWhenOtpEnabled() {
+        if (otpMode == null || otpMode == OtpMode.NONE) {
+            return true;
+        }
+        return mobile != null && !mobile.isBlank();
     }
 
     /** Validates that {@code loginType} is one of the three supported values (0, 1, or 2). */

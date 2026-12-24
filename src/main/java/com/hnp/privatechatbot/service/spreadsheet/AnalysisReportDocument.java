@@ -1,15 +1,12 @@
 package com.hnp.privatechatbot.service.spreadsheet;
 
 import com.hnp.privatechatbot.dto.ReplyFile;
-import com.ibm.icu.text.ArabicShaping;
-import com.ibm.icu.text.ArabicShapingException;
-import com.ibm.icu.text.Bidi;
+import com.hnp.privatechatbot.util.PersianPdfSupport;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDFont;
-import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.poi.openxml4j.opc.TargetMode;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
@@ -22,7 +19,6 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,13 +29,11 @@ import java.util.List;
  */
 public final class AnalysisReportDocument {
 
-    private static final String FONT = "/static/fonts/vazirmatn/Vazirmatn-Regular.ttf";
-    private static final int MAX_PDF_PAGES = 40;
+    private static final int MAX_PDF_PAGES = PersianPdfSupport.MAX_PDF_PAGES;
     private static final int PDF_GROUPS = 20;
     private static final int CHART_BARS = 12;
-    private static final float MARGIN = 48f;
-    private static final float FONT_SIZE = 11f;
-    private static final float LEADING = 16f;
+    private static final float MARGIN = PersianPdfSupport.MARGIN;
+    private static final float FONT_SIZE = PersianPdfSupport.BODY_FONT_SIZE;
 
     /**
      * Test seam. When set, the PDF renderer fails before any page is written.
@@ -111,17 +105,61 @@ public final class AnalysisReportDocument {
             throw new IllegalStateException("PDF renderer failed");
         }
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            PDFont font = loadFont(document);
-            List<String> lines = narrative(view);
-            int perPage = (int) ((PDRectangle.A4.getHeight() - (MARGIN * 2) - 24) / LEADING);
-            int pages = Math.max(1, (lines.size() + perPage - 1) / perPage);
-            if (!view.groups().isEmpty()) {
-                pages++;
+            PDFont font = PersianPdfSupport.loadFont(document);
+            boolean fa = view.persian();
+            try (PersianPdfSupport.PdfCanvas canvas = new PersianPdfSupport.PdfCanvas(
+                    document, font, MAX_PDF_PAGES - (view.groups().isEmpty() ? 0 : 1), fa)) {
+                canvas.drawHeading(fa ? "خلاصه مدیریتی" : "Executive summary", 13.5f);
+                canvas.drawMarkdown(fa
+                        ? "این گزارش فقط از محاسبه ذخیره‌شده ساخته شده و فایل منبع دوباره خوانده نشده است."
+                        : "This report was built only from the stored calculation. The source file was not read again.");
+                canvas.drawMarkdown("eligible " + view.eligibleRows() + "\ntotal " + view.total());
+
+                canvas.drawHeading(fa ? "ارقام کلیدی" : "Key figures", 12f);
+                List<String> figureHeaders = List.of(fa ? "شاخص" : "Metric", fa ? "مقدار" : "Value");
+                List<List<String>> figureRows = new ArrayList<>();
+                List<String> labels = view.labels();
+                for (int i = 0; i < view.grand().size(); i++) {
+                    String label = i < labels.size() ? labels.get(i) : "value";
+                    figureRows.add(List.of(label, view.grand().get(i)));
+                }
+                if (!figureRows.isEmpty()) {
+                    canvas.drawTable(null, figureHeaders, figureRows, fa);
+                }
+
+                canvas.drawHeading(fa ? "جدول فشرده" : "Compact table", 12f);
+                int shown = Math.min(PDF_GROUPS, view.groups().size());
+                if (shown > 0) {
+                    List<String> groupHeaders = List.of(
+                            fa ? "گروه" : "Group",
+                            labels.isEmpty() ? (fa ? "مقدار" : "Value") : labels.get(0));
+                    List<List<String>> groupRows = new ArrayList<>(shown);
+                    for (int i = 0; i < shown; i++) {
+                        Group group = view.groups().get(i);
+                        groupRows.add(List.of(group.key(), group.values().isEmpty() ? "" : group.values().get(0)));
+                    }
+                    canvas.drawTable(null, groupHeaders, groupRows, fa);
+                }
+                if (view.groups().size() > shown || view.groupsTruncated()) {
+                    canvas.drawNote(fa ? "این جدول همه گروه‌ها نیست." : "This table is not every group.");
+                }
+
+                canvas.drawHeading(fa ? "منابع مجاز" : "Sources", 12f);
+                StringBuilder sources = new StringBuilder();
+                if (view.fileName() != null && !view.fileName().isBlank()) {
+                    sources.append(view.fileName()).append('\n');
+                }
+                sources.append("snapshot ").append(view.snapshotId()).append('\n');
+                sources.append("sha256 ").append(view.sha256());
+                if (view.priorId() != null && !view.priorId().isBlank()) {
+                    sources.append('\n').append("prior ").append(view.priorId());
+                }
+                canvas.drawMarkdown(sources.toString());
+
+                canvas.drawHeading(fa ? "تفسیر مدل" : "Model interpretation", 12f);
+                canvas.drawMarkdown((fa ? "تفسیر مدل در این گزارش نیست." : "No model interpretation is stored in this report.")
+                        + "\ninterpretation none");
             }
-            if (pages > MAX_PDF_PAGES) {
-                throw new IllegalStateException("PDF renderer failed");
-            }
-            drawLines(document, font, lines, perPage, view.persian());
             if (!view.groups().isEmpty()) {
                 drawChart(document, font, view);
             }
@@ -132,48 +170,9 @@ public final class AnalysisReportDocument {
                 throw new IllegalStateException("PDF renderer failed");
             }
             return new ReplyFile(bytes, "report-v" + view.version() + ".pdf", "application/pdf");
-        } catch (IOException ex) {
+        } catch (IOException | IllegalArgumentException ex) {
             throw new IllegalStateException("PDF renderer failed", ex);
         }
-    }
-
-    private static List<String> narrative(ReportView view) {
-        boolean fa = view.persian();
-        List<String> lines = new ArrayList<>();
-        lines.add(fa ? "خلاصه مدیریتی" : "Executive summary");
-        lines.add(fa
-                ? "این گزارش فقط از محاسبه ذخیره‌شده ساخته شده و فایل منبع دوباره خوانده نشده است."
-                : "This report was built only from the stored calculation. The source file was not read again.");
-        lines.add("eligible " + view.eligibleRows());
-        lines.add("total " + view.total());
-        lines.add(fa ? "ارقام کلیدی" : "Key figures");
-        List<String> labels = view.labels();
-        for (int i = 0; i < view.grand().size(); i++) {
-            String label = i < labels.size() ? labels.get(i) : "value";
-            lines.add(label);
-            lines.add(view.grand().get(i));
-        }
-        lines.add(fa ? "جدول فشرده" : "Compact table");
-        int shown = Math.min(PDF_GROUPS, view.groups().size());
-        for (int i = 0; i < shown; i++) {
-            Group group = view.groups().get(i);
-            lines.add(group.key());
-            lines.add(group.values().isEmpty() ? "" : group.values().get(0));
-        }
-        if (view.groups().size() > shown || view.groupsTruncated()) {
-            lines.add(fa ? "این جدول همه گروه‌ها نیست." : "This table is not every group.");
-        }
-        lines.add(fa ? "منابع مجاز" : "Sources");
-        lines.add(view.fileName() == null ? "" : view.fileName());
-        lines.add("snapshot " + view.snapshotId());
-        lines.add("sha256 " + view.sha256());
-        if (view.priorId() != null && !view.priorId().isBlank()) {
-            lines.add("prior " + view.priorId());
-        }
-        lines.add(fa ? "تفسیر مدل" : "Model interpretation");
-        lines.add(fa ? "تفسیر مدل در این گزارش نیست." : "No model interpretation is stored in this report.");
-        lines.add("interpretation none");
-        return lines;
     }
 
     private static void writeSummary(XSSFWorkbook workbook, ReportView view) {
@@ -330,57 +329,6 @@ public final class AnalysisReportDocument {
         row.createCell(2, CellType.STRING).setCellValue(check == null ? "" : check);
     }
 
-    private static PDFont loadFont(PDDocument document) throws IOException {
-        try (InputStream in = AnalysisReportDocument.class.getResourceAsStream(FONT)) {
-            if (in == null) {
-                throw new IllegalStateException("PDF renderer failed");
-            }
-            return PDType0Font.load(document, in, true);
-        }
-    }
-
-    private static void drawLines(PDDocument document, PDFont font, List<String> lines, int perPage, boolean persian)
-            throws IOException {
-        PDPageContentStream stream = null;
-        float y = 0;
-        int onPage = 0;
-        try {
-            for (String line : lines) {
-                if (stream == null || onPage >= perPage) {
-                    if (stream != null) {
-                        stream.close();
-                    }
-                    PDPage page = new PDPage(PDRectangle.A4);
-                    document.addPage(page);
-                    stream = new PDPageContentStream(document, page);
-                    y = PDRectangle.A4.getHeight() - MARGIN;
-                    onPage = 0;
-                }
-                String shown = printable(line);
-                if (!shown.isBlank()) {
-                    boolean rtl = persian && !ascii(shown);
-                    String visual = rtl ? visual(shown) : shown;
-                    float width = textWidth(font, visual);
-                    float x = rtl ? PDRectangle.A4.getWidth() - MARGIN - width : MARGIN;
-                    stream.beginText();
-                    stream.setFont(font, FONT_SIZE);
-                    stream.newLineAtOffset(Math.max(MARGIN, x), y);
-                    stream.showText(visual);
-                    stream.endText();
-                }
-                y -= LEADING;
-                onPage++;
-            }
-        } finally {
-            if (stream != null) {
-                stream.close();
-            }
-        }
-        if (document.getNumberOfPages() == 0) {
-            document.addPage(new PDPage(PDRectangle.A4));
-        }
-    }
-
     /** Bars for the first stored measure. The height is the value, not a model graphic. */
     private static void drawChart(PDDocument document, PDFont font, ReportView view) throws IOException {
         PDPage page = new PDPage(PDRectangle.A4);
@@ -394,10 +342,13 @@ public final class AnalysisReportDocument {
             }
         }
         try (PDPageContentStream stream = new PDPageContentStream(document, page)) {
+            String heading = view.persian()
+                    ? PersianPdfSupport.visualLine("نمودار گروه‌ها", true, font)
+                    : "Group chart";
             stream.beginText();
             stream.setFont(font, FONT_SIZE);
             stream.newLineAtOffset(MARGIN, PDRectangle.A4.getHeight() - MARGIN);
-            stream.showText(view.persian() ? visual("نمودار گروه‌ها") : "Group chart");
+            stream.showText(heading);
             stream.endText();
             float base = 120f;
             float gap = 36f;
@@ -410,7 +361,7 @@ public final class AnalysisReportDocument {
                 stream.beginText();
                 stream.setFont(font, 8);
                 stream.newLineAtOffset(x, base - 14);
-                stream.showText(printable(value.stripTrailingZeros().toPlainString()));
+                stream.showText(PersianPdfSupport.visualLine(value.stripTrailingZeros().toPlainString(), false, font));
                 stream.endText();
             }
         }
@@ -431,58 +382,15 @@ public final class AnalysisReportDocument {
         int pages = document.getNumberOfPages();
         for (int i = 0; i < pages; i++) {
             String label = (i + 1) + " / " + pages;
+            String shown = PersianPdfSupport.visualLine(label, false, font);
             try (PDPageContentStream footer = new PDPageContentStream(
                     document, document.getPage(i), PDPageContentStream.AppendMode.APPEND, true)) {
                 footer.beginText();
                 footer.setFont(font, 9);
-                footer.newLineAtOffset((PDRectangle.A4.getWidth() - textWidth(font, label) * 9f / FONT_SIZE) / 2f, 24);
-                footer.showText(label);
+                footer.newLineAtOffset((PDRectangle.A4.getWidth() - PersianPdfSupport.textWidth(font, shown, 9f)) / 2f, 22);
+                footer.showText(shown);
                 footer.endText();
             }
         }
-    }
-
-    private static boolean ascii(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            if (text.charAt(i) > 127) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String printable(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        StringBuilder out = new StringBuilder(value.length());
-        for (int i = 0; i < value.length(); ) {
-            int point = value.codePointAt(i);
-            if (point == '\t' || point == '\n' || point == '\r') {
-                out.append(' ');
-            } else if (point >= 32) {
-                out.appendCodePoint(point);
-            }
-            i += Character.charCount(point);
-        }
-        return out.toString();
-    }
-
-    private static String visual(String logical) {
-        String shaped;
-        try {
-            shaped = new ArabicShaping(ArabicShaping.LETTERS_SHAPE).shape(logical);
-        } catch (ArabicShapingException ex) {
-            shaped = logical;
-        }
-        Bidi bidi = new Bidi(shaped, Bidi.DIRECTION_RIGHT_TO_LEFT);
-        return bidi.writeReordered(Bidi.DO_MIRRORING);
-    }
-
-    private static float textWidth(PDFont font, String text) throws IOException {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        return font.getStringWidth(text) / 1000f * FONT_SIZE;
     }
 }

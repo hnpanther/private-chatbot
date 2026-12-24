@@ -477,6 +477,16 @@ public class ChatService {
      */
     @Transactional(readOnly = true)
     public ReplyFile exportReply(User user, Long messageId, String format, Integer blockIndex) {
+        return exportReply(user, messageId, format, blockIndex, java.util.Collections.emptyMap());
+    }
+
+    /**
+     * Exports a saved assistant reply as XLSX or Persian PDF. Embedded visual PNGs are accepted
+     * only when the caller holds {@link com.hnp.privatechatbot.entity.Permission#CHAT_DOWNLOAD_VISUAL}.
+     */
+    @Transactional(readOnly = true)
+    public ReplyFile exportReply(User user, Long messageId, String format, Integer blockIndex,
+                                 java.util.Map<Integer, byte[]> visualImages) {
         ChatMessage message = messageRepository.findOwnedByUser(messageId, user)
                 .orElseThrow(() -> new IllegalArgumentException("پاسخ پیدا نشد"));
         if (message.getRole() != ChatMessage.Role.ASSISTANT) {
@@ -490,7 +500,12 @@ public class ChatService {
             throw new IllegalStateException("Reply export is not available");
         }
         String blocks = RichReply.displayBlocks(message.getSession().getChatBot(), message);
-        return replyExportService.render(message.getId(), format, blockIndex, visible, blocks);
+        java.util.Map<Integer, byte[]> allowedImages =
+                (visualImages != null && !visualImages.isEmpty()
+                        && user.hasPermission(com.hnp.privatechatbot.entity.Permission.CHAT_DOWNLOAD_VISUAL))
+                        ? visualImages
+                        : java.util.Collections.emptyMap();
+        return replyExportService.render(message.getId(), format, blockIndex, visible, blocks, allowedImages);
     }
 
     /** Exports an entire conversation session into a clean, RTL-friendly Markdown transcript. */

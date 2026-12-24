@@ -56,12 +56,21 @@ public class User {
     @Column(length = 200)
     private String email;
 
+    /** Normalized mobile phone number used for OTP webhook delivery (e.g., {@code 09123456789}). */
+    @Column(length = 20)
+    private String mobile;
+
     /**
      * Restricts which authentication provider may accept this account:
      * 0 = either, 1 = local database only, 2 = Active Directory only.
      */
     @Column(name = "login_type", nullable = false, columnDefinition = "integer default 0")
     private int loginType = LOGIN_TYPE_ANY;
+
+    /** Per-user OTP mode: {@code NONE}, {@code SECOND_STEP}, or {@code ONLY}. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "otp_mode", nullable = false, length = 20, columnDefinition = "varchar(20) default 'NONE'")
+    private OtpMode otpMode = OtpMode.NONE;
 
     @Column(nullable = false)
     private boolean enabled = true;
@@ -100,6 +109,21 @@ public class User {
             inverseJoinColumns = @JoinColumn(name = "department_id")
     )
     private Set<Department> departments = new HashSet<>();
+
+    /**
+     * Resolves the effective OTP mode by combining the user's own setting with any group policy
+     * that requires a second step ({@link Role#isRequireOtpSecondStep()}). The stricter rule wins.
+     */
+    @Transient
+    public OtpMode getEffectiveOtpMode() {
+        OtpMode own = otpMode != null ? otpMode : OtpMode.NONE;
+        boolean groupRequiresSecondStep = roles != null
+                && roles.stream().anyMatch(Role::isRequireOtpSecondStep);
+        if (own == OtpMode.NONE && groupRequiresSecondStep) {
+            return OtpMode.SECOND_STEP;
+        }
+        return own;
+    }
 
     /** Returns true if the user holds the given Spring Security role name. */
     public boolean hasRole(String roleName) {

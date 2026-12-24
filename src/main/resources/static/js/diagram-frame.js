@@ -83,7 +83,7 @@
     }
 
     /** Rasterize the untransformed SVG inside the sandbox. Only a PNG leaves the frame. */
-    async function diagramPng(view, font) {
+    async function diagramPng(view, font, backgroundOverride) {
         const {width, height} = view.viewBox.baseVal;
         // Bound both the longest side and total memory for very tall diagrams.
         const scale = Math.min(2, 8192 / Math.max(width, height), Math.sqrt(16000000 / (width * height)));
@@ -111,7 +111,7 @@
         image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
         await image.decode();
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = document.body.style.backgroundColor;
+        ctx.fillStyle = backgroundOverride || document.body.style.backgroundColor || '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
         return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(), 'image/png'));
@@ -122,9 +122,11 @@
         const root = document.getElementById('root');
         const viewport = createViewport(root);
         let fontBytes;
+        let lastSource;
+        let isNight = false;
         window.addEventListener('message', async event => {
             if (event.source !== parent || !event.data) return;
-            const {command} = event.data;
+            const {command, captureId} = event.data;
             if (command === 'png') {
                 try {
                     const png = await exportPng(root.querySelector('svg'), fontBytes);
@@ -134,9 +136,36 @@
                 }
                 return;
             }
+            if (command === 'png-light') {
+                try {
+                    let targetSvg = root.querySelector('svg');
+                    let tempHolder = null;
+                    if (isNight && lastSource) {
+                        mermaid.initialize({startOnLoad:false, securityLevel:'strict', maxEdges:120,
+                            maxTextSize:8000, suppressErrorRendering:true, htmlLabels:false,
+                            theme:'default', fontFamily:'Vazirmatn, Tahoma',
+                            flowchart:{htmlLabels:false}, themeVariables:{fontFamily:'Vazirmatn'}});
+                        const {svg} = await mermaid.render('diagram-pdf-light', lastSource);
+                        tempHolder = document.createElement('div');
+                        tempHolder.style.position = 'fixed';
+                        tempHolder.style.left = '-99999px';
+                        tempHolder.innerHTML = svg;
+                        document.body.append(tempHolder);
+                        targetSvg = tempHolder.querySelector('svg');
+                    }
+                    const png = await exportPng(targetSvg, fontBytes, '#ffffff');
+                    if (tempHolder) tempHolder.remove();
+                    parent.postMessage({pngLight: png, captureId}, '*');
+                } catch {
+                    parent.postMessage({exportLightError: true, captureId}, '*');
+                }
+                return;
+            }
             if (command) return viewport.command(command);
             try {
                 const {source, night, font} = event.data;
+                lastSource = source;
+                isNight = Boolean(night);
                 document.body.style.backgroundColor = night ? '#162321' : '#ffffff';
                 document.documentElement.style.colorScheme = night ? 'dark' : 'light';
                 const face = new FontFace('Vazirmatn', font);

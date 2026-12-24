@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   Enterprise Sign-In View (100% Offline Bespoke RTL Design System)
-  Supports local database credentials, Active Directory / LDAPS authentication, and lockout notices.
+  Default: username + password (local DB and/or Active Directory).
+  Optional tab when OTP webhook is enabled: passwordless mobile-phone OTP sign-in.
 -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
 <head>
@@ -63,8 +64,25 @@
             <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
         </div>
 
-        <!-- Spring Security Form Login -->
-        <form th:action="@{/login}" method="post">
+        <!-- Optional mode switcher (default stays username + password) -->
+        <div th:if="${otpEnabled}" style="display:flex;gap:0.4rem;margin-bottom:1.1rem;padding:0.25rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);" role="tablist">
+            <button type="button" id="tabPasswordBtn"
+                    th:class="${loginMode != 'mobile'} ? 'pcb-btn pcb-btn-primary pcb-btn-sm' : 'pcb-btn pcb-btn-ghost pcb-btn-sm'"
+                    style="flex:1;justify-content:center;" role="tab">
+                <i class="bi bi-person-lock"></i>
+                <span>نام کاربری و رمز عبور</span>
+            </button>
+            <button type="button" id="tabMobileBtn"
+                    th:class="${loginMode == 'mobile'} ? 'pcb-btn pcb-btn-primary pcb-btn-sm' : 'pcb-btn pcb-btn-ghost pcb-btn-sm'"
+                    style="flex:1;justify-content:center;" role="tab">
+                <i class="bi bi-phone"></i>
+                <span>ورود با تلفن همراه</span>
+            </button>
+        </div>
+
+        <!-- Default Spring Security Form Login (Username + Password) -->
+        <form id="passwordLoginForm" th:action="@{/login}" method="post"
+              th:style="${loginMode == 'mobile'} ? 'display:none;' : ''">
             <div class="pcb-field">
                 <label for="username" class="pcb-label">نام کاربری</label>
                 <div class="pcb-input-group">
@@ -93,6 +111,27 @@
             <button type="submit" class="pcb-btn pcb-btn-primary" style="width:100%;padding:0.62rem 1rem;font-size:0.92rem;">
                 <i class="bi bi-box-arrow-in-left"></i>
                 <span>ورود به فضای کاری</span>
+            </button>
+        </form>
+
+        <!-- Optional Mobile-Phone OTP Request Form -->
+        <form th:if="${otpEnabled}" id="mobileLoginForm" th:action="@{/login/otp/request}" method="post"
+              th:style="${loginMode == 'mobile'} ? '' : 'display:none;'">
+            <div class="pcb-field" style="margin-bottom:1.3rem;">
+                <label for="mobileInput" class="pcb-label">شماره تلفن همراه</label>
+                <div class="pcb-input-group">
+                    <span class="pcb-input-addon"><i class="bi bi-phone"></i></span>
+                    <input type="tel" class="pcb-input mono" dir="ltr" style="text-align:right;"
+                           id="mobileInput" name="mobile" inputmode="tel"
+                           placeholder="09123456789" autocomplete="tel" required>
+                </div>
+                <span class="pcb-hint">کد تایید ۶ رقمی برای حساب‌های مجاز ارسال می‌شود.</span>
+            </div>
+
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <button type="submit" class="pcb-btn pcb-btn-primary" style="width:100%;padding:0.62rem 1rem;font-size:0.92rem;">
+                <i class="bi bi-send"></i>
+                <span>ارسال کد تایید</span>
             </button>
         </form>
 

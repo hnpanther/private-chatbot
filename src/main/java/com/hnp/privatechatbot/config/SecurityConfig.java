@@ -5,7 +5,9 @@ import com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter;
 import com.hnp.privatechatbot.security.CurrentAccessFilter;
 import com.hnp.privatechatbot.security.LockoutAuthenticationManager;
 import com.hnp.privatechatbot.security.LoginAttempts;
+import com.hnp.privatechatbot.security.OtpAwareAuthenticationSuccessHandler;
 import com.hnp.privatechatbot.service.ApiKeyService;
+import com.hnp.privatechatbot.service.OtpAuthService;
 import com.hnp.privatechatbot.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -100,17 +102,20 @@ public class SecurityConfig {
     private final PasswordEncoder passwordEncoder;
     private final ActiveDirectoryCustomAuthenticationProvider activeDirectoryCustomAuthenticationProvider;
     private final ApiKeyService apiKeyService;
+    private final OtpAuthService otpAuthService;
 
     public SecurityConfig(UserService userService,
                           PasswordEncoder passwordEncoder,
                           ActiveDirectoryCustomAuthenticationProvider activeDirectoryCustomAuthenticationProvider,
                           AuthProperties authProperties,
-                          @Autowired(required = false) ApiKeyService apiKeyService) {
+                          @Autowired(required = false) ApiKeyService apiKeyService,
+                          @Autowired(required = false) OtpAuthService otpAuthService) {
         this.userService = userService;
         this.passwordEncoder = passwordEncoder;
         this.activeDirectoryCustomAuthenticationProvider = activeDirectoryCustomAuthenticationProvider;
         this.activeDirectoryEnabled = authProperties.ldap().activedirectory().enabled();
         this.apiKeyService = apiKeyService;
+        this.otpAuthService = otpAuthService;
     }
 
     /** Local database authentication provider using Spring Security 7 constructor API. */
@@ -148,7 +153,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
-                .requestMatchers("/login", "/error", "/brand/logo").permitAll()
+                .requestMatchers("/login", "/login/otp", "/login/otp/**", "/error", "/brand/logo").permitAll()
 
                 // External machine-to-machine pgVector & document ingestion REST API
                 .requestMatchers("/api/v1/external/**").hasAnyAuthority(
@@ -218,7 +223,7 @@ public class SecurityConfig {
             .formLogin(form -> form
                 .loginPage("/login")
                 .loginProcessingUrl("/login")
-                .defaultSuccessUrl("/chat", true)
+                .successHandler(new OtpAwareAuthenticationSuccessHandler(userService, otpAuthService))
                 .failureHandler(loginFailureHandler())
                 .usernameParameter("username")
                 .passwordParameter("password")
@@ -275,6 +280,7 @@ public class SecurityConfig {
                         PathPatternRequestMatcher.pathPattern("/fonts/**"),
                         PathPatternRequestMatcher.pathPattern("/favicon.ico"),
                         PathPatternRequestMatcher.pathPattern("/login"),
+                        PathPatternRequestMatcher.pathPattern("/login/otp/**"),
                         PathPatternRequestMatcher.pathPattern("/logout"),
                         PathPatternRequestMatcher.pathPattern("/error"))),
                 request -> !isScriptCall(request));

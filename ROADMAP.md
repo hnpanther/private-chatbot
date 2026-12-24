@@ -16,12 +16,12 @@
 | **Phase 6** | Session retrieval and large documents | **6.1 delivered** | Search private and organizational sources with explicit scope |
 | **Phase 7** | Verified spreadsheet analysis | **7.1 delivered** | Calculate on full datasets and preserve reproducible results. DuckDB remains unevaluated |
 | **Phase 8** | Images, OCR and vision | **Delivered** | Interpret scans and images through approved internal services |
-| **Phase 9** | Chat-generated files | **9.1 and 9.2 delivered** | Export a saved reply, and build a workbook and PDF from one stored calculation. More chart types and a better Persian PDF are planned in 9.4 |
+| **Phase 9** | Chat-generated files | **9.1, 9.2 and 9.4 (P1–P3) delivered** | Export a saved reply, build a workbook and PDF from one stored calculation, normalize labeled charts, shape Persian PDFs with real RTL tables, and embed authorized chart/diagram PNGs. Extra chart types (9.4 P4) remain planned |
 | **Phase 10** | Scoped Chatbot Group Delegation & RAG Answer Quality (R0 + R1) | **Delivered** | Delegate per-chatbot RAG, safe operational settings, and chat audit to specific groups; golden RAG evaluation runner, SQL-scoped vector search, structured clause/IMS chunking, context headers, neighbor expansion, and strict grounding |
 | **Phase 11** | Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5) | **Planned** | Local cross-encoder reranker, LLM query rewriting & domain synonyms, whole-document/map-reduce answers, IMS revision lifecycle (`VALID`/`SUPERSEDED`), cross-document structured facts (`document_facts`), and a document reference graph (`document_references`) |
 | **Phase 12** | Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities) | **Planned** | Slash-command prompt library, thumbs-up/down quality feedback & triage, conversation branching/forking, side-by-side artifact preview, personal folders & read-only sharing, custom user instructions, temporary chats, model comparison, and offline MCP/tool calling |
 | **Phase 13** | Read-Only Answers from Organizational Databases | **13.1 delivered** | Answer questions from live business systems through approved queries, then a restricted query builder, with per-user row access and dated sources |
-| **Phase 14** | One-Time Password Sign-In | **Planned** | Choose local password, Active Directory, one-time code or a combination per user, with codes delivered by an organization-owned webhook |
+| **Phase 14** | One-Time Password Sign-In | **Delivered** | Choose local password, Active Directory, one-time code (`SECOND_STEP` or `ONLY`) or a combination per user, with HMAC-SHA256 signed codes delivered by an organization-owned webhook |
 | **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Planned** | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
 | **Phase 16** | Test Questions per Chatbot: Measuring Answer Quality | **Planned** | Keep real questions with the correct source and facts for each chatbot, run them from the admin panel and compare the results before and after a change |
 
@@ -274,24 +274,24 @@ Consider DOCX for editable narratives and PPTX for slide summaries only after XL
 
 **Delivered.** `GET /api/chat/message/{id}/export?format=pdf` and `format=xlsx&block={index}` render from the saved assistant message. The owner check runs in the read transaction. There is no second model call and no stored generated file, so repeated downloads are idempotent. The chat page adds the buttons to saved replies and, after a successful SSE `done` event, to the reply that just finished. A cancelled stream does not receive the buttons. Workbooks use Apache POI: one right-to-left sheet, a frozen header, an autofilter, phone numbers and long codes as text, and formula-looking strings stored as text. The workbook is reopened in memory before the bytes are returned. PDFs use PDFBox and ICU shaping with the vendored `Vazirmatn-Regular.ttf` (the OFL text already sits beside the variable face). Pages are A4, right-aligned, numbered, and capped at 40; a longer reply is refused instead of clipped. Chart and diagram source is omitted. Still planned inside later 9.1 hardening, not in this delivery: a background job, an expiry card, in-chat intent detection, and rasterized charts. Phase 9.3 is unchanged.
 
-### 9.4. Chart types and Persian PDF output (planned)
+### 9.4. Chart types and Persian PDF output (P1–P3 delivered, P4 planned)
 
-Work through these items in order. Items 1 and 2 are defects that users already see.
+Work through these items in order. Items 1, 2 and 3 are delivered (`RichReply.normalizeChart`, shared `PersianPdfSupport`, `ReplyExportService`, `AnalysisReportDocument`, and browser PNG capture gated by `CHAT_DOWNLOAD_VISUAL`).
 
-**Priority 1 — Charts shown as code.** Some models write each point with its label, such as `["Mehr",120]` or `{"name":"Mehr","value":120}`, and leave out `categories`. The validation refuses this form, so the user sees the JSON instead of a pie chart. Convert it to `categories` and plain numbers before the validation. Keep refusing ambiguous data, such as numbers without labels or series with different labels. Name `categories` as required in the model instructions, and give a pie example when the user asks for one. Saved replies are checked again when a conversation opens, so older replies are drawn too.
+**Priority 1 — Charts shown as code (delivered).** Some models write each point with its label, such as `["Mehr",120]` or `{"name":"Mehr","value":120}`, and leave out `categories`. The validation refuses this form, so the user sees the JSON instead of a pie chart. Convert it to `categories` and plain numbers before the validation. Keep refusing ambiguous data, such as numbers without labels or series with different labels. Name `categories` as required in the model instructions, and give a pie example when the user asks for one. Saved replies are checked again when a conversation opens, so older replies are drawn too.
 
-**Priority 2 — Readable Persian PDF.** `ReplyExportService` prints several things wrong:
+**Priority 2 — Readable Persian PDF (delivered).** `ReplyExportService` and `AnalysisReportDocument` now share `PersianPdfSupport`:
 
-- ICU `ArabicShaping` does not join the Persian letters پ چ ژ ک گ ی, so they are printed apart from their neighbours. The bundled Vazirmatn font contains the joined forms (`U+FB56` to `U+FBFF`). Shape these letters in the application, including the joining of the letters beside them.
-- Remove the zero-width non-joiner and other invisible marks after shaping, and replace or drop characters that the font lacks, such as emoji and arrows.
+- ICU `ArabicShaping` does not join the Persian letters `U+067E` (Peh), `U+0686` (Tcheh), `U+0698` (Jeh), `U+06A9` (Keheh), `U+06AF` (Gaf), and `U+06CC` (Farsi Yeh), so they were printed apart from their neighbours. The bundled Vazirmatn font contains the joined forms (`U+FB56` to `U+FBFF`). `PersianPdfSupport` shapes these letters directly, including the joining of neighboring Arabic/Persian letters.
+- Remove the zero-width non-joiner (`U+200C`) and other invisible marks after shaping, and replace or drop characters that the font lacks, such as emoji and arrows.
 - Print headings, lists and bold text as such instead of `#` and `**`. Set the direction for each paragraph, so that an English line starts at the left.
-- Draw real tables with borders, a repeated header row, wrapped cells and the first column at the right. Keep text and tables in the order of the reply. Today all tables follow at the end as lines of text.
-- `AnalysisReportDocument` contains a copy of the same text code. Move shaping and drawing to one shared class, so both files improve together.
+- Draw real tables with borders, a repeated header row, wrapped cells and the first column at the right. Keep text and tables in the order of the reply.
+- Both `ReplyExportService` and `AnalysisReportDocument` use `PersianPdfSupport`.
 
-**Priority 3 — Charts and diagrams in the PDF.** The PDF only prints a note that the chart was not drawn.
+**Priority 3 — Charts and diagrams in the PDF (delivered).**
 
-- The browser draws each chart and Mermaid diagram on a white background and sends the PNG with the export request. The server checks the size and the pixel count, encodes the picture again and places it where the block stands in the reply.
-- Without a picture, print the data of a chart as a table and a short note for a diagram.
+- The browser draws each chart and Mermaid diagram on a white background and sends the PNG with the `POST /api/chat/message/{id}/export?format=pdf` request. The server checks the size and the pixel count, re-encodes the picture onto an opaque white canvas and places it where the block stands in the reply.
+- Without a picture, print the data of a chart as a bordered table and a short note for a diagram.
 - Pictures require `CHAT_DOWNLOAD_VISUAL`, checked on the server. Users without it receive the data table.
 
 **Priority 4 — More chart types.** The bundled ECharts file already contains them, so page load and offline use do not change.

@@ -440,6 +440,41 @@ function mountReplyExports(row, blocks) {
     pdf.href = '/api/chat/message/' + encodeURIComponent(id) + '/export?format=pdf';
     pdf.title = 'دریافت PDF';
     pdf.innerHTML = '<i class="bi bi-file-earmark-pdf"></i><span>PDF</span>';
+    const hasVisuals = (blocks || []).some(b => b && (b.type === 'chart' || b.type === 'mermaid'));
+    if (hasVisuals && window.PcbChatCaps?.downloadVisual && window.RichReply?.captureVisuals) {
+        pdf.addEventListener('click', async (event) => {
+            event.preventDefault();
+            if (pdf.dataset.busy === 'true') return;
+            pdf.dataset.busy = 'true';
+            try {
+                const bubble = row.querySelector('.turn-bubble');
+                const images = await window.RichReply.captureVisuals(bubble);
+                const headers = { 'Content-Type': 'application/json' };
+                if (csrfHeader && csrfToken) headers[csrfHeader] = csrfToken;
+                const resp = await fetch('/api/chat/message/' + encodeURIComponent(id) + '/export?format=pdf', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ images })
+                });
+                if (!resp.ok) {
+                    const errText = await resp.text();
+                    window.PcbUI?.toast(errText || 'خطا در ساخت فایل PDF', 'error');
+                    return;
+                }
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'reply-' + id + '.pdf';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 15000);
+            } catch {
+                window.location.href = pdf.href;
+            } finally {
+                delete pdf.dataset.busy;
+            }
+        });
+    }
     meta.append(pdf);
     (blocks || []).forEach((block, index) => {
         if (!block || block.type !== 'table') return;

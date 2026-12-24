@@ -48,6 +48,10 @@ public class Role {
     @Column(name = "system_role", nullable = false, columnDefinition = "boolean default false")
     private boolean systemRole = false;
 
+    /** When true, every member of this group must complete an OTP second step on sign-in. */
+    @Column(name = "require_otp_second_step", nullable = false, columnDefinition = "boolean default false")
+    private boolean requireOtpSecondStep = false;
+
     /** Optional daily token cap per user in this group (null = global default, -1 = unlimited). */
     @Column(name = "daily_token_limit")
     private Long dailyTokenLimit;

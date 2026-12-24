@@ -3,15 +3,9 @@ package com.hnp.privatechatbot.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hnp.privatechatbot.dto.ReplyFile;
-import com.ibm.icu.text.ArabicShaping;
-import com.ibm.icu.text.ArabicShapingException;
-import com.ibm.icu.text.Bidi;
+import com.hnp.privatechatbot.util.PersianPdfSupport;
 import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.PDPage;
-import org.apache.pdfbox.pdmodel.PDPageContentStream;
-import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDFont;
-import org.apache.pdfbox.pdmodel.font.PDType0Font;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
@@ -29,9 +23,10 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Renders a saved assistant reply into an XLSX workbook or a Persian PDF.
@@ -42,20 +37,25 @@ import java.util.List;
 public class ReplyExportService {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String FONT = "/static/fonts/vazirmatn/Vazirmatn-Regular.ttf";
-    private static final int MAX_PDF_PAGES = 40;
-    private static final float MARGIN = 48f;
-    private static final float FONT_SIZE = 11f;
-    private static final float LEADING = 16f;
 
     /** Chooses the renderer. {@code blockIndex} is required only when several tables could match. */
     public ReplyFile render(Long messageId, String format, Integer blockIndex, String visible, String blocksJson) {
+        return render(messageId, format, blockIndex, visible, blocksJson, Collections.emptyMap());
+    }
+
+    /**
+     * Renders an XLSX table or a Persian PDF, optionally embedding server-authorized PNG visuals
+     * keyed by block index in place of chart/diagram blocks.
+     */
+    public ReplyFile render(Long messageId, String format, Integer blockIndex, String visible, String blocksJson,
+                            Map<Integer, byte[]> visualImages) {
         String kind = format == null ? "" : format.trim().toLowerCase();
         JsonNode blocks = readBlocks(blocksJson);
         List<JsonNode> tables = tables(blocks);
+        Map<Integer, byte[]> safeImages = visualImages == null ? Collections.emptyMap() : visualImages;
         return switch (kind) {
             case "xlsx" -> workbook(messageId, selectTable(blocks, tables, blockIndex));
-            case "pdf" -> pdf(messageId, visible, blocks, tables);
+            case "pdf" -> pdf(messageId, visible, blocks, safeImages);
             default -> throw new IllegalArgumentException("قالب فایل پشتیبانی نمی‌شود");
         };
     }
@@ -235,235 +235,146 @@ public class ReplyExportService {
     }
 
     /**
-     * Selectable RTL text on A4. Table ranges are drawn from their JSON.
-     * Chart and diagram source is left out so model markup is not printed.
+     * Builds a selectable Persian/bidirectional A4 PDF preserving the exact order of prose,
+     * real bordered tables, and embedded chart/diagram visuals (or clean data-table fallbacks).
      */
-    private ReplyFile pdf(Long messageId, String visible, JsonNode blocks, List<JsonNode> tables) {
-        String narrative = stripRichRanges(visible, blocks);
-        boolean skippedGraphic = hasGraphic(blocks);
+    private ReplyFile pdf(Long messageId, String visible, JsonNode blocks, Map<Integer, byte[]> visualImages) {
+        String content = visible == null ? "" : visible.replace("\r", "");
+        boolean defaultRtl = PersianPdfSupport.isRtlParagraph(content, true);
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            PDFont font = loadFont(document);
-            List<String> lines = new ArrayList<>();
-            for (String paragraph : narrative.split("\\n")) {
-                if (paragraph.isBlank()) {
-                    lines.add("");
-                    continue;
+            PDFont font = PersianPdfSupport.loadFont(document);
+            try (PersianPdfSupport.PdfCanvas canvas = new PersianPdfSupport.PdfCanvas(
+                    document, font, PersianPdfSupport.MAX_PDF_PAGES, defaultRtl)) {
+                if (blocks == null || !blocks.isArray() || blocks.isEmpty()) {
+                    canvas.drawMarkdown(content);
+                } else {
+                    int cursor = 0;
+                    for (int i = 0; i < blocks.size(); i++) {
+                        JsonNode block = blocks.get(i);
+                        int start = Math.max(cursor, Math.min(content.length(), block.path("start").asInt(cursor)));
+                        int end = Math.max(start, Math.min(content.length(), block.path("end").asInt(start)));
+                        if (start > cursor) {
+                            canvas.drawMarkdown(content.substring(cursor, start));
+                        }
+                        renderPdfBlock(canvas, i, block, visualImages, defaultRtl);
+                        cursor = Math.max(cursor, end);
+                    }
+                    if (cursor < content.length()) {
+                        canvas.drawMarkdown(content.substring(cursor));
+                    }
                 }
-                lines.addAll(wrap(paragraph, font, width()));
+                canvas.finishAndStampPages();
             }
-            if (skippedGraphic) {
-                lines.add("");
-                lines.add("نمودار این پاسخ در فایل PDF رسم نشده است.");
-            }
-            for (JsonNode table : tables) {
-                lines.add("");
-                String title = table.path("title").asText("");
-                lines.add(title.isBlank() ? "جدول" : "جدول: " + title);
-                lines.add(join(table.path("columns")));
-                for (JsonNode row : table.path("rows")) {
-                    lines.add(join(row));
-                }
-            }
-            int perPage = (int) ((PDRectangle.A4.getHeight() - (MARGIN * 2) - 24) / LEADING);
-            int pages = Math.max(1, (lines.size() + perPage - 1) / perPage);
-            if (pages > MAX_PDF_PAGES) {
-                throw new IllegalArgumentException("این پاسخ برای یک فایل PDF طولانی‌تر از حد مجاز است");
-            }
-            draw(document, font, lines, perPage, pages);
             document.save(out);
             byte[] bytes = out.toByteArray();
             if (bytes.length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
                 throw new IllegalStateException("PDF signature is missing");
             }
             return new ReplyFile(bytes, "reply-" + messageId + ".pdf", "application/pdf");
+        } catch (IllegalArgumentException ex) {
+            throw ex;
         } catch (IOException ex) {
             throw new IllegalStateException("Cannot build the PDF", ex);
         }
     }
 
-    private static PDFont loadFont(PDDocument document) throws IOException {
-        try (InputStream in = ReplyExportService.class.getResourceAsStream(FONT)) {
-            if (in == null) {
-                throw new IllegalStateException("Persian font is not bundled");
+    /** Renders one rich block at its exact position in the reply. */
+    private static void renderPdfBlock(PersianPdfSupport.PdfCanvas canvas, int blockIndex, JsonNode block,
+                                       Map<Integer, byte[]> visualImages, boolean defaultRtl) throws IOException {
+        String type = block.path("type").asText("");
+        JsonNode data = block.path("data");
+        switch (type) {
+            case "table" -> renderTableBlock(canvas, data, defaultRtl);
+            case "chart" -> renderChartBlock(canvas, blockIndex, data, visualImages, defaultRtl);
+            case "mermaid" -> renderMermaidBlock(canvas, blockIndex, visualImages);
+            default -> {
+                // Unknown block types are omitted safely.
             }
-            return PDType0Font.load(document, in, true);
         }
     }
 
-    private static float width() {
-        return PDRectangle.A4.getWidth() - (MARGIN * 2);
+    private static void renderTableBlock(PersianPdfSupport.PdfCanvas canvas, JsonNode data, boolean defaultRtl)
+            throws IOException {
+        List<String> headers = stringList(data.path("columns"));
+        if (headers.isEmpty()) {
+            return;
+        }
+        List<List<String>> rows = new ArrayList<>();
+        JsonNode rawRows = data.path("rows");
+        if (rawRows.isArray()) {
+            for (JsonNode row : rawRows) {
+                rows.add(stringList(row));
+            }
+        }
+        String title = data.path("title").asText("");
+        canvas.drawTable(title.isBlank() ? null : title, headers, rows, defaultRtl);
     }
 
-    /** Drops chart, diagram and table source. Tables are printed from their validated data instead. */
-    private static String stripRichRanges(String visible, JsonNode root) {
-        if (visible == null) {
-            return "";
-        }
-        if (root == null) {
-            return visible;
-        }
-        StringBuilder kept = new StringBuilder();
-        int cursor = 0;
-        for (JsonNode block : root) {
-            int start = Math.max(0, Math.min(visible.length(), block.path("start").asInt(0)));
-            int end = Math.max(start, Math.min(visible.length(), block.path("end").asInt(start)));
-            if (start > cursor) {
-                kept.append(visible, cursor, start);
+    private static void renderChartBlock(PersianPdfSupport.PdfCanvas canvas, int blockIndex, JsonNode data,
+                                         Map<Integer, byte[]> visualImages, boolean defaultRtl) throws IOException {
+        String title = data.path("title").asText("");
+        String unit = data.path("unit").asText("");
+        String caption = title.isBlank() ? "نمودار" : (unit.isBlank() ? title : title + " (" + unit + ")");
+
+        byte[] rawPng = visualImages.get(blockIndex);
+        if (rawPng != null && rawPng.length > 0) {
+            try {
+                byte[] safePng = PersianPdfSupport.sanitizePng(rawPng);
+                canvas.drawImage(safePng, caption);
+                return;
+            } catch (IllegalArgumentException ignored) {
+                // Fall back to the structured data table when an uploaded image fails validation.
             }
-            cursor = Math.max(cursor, end);
         }
-        if (cursor < visible.length()) {
-            kept.append(visible.substring(cursor));
+
+        // Without an authorized PNG, print the chart's validated data as a real bordered table.
+        List<String> categories = stringList(data.path("categories"));
+        JsonNode series = data.path("series");
+        if (categories.isEmpty() || !series.isArray() || series.isEmpty()) {
+            canvas.drawNote("نمودار این پاسخ در فایل PDF رسم نشده است.");
+            return;
         }
-        return kept.toString().strip();
+        List<String> headers = new ArrayList<>();
+        headers.add("دسته");
+        for (JsonNode s : series) {
+            String name = s.path("name").asText("مقدار");
+            headers.add(unit.isBlank() ? name : name + " (" + unit + ")");
+        }
+        List<List<String>> rows = new ArrayList<>(categories.size());
+        for (int r = 0; r < categories.size(); r++) {
+            List<String> row = new ArrayList<>(headers.size());
+            row.add(categories.get(r));
+            for (JsonNode s : series) {
+                JsonNode val = s.path("data").path(r);
+                row.add(val.isMissingNode() || val.isNull() ? "" : val.asText(""));
+            }
+            rows.add(row);
+        }
+        canvas.drawTable(caption, headers, rows, defaultRtl);
     }
 
-    private static boolean hasGraphic(JsonNode root) {
-        if (root == null) {
-            return false;
-        }
-        for (JsonNode block : root) {
-            String type = block.path("type").asText();
-            if ("chart".equals(type) || "mermaid".equals(type)) {
-                return true;
+    private static void renderMermaidBlock(PersianPdfSupport.PdfCanvas canvas, int blockIndex,
+                                           Map<Integer, byte[]> visualImages) throws IOException {
+        byte[] rawPng = visualImages.get(blockIndex);
+        if (rawPng != null && rawPng.length > 0) {
+            try {
+                byte[] safePng = PersianPdfSupport.sanitizePng(rawPng);
+                canvas.drawImage(safePng, "دیاگرام");
+                return;
+            } catch (IllegalArgumentException ignored) {
+                // Fall back to a concise note when the image is rejected.
             }
         }
-        return false;
+        canvas.drawNote("دیاگرام این بخش به‌صورت تصویر در فایل PDF قرار نگرفته است.");
     }
 
-    private static String join(JsonNode cells) {
-        if (!cells.isArray()) {
-            return "";
-        }
-        StringBuilder line = new StringBuilder();
-        for (int i = 0; i < cells.size(); i++) {
-            if (i > 0) {
-                line.append(" | ");
-            }
-            line.append(cells.get(i).isNull() ? "" : cells.get(i).asText(""));
-        }
-        return line.toString();
-    }
-
-    /** Breaks a logical paragraph into lines that fit the page after Persian shaping. */
-    private List<String> wrap(String paragraph, PDFont font, float maxWidth) throws IOException {
-        List<String> lines = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        for (String word : paragraph.split(" ")) {
-            String candidate = current.isEmpty() ? word : current + " " + word;
-            if (textWidth(font, visual(candidate)) <= maxWidth) {
-                current.setLength(0);
-                current.append(candidate);
-                continue;
-            }
-            if (!current.isEmpty()) {
-                lines.add(current.toString());
-                current.setLength(0);
-            }
-            if (textWidth(font, visual(word)) <= maxWidth) {
-                current.append(word);
-            } else {
-                lines.addAll(splitLong(word, font, maxWidth));
+    private static List<String> stringList(JsonNode arrayNode) {
+        List<String> items = new ArrayList<>();
+        if (arrayNode != null && arrayNode.isArray()) {
+            for (JsonNode item : arrayNode) {
+                items.add(item == null || item.isNull() ? "" : item.asText(""));
             }
         }
-        if (!current.isEmpty()) {
-            lines.add(current.toString());
-        }
-        return lines;
-    }
-
-    private List<String> splitLong(String word, PDFont font, float maxWidth) throws IOException {
-        List<String> parts = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        for (int i = 0; i < word.length(); ) {
-            int point = word.codePointAt(i);
-            String next = current.toString() + new String(Character.toChars(point));
-            if (textWidth(font, visual(next)) > maxWidth && !current.isEmpty()) {
-                parts.add(current.toString());
-                current.setLength(0);
-            } else {
-                current.appendCodePoint(point);
-                i += Character.charCount(point);
-            }
-        }
-        if (!current.isEmpty()) {
-            parts.add(current.toString());
-        }
-        return parts;
-    }
-
-    private static float textWidth(PDFont font, String text) throws IOException {
-        if (text.isEmpty()) {
-            return 0;
-        }
-        return font.getStringWidth(text) / 1000f * FONT_SIZE;
-    }
-
-    /** Shapes Arabic letters and reorders the line for a left-to-right PDF canvas. */
-    private static String visual(String logical) {
-        if (logical == null || logical.isEmpty()) {
-            return "";
-        }
-        String shaped;
-        try {
-            shaped = new ArabicShaping(ArabicShaping.LETTERS_SHAPE).shape(logical);
-        } catch (ArabicShapingException ex) {
-            shaped = logical;
-        }
-        Bidi bidi = new Bidi(shaped, Bidi.DIRECTION_RIGHT_TO_LEFT);
-        return bidi.writeReordered(Bidi.DO_MIRRORING);
-    }
-
-    private void draw(PDDocument document, PDFont font, List<String> lines, int perPage, int pages) throws IOException {
-        List<PDPage> pageList = new ArrayList<>();
-        PDPageContentStream stream = null;
-        float y = 0;
-        int onPage = 0;
-        try {
-            for (String line : lines) {
-                if (stream == null || onPage >= perPage) {
-                    if (stream != null) {
-                        stream.close();
-                    }
-                    PDPage page = new PDPage(PDRectangle.A4);
-                    document.addPage(page);
-                    pageList.add(page);
-                    stream = new PDPageContentStream(document, page);
-                    y = PDRectangle.A4.getHeight() - MARGIN;
-                    onPage = 0;
-                }
-                if (!line.isBlank()) {
-                    String shown = visual(line);
-                    float x = PDRectangle.A4.getWidth() - MARGIN - textWidth(font, shown);
-                    stream.beginText();
-                    stream.setFont(font, FONT_SIZE);
-                    stream.newLineAtOffset(Math.max(MARGIN, x), y);
-                    stream.showText(shown);
-                    stream.endText();
-                }
-                y -= LEADING;
-                onPage++;
-            }
-        } finally {
-            if (stream != null) {
-                stream.close();
-            }
-        }
-        if (pageList.isEmpty()) {
-            document.addPage(new PDPage(PDRectangle.A4));
-            pageList.add(document.getPage(0));
-        }
-        for (int i = 0; i < pageList.size(); i++) {
-            String label = (i + 1) + " / " + pages;
-            String shown = visual(label);
-            try (PDPageContentStream footer = new PDPageContentStream(
-                    document, pageList.get(i), PDPageContentStream.AppendMode.APPEND, true)) {
-                footer.beginText();
-                footer.setFont(font, 9);
-                footer.newLineAtOffset((PDRectangle.A4.getWidth() - textWidth(font, shown) * 9f / FONT_SIZE) / 2f, 24);
-                footer.showText(shown);
-                footer.endText();
-            }
-        }
+        return items;
     }
 }

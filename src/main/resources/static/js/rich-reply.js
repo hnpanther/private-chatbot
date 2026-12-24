@@ -5,6 +5,7 @@
     const caps = () => window.PcbChatCaps || {};
     const libraries = new Map();
     const cleanups = new Map();
+    const capturers = new WeakMap();
     const number = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 6});
     const dark = () => document.documentElement.dataset.theme === 'dark';
 
@@ -47,12 +48,13 @@
     }
 
     /** Chart options are constructed here, never supplied by a model. */
-    function chartOptions(data, kind) {
-        const ink = dark() ? '#dcebe8' : '#314644';
-        const gridColor = dark() ? '#334945' : '#e5eceb';
+    function chartOptions(data, kind, forceLight) {
+        const isDark = !forceLight && dark();
+        const ink = isDark ? '#dcebe8' : '#314644';
+        const gridColor = isDark ? '#334945' : '#e5eceb';
         const options = {
             animation: false,
-            backgroundColor: dark() ? '#162321' : '#fff',
+            backgroundColor: isDark ? '#162321' : '#ffffff',
             color: ['#14a88a','#528bea','#e79b37','#a281dc','#e76970','#35a6c2','#c477ab','#8baf43'],
             textStyle: {fontFamily: 'Vazirmatn, Tahoma', color: ink},
             tooltip: {trigger: 'item', renderMode: 'richText', confine: true,
@@ -96,12 +98,23 @@
         select.value = data.chartType;
         bar.prepend(select);
         const instance = window.echarts.init(host);
-        const draw = () => instance.setOption(chartOptions(data, select.value), true);
+        const draw = () => instance.setOption(chartOptions(data, select.value, false), true);
         select.onchange = draw;
         const observer = new ResizeObserver(() => instance.resize());
         observer.observe(host);
         const theme = new MutationObserver(draw);
         theme.observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
+        const card = host.closest('.rich-card');
+        if (card) {
+            capturers.set(card, async () => {
+                // Capture on a crisp white background for printable PDF output, even in dark mode.
+                const wasDark = dark();
+                if (wasDark) instance.setOption(chartOptions(data, select.value, true), true);
+                const dataUrl = instance.getDataURL({type: 'png', pixelRatio: 2, backgroundColor: '#ffffff'});
+                if (wasDark) draw();
+                return dataUrl;
+            });
+        }
         if (caps().downloadVisual) {
             action(bar, 'download', 'ذخیره تصویر نمودار', () =>
                 download(instance.getDataURL({type:'png', pixelRatio:2}), 'chart.png'));
@@ -242,9 +255,34 @@
             frame.contentWindow.postMessage({source, font, night:dark()}, '*');
         };
         frame.onload = send;
+        const pendingLightCaptures = new Map();
+        const card = host.closest('.rich-card');
+        if (card) {
+            capturers.set(card, () => new Promise(resolve => {
+                const captureId = 'pdf-' + Math.random().toString(36).slice(2);
+                const timer = setTimeout(() => {
+                    pendingLightCaptures.delete(captureId);
+                    resolve(null);
+                }, 12000);
+                pendingLightCaptures.set(captureId, blob => {
+                    clearTimeout(timer);
+                    pendingLightCaptures.delete(captureId);
+                    if (!(blob instanceof Blob) || blob.type !== 'image/png') return resolve(null);
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+                    reader.onerror = () => resolve(null);
+                    reader.readAsDataURL(blob);
+                });
+                frame.contentWindow?.postMessage({command: 'png-light', captureId}, '*');
+            }));
+        }
         const receive = event => {
             if (event.source !== frame.contentWindow || !event.data) return;
-            const {height, failed, zoom, png, exportError} = event.data;
+            const {height, failed, zoom, png, exportError, pngLight, exportLightError, captureId} = event.data;
+            if (captureId && pendingLightCaptures.has(captureId)) {
+                pendingLightCaptures.get(captureId)(exportLightError ? null : pngLight);
+                return;
+            }
             if (failed || Number.isFinite(height)) {
                 clearTimeout(timeout);
                 if (failed) return failure();
@@ -276,11 +314,13 @@
     }
 
     /** Mount once. A slow model must never reset a table filter or recreate a chart per token. */
-    function widget(bubble, block, raw) {
+    function widget(bubble, block, blockIndex, raw) {
         const labels = {chart:['bar-chart','نمودار'], table:['table','جدول'], mermaid:['diagram-3','دیاگرام']};
         const [icon, label] = labels[block.type];
         const card = element('section','rich-card');
         card.dir = 'rtl';
+        card.dataset.blockIndex = String(blockIndex);
+        card.dataset.blockType = block.type;
         const bar = element('div','rich-bar');
         const title = element('strong','rich-title', block.data.title || label);
         if (block.data.unit) title.append(element('small','', ' (' + block.data.unit + ')'));
@@ -339,15 +379,15 @@
             states.set(bubble,state);
             bubble.replaceChildren(state.tail);
         }
-        for (const block of blocks) {
+        blocks.forEach((block, blockIndex) => {
             if (!['chart','table','mermaid'].includes(block.type) || block.start < state.offset ||
-                    block.end > raw.length || block.end <= block.start || !block.data) continue;
+                    block.end > raw.length || block.end <= block.start || !block.data) return;
             renderProse(state.tail, raw.slice(state.offset, block.start), false);
-            widget(bubble, block, raw.slice(block.start, block.end));
+            widget(bubble, block, blockIndex, raw.slice(block.start, block.end));
             state.offset = block.end;
             state.tail = element('div');
             bubble.append(state.tail);
-        }
+        });
         let tail = raw.slice(state.offset);
         // Keep unfinished payloads out of the visible text until validation succeeds.
         if (live) tail = hideOpenVisual(tail);
@@ -385,12 +425,34 @@
         return depth > 0 || quote;
     }
 
+    /** Captures white-background PNG data URLs for mounted chart and diagram cards in a reply bubble. */
+    async function captureVisuals(bubble) {
+        const images = {};
+        if (!bubble || !caps().downloadVisual) return images;
+        const cards = bubble.querySelectorAll('.rich-card[data-block-index]');
+        for (const card of cards) {
+            const type = card.dataset.blockType;
+            if (type !== 'chart' && type !== 'mermaid') continue;
+            const capture = capturers.get(card);
+            if (!capture) continue;
+            try {
+                const dataUrl = await capture();
+                if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png;base64,')) {
+                    images[card.dataset.blockIndex] = dataUrl;
+                }
+            } catch {
+                // Skip failed capture; server falls back to data table or note.
+            }
+        }
+        return images;
+    }
+
     /** Older messages and malformed metadata always retain their text representation. */
     function restore(bubble) {
         let blocks = [];
         try { blocks = JSON.parse(bubble.dataset.blocks || '[]'); } catch { /* Markdown fallback */ }
         render(bubble, bubble.textContent || '', Array.isArray(blocks) ? blocks : [], false);
     }
-    window.RichReply = {render, restore};
+    window.RichReply = {render, restore, captureVisuals};
 })();
 

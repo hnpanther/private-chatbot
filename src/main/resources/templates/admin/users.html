@@ -79,12 +79,18 @@
                                 <div class="mono" style="font-weight:700;" dir="ltr" th:text="${u.username}"></div>
                                 <div class="mono" style="font-size:0.74rem;color:var(--text-muted);" dir="ltr"
                                      th:if="${u.email != null and !u.email.isBlank()}" th:text="${u.email}"></div>
+                                <div class="mono" style="font-size:0.74rem;color:var(--text-muted);" dir="ltr"
+                                     th:if="${u.mobile != null and !u.mobile.isBlank()}" th:text="${u.mobile}"></div>
                             </td>
                             <td th:text="${u.fullName}"></td>
                             <td>
-                                <span th:if="${u.loginType == 0}" class="pcb-badge pcb-badge-info">بدون محدودیت</span>
-                                <span th:if="${u.loginType == 1}" class="pcb-badge pcb-badge-neutral">فقط داخلی</span>
-                                <span th:if="${u.loginType == 2}" class="pcb-badge pcb-badge-brand">فقط <span class="mono" dir="ltr">AD</span></span>
+                                <div style="display:flex;flex-wrap:wrap;gap:0.25rem;">
+                                    <span th:if="${u.loginType == 0}" class="pcb-badge pcb-badge-info">بدون محدودیت</span>
+                                    <span th:if="${u.loginType == 1}" class="pcb-badge pcb-badge-neutral">فقط داخلی</span>
+                                    <span th:if="${u.loginType == 2}" class="pcb-badge pcb-badge-brand">فقط <span class="mono" dir="ltr">AD</span></span>
+                                    <span th:if="${u.otpMode != null and u.otpMode.name() == 'SECOND_STEP'}" class="pcb-badge pcb-badge-warning" title="تایید دومرحله‌ای با کد یک‌بارمصرف">OTP دومرحله‌ای</span>
+                                    <span th:if="${u.otpMode != null and u.otpMode.name() == 'ONLY'}" class="pcb-badge pcb-badge-success" title="ورود مستقیم با شماره تلفن همراه">OTP تلفن همراه</span>
+                                </div>
                             </td>
                             <td>
                                 <div style="display:flex;flex-wrap:wrap;gap:0.25rem;">
@@ -132,7 +138,9 @@
                                             th:data-username="${u.username}"
                                             th:data-fullname="${u.fullName}"
                                             th:data-email="${u.email ?: ''}"
+                                            th:data-mobile="${u.mobile ?: ''}"
                                             th:data-logintype="${u.loginType}"
+                                            th:data-otpmode="${u.otpMode != null ? u.otpMode.name() : 'NONE'}"
                                             th:data-dailylimit="${u.dailyTokenLimit ?: ''}"
                                             th:data-monthlylimit="${u.monthlyTokenLimit ?: ''}"
                                             th:data-roleids="${u.roles.![id]}"
@@ -204,14 +212,19 @@
                     <strong class="mono" dir="ltr" id="usernameDisplayText"></strong>
                 </div>
 
+                <div class="pcb-field">
+                    <label class="pcb-label" for="editFullName">نام و نام خانوادگی *</label>
+                    <input type="text" class="pcb-input" id="editFullName" name="fullName" required>
+                </div>
+
                 <div class="form-grid-2">
-                    <div class="pcb-field">
-                        <label class="pcb-label" for="editFullName">نام و نام خانوادگی *</label>
-                        <input type="text" class="pcb-input" id="editFullName" name="fullName" required>
-                    </div>
                     <div class="pcb-field">
                         <label class="pcb-label" for="editEmail">ایمیل سازمانی</label>
                         <input type="email" class="pcb-input mono" dir="ltr" id="editEmail" name="email" placeholder="user@company.local">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="editMobile">شماره تلفن همراه (برای OTP)</label>
+                        <input type="tel" class="pcb-input mono" dir="ltr" id="editMobile" name="mobile" placeholder="09123456789">
                     </div>
                 </div>
 
@@ -222,6 +235,26 @@
                         <option value="1">فقط احراز هویت داخلی (رمز عبور پایگاه داده)</option>
                         <option value="2">فقط Active Directory</option>
                     </select>
+                </div>
+
+                <!-- Phase 14 OTP Configuration -->
+                <div class="pcb-field" style="padding:0.75rem;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--bg-subtle);">
+                    <input type="hidden" id="editOtpMode" name="otpMode" value="NONE">
+                    <label style="display:flex;align-items:center;gap:0.5rem;font-weight:600;font-size:0.86rem;cursor:pointer;">
+                        <input type="checkbox" id="editOtpEnabled" data-change="syncOtpControls">
+                        <span>فعال‌سازی ورود با کد یک‌بارمصرف (OTP)</span>
+                    </label>
+                    <small id="otpAdWarning" class="pcb-hint" style="display:none;margin-top:0.35rem;"></small>
+                    <div id="otpModeOptions" style="display:none;margin-top:0.65rem;padding-right:1.4rem;">
+                        <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.83rem;margin-bottom:0.4rem;cursor:pointer;">
+                            <input type="radio" name="otpModeChoice" id="otpChoiceSecondStep" value="SECOND_STEP" data-change="syncOtpControls" checked>
+                            <span>تایید دومرحله‌ای (پس از وارد کردن نام کاربری و رمز عبور)</span>
+                        </label>
+                        <label id="otpChoiceOnlyLabel" style="display:flex;align-items:center;gap:0.45rem;font-size:0.83rem;cursor:pointer;">
+                            <input type="radio" name="otpModeChoice" id="otpChoiceOnly" value="ONLY" data-change="syncOtpControls">
+                            <span>ورود مستقیم با شماره تلفن همراه (بدون نیاز به رمز عبور)</span>
+                        </label>
+                    </div>
                 </div>
 
                 <div class="pcb-field" id="passwordGroup">

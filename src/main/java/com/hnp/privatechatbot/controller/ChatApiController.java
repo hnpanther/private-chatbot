@@ -533,9 +533,32 @@ public class ChatApiController {
                                               @RequestParam String format,
                                               @RequestParam(required = false) Integer block,
                                               @AuthenticationPrincipal UserDetails principal) {
+        return buildExportResponse(userService.findByUsername(principal.getUsername()),
+                messageId, format, block, Map.of());
+    }
+
+    /**
+     * Downloads one saved assistant reply as PDF, accepting optional browser-rendered chart/diagram
+     * PNG images (base64 data URLs keyed by block index). Images are only embedded when the caller
+     * holds {@link Permission#CHAT_DOWNLOAD_VISUAL}; otherwise charts fall back to bordered data tables.
+     */
+    @PostMapping("/message/{messageId}/export")
+    public ResponseEntity<byte[]> exportReplyWithVisuals(@PathVariable Long messageId,
+                                                         @RequestParam(defaultValue = "pdf") String format,
+                                                         @RequestParam(required = false) Integer block,
+                                                         @RequestBody(required = false) Map<String, Object> body,
+                                                         @AuthenticationPrincipal UserDetails principal) {
         User user = userService.findByUsername(principal.getUsername());
+        Map<Integer, byte[]> decodedImages = decodeExportImages(body);
+        return buildExportResponse(user, messageId, format, block, decodedImages);
+    }
+
+    private ResponseEntity<byte[]> buildExportResponse(User user, Long messageId, String format, Integer block,
+                                                       Map<Integer, byte[]> visualImages) {
         try {
-            var file = chatService.exportReply(user, messageId, format, block);
+            var file = (visualImages == null || visualImages.isEmpty())
+                    ? chatService.exportReply(user, messageId, format, block)
+                    : chatService.exportReply(user, messageId, format, block, visualImages);
             ContentDisposition disposition = ContentDisposition.attachment()
                     .filename(file.filename(), StandardCharsets.UTF_8)
                     .build();
@@ -550,6 +573,37 @@ public class ChatApiController {
                     .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
                     .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** Decodes up to 8 base64 PNG payloads supplied by the chat page for PDF embedding. */
+    private static Map<Integer, byte[]> decodeExportImages(Map<String, Object> body) {
+        if (body == null || !(body.get("images") instanceof Map<?, ?> rawImages) || rawImages.isEmpty()) {
+            return Map.of();
+        }
+        Map<Integer, byte[]> decoded = new LinkedHashMap<>();
+        int count = 0;
+        for (Map.Entry<?, ?> entry : rawImages.entrySet()) {
+            if (count >= 8) break;
+            if (entry.getKey() == null || !(entry.getValue() instanceof String rawVal) || rawVal.isBlank()) {
+                continue;
+            }
+            int idx;
+            try {
+                idx = Integer.parseInt(entry.getKey().toString().trim());
+            } catch (NumberFormatException ex) {
+                continue;
+            }
+            if (idx < 0 || idx >= 16) continue;
+            String base64 = rawVal.startsWith("data:") ? rawVal.substring(rawVal.indexOf(',') + 1) : rawVal;
+            if (base64.length() > 6_000_000) continue; // ~4.5 MB decoded ceiling
+            try {
+                decoded.put(idx, java.util.Base64.getDecoder().decode(base64));
+                count++;
+            } catch (IllegalArgumentException ignored) {
+                // Malformed base64 is safely skipped; server falls back to data table.
+            }
+        }
+        return decoded;
     }
 
     /** Exports a conversation session as a downloadable UTF-8 Markdown file. */
