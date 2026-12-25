@@ -458,8 +458,9 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 Deployment manifests live under `deploy/docker/`:
 - `deploy/docker/db/` — `docker-compose.yml`, `.env.example`, and `init-pgvector.sql` for PostgreSQL 18.7 + pgVector (`pgvector/pgvector:0.8.7-pg18-trixie`, volume mounted at `/var/lib/postgresql`).
-- `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (`--target prebuilt` and full source build, Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, and `.env.example` (uses external Tika).
-- `deploy/docker/app-tika/` — All-in-one single-container image (`Dockerfile`, `entrypoint.sh`, `config/text.json`, `config/ocr.json`, `docker-compose.yml`, `.env.example`) bundling Java 25 + Apache Tika 4.1 (`fas+eng` OCR + JPEG 2000) with both Tika lanes bound strictly to `127.0.0.1` (ports `9998`/`9999` never exposed externally).
+- `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (`--target prebuilt` and full source build, Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, `compose.behind-nginx.yml` (internal-only lockdown behind Nginx), and `.env.example` (uses external Tika).
+- `deploy/docker/app-tika/` — All-in-one single-container image (`Dockerfile`, `entrypoint.sh`, `config/text.json`, `config/ocr.json`, `docker-compose.yml`, `compose.behind-nginx.yml`, `.env.example`, `README.md`) bundling Java 25 + Apache Tika 4.1 (`fas+eng` OCR + JPEG 2000) with both Tika lanes bound strictly to `127.0.0.1` (ports `9998`/`9999` never exposed externally).
+- `deploy/docker/nginx/` — Hardened offline-ready Nginx HTTPS reverse proxy (`docker-compose.yml`, `nginx.conf`, `conf/proxy_params.conf`, `templates/default.conf.template`, `.env.example`, `README.md`) with TLS 1.2/1.3, HTTP→HTTPS redirect, SSE `proxy_buffering off`, HSTS (without duplicating Spring Security's CSP), and an isolated `private-chatbot-proxy-net` network so Spring Boot is reachable only via Nginx and Nginx cannot reach PostgreSQL.
 - `deploy/docker/tools/vllm/` — Sample GPU `vLLM` OpenAI-compatible inference Compose stack and `.env.example`.
 - `deploy/docker/tools/tika/` — Hardened two-lane Apache Tika 4.1 (`tika-text` on 9998 + `tika-ocr` Persian/English `fas+eng` & JPEG 2000 support on 9999), matching the `file-management` platform architecture.
 

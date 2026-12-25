@@ -6,15 +6,15 @@
 #
 # 1) Pre-built JAR workflow (fastest & 100% offline inside Docker):
 #      ./mvnw clean package -DskipTests
-#      docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
+#      docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:1.0.0 .
 #
 # 2) Full multi-stage source build inside Docker (default target):
-#      docker build -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
+#      docker build -f deploy/docker/app/Dockerfile -t private-chatbot:1.0.0 .
 #
 # Air-gapped / internal registry override example:
 #      docker build --target prebuilt \
 #        --build-arg RUNTIME_IMAGE=registry.local/eclipse-temurin:25-jre-noble \
-#        -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
+#        -f deploy/docker/app/Dockerfile -t private-chatbot:1.0.0 .
 # =============================================================================
 
 ARG BUILD_IMAGE=eclipse-temurin:25-jdk-noble

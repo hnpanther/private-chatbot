@@ -1,0 +1,3 @@
+# Place your TLS certificate files in this directory (ignored by Git):
+#   fullchain.pem  — server certificate + intermediate CA chain (PEM)
+#   privkey.pem    — matching private key (PEM, chmod 600)

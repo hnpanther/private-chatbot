@@ -49,3 +49,7 @@ src/main/resources/application-local.properties
 
 ### Backup settings of one server ###
 deploy/backup/backup.env
+
+### Nginx TLS certificates & private keys (never commit private keys) ###
+deploy/docker/nginx/certs/*
+!deploy/docker/nginx/certs/.gitkeep

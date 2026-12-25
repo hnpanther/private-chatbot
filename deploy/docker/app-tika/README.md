@@ -20,7 +20,7 @@ First package the application JAR locally, then assemble the all-in-one image wi
 # (On Windows PowerShell / CMD: .\mvnw.cmd clean package -DskipTests)
 
 # 2. Build the all-in-one Docker image from the repository root
-docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:1.0.0 .
 ```
 
 ### Option 2 — Full Multi-Stage Build Inside Docker
@@ -28,7 +28,7 @@ docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-c
 When you want Docker to run Maven compilation and packaging itself (without running `mvn package` beforehand):
 
 ```bash
-docker build -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+docker build -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:1.0.0 .
 ```
 
 ### Option 3 — Using Internal / Air-Gapped Registry Mirrors
@@ -41,7 +41,7 @@ docker build --target prebuilt \
   --build-arg TIKA_BASE_IMAGE=registry.local/apache/tika:4.1.0-1-full \
   --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
   -f deploy/docker/app-tika/Dockerfile \
-  -t private-chatbot-tika:latest .
+  -t private-chatbot-tika:1.0.0 .
 
 # Full build inside Docker (also overrides BUILD_IMAGE)
 docker build \
@@ -49,17 +49,17 @@ docker build \
   --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
   --build-arg TIKA_BASE_IMAGE=registry.local/apache/tika:4.1.0-1-full \
   -f deploy/docker/app-tika/Dockerfile \
-  -t private-chatbot-tika:latest .
+  -t private-chatbot-tika:1.0.0 .
 ```
 
 ## Verify the Built Image
 
 ```bash
 # Verify Persian (fas) and English (eng) Tesseract OCR languages
-docker run --rm --entrypoint tesseract private-chatbot-tika:latest --list-langs
+docker run --rm --entrypoint tesseract private-chatbot-tika:1.0.0 --list-langs
 
 # Verify bundled Java 25 JRE for Spring Boot
-docker run --rm --entrypoint /opt/java25/bin/java private-chatbot-tika:latest -version
+docker run --rm --entrypoint /opt/java25/bin/java private-chatbot-tika:1.0.0 -version
 ```
 
 ## Start with Docker Compose (From Repository Root)
@@ -99,14 +99,14 @@ docker run -d \
   -e TIKA_TEXT_URL=http://127.0.0.1:9998 \
   -e TIKA_OCR_URL=http://127.0.0.1:9999 \
   --add-host=host.docker.internal:host-gateway \
-  private-chatbot-tika:latest
+  private-chatbot-tika:1.0.0
 ```
 
 ## Export & Load for Air-Gapped Servers
 
 ```bash
 # On the build machine
-docker save -o private-chatbot-all-in-one.tar private-chatbot-tika:latest
+docker save -o private-chatbot-all-in-one.tar private-chatbot-tika:1.0.0
 
 # On the air-gapped target server
 docker load -i private-chatbot-all-in-one.tar

@@ -1,0 +1,95 @@
+# =============================================================================
+# Private Chatbot — HTTPS Reverse Proxy Virtual Host Template
+#
+# Rendered at container startup via envsubst (NGINX_ENVSUBST_FILTER restricts
+# substitution strictly to NGINX_*, UPSTREAM_*, CLIENT_*, PROXY_*, HSTS_*).
+#
+# Security design notes:
+#   - Spring Security already emits strict Content-Security-Policy (including
+#     the stricter sandbox policy on /js/diagram-frame.html), X-Frame-Options,
+#     X-Content-Type-Options, Referrer-Policy, and Permissions-Policy.
+#     Do NOT duplicate those headers here so per-route CSP rules never conflict.
+#   - OCSP stapling is intentionally omitted for 100% offline/air-gapped operation.
+# =============================================================================
+
+# ── HTTP (Port 80): Permanently Redirect All Traffic to HTTPS ────────────────
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${NGINX_SERVER_NAME};
+
+    return 301 https://$host${NGINX_HTTPS_REDIRECT_PORT}$request_uri;
+}
+
+# ── HTTPS (Port 443): TLS Termination & Reverse Proxy ────────────────────────
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${NGINX_SERVER_NAME};
+
+    # TLS certificates mounted read-only from ./certs/
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+
+    # Modern TLS configuration (Mozilla Intermediate — TLS 1.2 + TLS 1.3 only)
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_tickets off;
+
+    # Enforce HTTPS via HSTS (transport layer header owned by Nginx)
+    add_header Strict-Transport-Security "max-age=${HSTS_MAX_AGE}; includeSubDomains" always;
+
+    # Allow RAG document, attachment, and external API multipart uploads
+    client_max_body_size ${CLIENT_MAX_BODY_SIZE};
+
+    # Use Docker's embedded DNS resolver so Nginx starts cleanly even before the
+    # Spring Boot container is up and tracks container IP changes automatically.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $chatbot_upstream "http://${UPSTREAM_HOST}:${UPSTREAM_PORT}";
+
+    # Lightweight local health endpoint for Docker HEALTHCHECK (does not hit upstream)
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Deny access to accidental dotfiles
+    location ~ /\. {
+        deny all;
+        return 404;
+    }
+
+    # ── Real-Time SSE Token Streaming (Authenticated & Public Chatbots) ──────
+    # Buffering and gzip MUST be disabled so tokens flush word-by-word immediately.
+    location ~ ^/api/(chat/stream|public/chat/[^/]+/stream)$ {
+        include /etc/nginx/includes/proxy_params.conf;
+
+        proxy_buffering         off;
+        proxy_cache             off;
+        proxy_request_buffering off;
+        gzip                    off;
+        chunked_transfer_encoding on;
+
+        proxy_read_timeout ${PROXY_STREAM_READ_TIMEOUT};
+        proxy_send_timeout ${PROXY_STREAM_READ_TIMEOUT};
+
+        # Repeat HSTS because Nginx location-level add_header overrides server-level add_header
+        add_header Strict-Transport-Security "max-age=${HSTS_MAX_AGE}; includeSubDomains" always;
+        add_header X-Accel-Buffering "no" always;
+
+        proxy_pass $chatbot_upstream;
+    }
+
+    # ── All Application Pages, Static Assets, Uploads & REST APIs ────────────
+    location / {
+        include /etc/nginx/includes/proxy_params.conf;
+        proxy_read_timeout ${PROXY_READ_TIMEOUT};
+        proxy_send_timeout 120s;
+        proxy_pass $chatbot_upstream;
+    }
+}

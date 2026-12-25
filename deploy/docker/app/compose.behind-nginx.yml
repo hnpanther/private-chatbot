@@ -1,0 +1,31 @@
+# =============================================================================
+# Private Chatbot — Internal-Only Overlay Behind Nginx HTTPS Reverse Proxy
+#
+# Usage (from repository root — no `cd` required):
+#   docker compose -f deploy/docker/app/docker-compose.yml \
+#     -f deploy/docker/app/compose.behind-nginx.yml \
+#     --env-file deploy/docker/app/.env up -d --no-build
+#
+# What this overlay changes:
+#   1. Clears published host ports (`ports: !reset []`) so Spring Boot port 8081
+#      is completely unreachable from outside Docker (Nginx becomes the sole entry point).
+#   2. Exposes port 8081 strictly on the internal Docker network (`proxy_net`).
+#   3. Forces `SESSION_COOKIE_SECURE=true` so JSESSIONID is marked Secure over HTTPS.
+# =============================================================================
+
+services:
+  app:
+    ports: !reset []
+    expose:
+      - "8081"
+    environment:
+      SESSION_COOKIE_SECURE: "true"
+    networks:
+      - chatbot_net
+      - tika_net
+      - proxy_net
+
+networks:
+  proxy_net:
+    name: ${PROXY_NETWORK_NAME:-private-chatbot-proxy-net}
+    external: true

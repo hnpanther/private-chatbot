@@ -19,7 +19,13 @@ target/*.jar.original
 build/
 ProdLogs/
 data/
-deploy/
+# Exclude deploy manifests and caches while keeping app-tika runtime assets
+deploy/**
+!deploy/docker/
+!deploy/docker/app-tika/
+!deploy/docker/app-tika/config/
+!deploy/docker/app-tika/config/*.json
+!deploy/docker/app-tika/entrypoint.sh
 
 *.iml
 *.log

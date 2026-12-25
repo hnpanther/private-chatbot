@@ -1280,8 +1280,9 @@ private-chatbot/
 ├── deploy/
 │   └── docker/
 │       ├── db/             — PostgreSQL 18.7 + pgVector Docker Compose, init SQL, and .env.example
-│       ├── app/            — Multi-stage Java 25 Dockerfile, application Compose, and .env.example (external Tika)
-│       ├── app-tika/       — All-in-one Java 25 + embedded Apache Tika 4.1 image (Tika bound to 127.0.0.1 only)
+│       ├── app/            — Multi-stage Java 25 Dockerfile, application Compose, behind-nginx overlay, and .env.example
+│       ├── app-tika/       — All-in-one Java 25 + embedded Apache Tika 4.1 image (127.0.0.1 loopback only) + behind-nginx overlay
+│       ├── nginx/          — Hardened Nginx HTTPS reverse proxy (TLS 1.2/1.3, SSE-safe streaming, isolated proxy network)
 │       └── tools/
 │           ├── vllm/       — Sample GPU vLLM OpenAI-compatible inference stack (.env.example + Compose)
 │           └── tika/       — Standalone two-lane Apache Tika 4.1 stack (text + Persian/English OCR)
@@ -1423,8 +1424,8 @@ Every command below is designed to run **directly from the project root director
 
 | Deployment Variant | Dockerfile | Default Image Tag | Build Command (from repo root, after `mvn clean package -DskipTests`) | When to Use |
 |---|---|---|---|---|
-| **App only** | `deploy/docker/app/Dockerfile` | `private-chatbot:latest` | `docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:latest .` | Run alongside standalone Tika (`deploy/docker/tools/tika/`) or external extraction services |
-| **All-in-One App + Internal Tika** | `deploy/docker/app-tika/Dockerfile` | `private-chatbot-tika:latest` | `docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .` | Single container with private loopback-only Tika (`127.0.0.1:9998`/`9999`), zero external Tika exposure |
+| **App only** | `deploy/docker/app/Dockerfile` | `private-chatbot:1.0.0` | `docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:1.0.0 .` | Run alongside standalone Tika (`deploy/docker/tools/tika/`) or external extraction services |
+| **All-in-One App + Internal Tika** | `deploy/docker/app-tika/Dockerfile` | `private-chatbot-tika:1.0.0` | `docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:1.0.0 .` | Single container with private loopback-only Tika (`127.0.0.1:9998`/`9999`), zero external Tika exposure |
 | **Standalone Tika (Persian OCR)** | `deploy/docker/tools/tika/Dockerfile` | `private-chatbot/tika:4.1.0-1-fas` | `docker build -f deploy/docker/tools/tika/Dockerfile -t private-chatbot/tika:4.1.0-1-fas deploy/docker/tools/tika` | Dedicated two-lane Tika container stack (`deploy/docker/tools/tika/`) |
 
 ### 1. Build the Application JAR (`mvn clean package`)
@@ -1453,19 +1454,19 @@ Once `mvn clean package` has created `target/private-chatbot-*.jar`, build the a
 
 ```bash
 # Single-line command from project root (works in Bash, CMD, and PowerShell)
-docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
+docker build --target prebuilt -f deploy/docker/app/Dockerfile -t private-chatbot:1.0.0 .
 ```
 
 If using an internal / air-gapped registry mirror for the JRE base image:
 
 ```bash
-docker build --target prebuilt --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
+docker build --target prebuilt --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble -f deploy/docker/app/Dockerfile -t private-chatbot:1.0.0 .
 ```
 
 *(Optional — Full source build inside Docker when you have NOT run `mvn clean package` beforehand:)*
 
 ```bash
-docker build -f deploy/docker/app/Dockerfile -t private-chatbot:latest .
+docker build -f deploy/docker/app/Dockerfile -t private-chatbot:1.0.0 .
 ```
 
 ---
@@ -1500,7 +1501,7 @@ After running `mvn clean package -DskipTests`, build directly from the **reposit
 
 ```bash
 # Single-line command from project root using pre-built target/*.jar (recommended)
-docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:1.0.0 .
 ```
 
 With an internal / air-gapped registry mirror:
@@ -1510,20 +1511,20 @@ docker build --target prebuilt \
   --build-arg TIKA_BASE_IMAGE=registry.local/apache/tika:4.1.0-1-full \
   --build-arg RUNTIME_IMAGE=registry.local/library/eclipse-temurin:25-jre-noble \
   -f deploy/docker/app-tika/Dockerfile \
-  -t private-chatbot-tika:latest .
+  -t private-chatbot-tika:1.0.0 .
 ```
 
 *(Optional — Full multi-stage source build inside Docker when you have NOT run `mvn clean package` beforehand:)*
 
 ```bash
-docker build -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+docker build -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:1.0.0 .
 ```
 
 Verify that both Persian/English OCR and Java 25 are bundled inside the built image:
 
 ```bash
-docker run --rm --entrypoint tesseract private-chatbot-tika:latest --list-langs
-docker run --rm --entrypoint /opt/java25/bin/java private-chatbot-tika:latest -version
+docker run --rm --entrypoint tesseract private-chatbot-tika:1.0.0 --list-langs
+docker run --rm --entrypoint /opt/java25/bin/java private-chatbot-tika:1.0.0 -version
 ```
 
 ---
@@ -1534,11 +1535,11 @@ To move the built images to an isolated offline server:
 
 ```bash
 # Option A — Separate app + Tika deployment
-docker save -o private-chatbot-app.tar private-chatbot:latest
+docker save -o private-chatbot-app.tar private-chatbot:1.0.0
 docker save -o private-chatbot-tika-tool.tar private-chatbot/tika:4.1.0-1-fas
 
 # Option B — All-in-one app + internal Tika deployment (single image)
-docker save -o private-chatbot-all-in-one.tar private-chatbot-tika:latest
+docker save -o private-chatbot-all-in-one.tar private-chatbot-tika:1.0.0
 
 # On the air-gapped target server
 docker load -i private-chatbot-all-in-one.tar
@@ -1558,7 +1559,7 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
 
 2. **Option A — All-in-One Application + Internal Apache Tika (`deploy/docker/app-tika/`):**
    - Recommended when you want a single container where Apache Tika (`127.0.0.1:9998` / `127.0.0.1:9999`) is strictly private inside the container and unreachable from the host or Docker network. See [`deploy/docker/app-tika/README.md`](./deploy/docker/app-tika/README.md) for sizing and verification details.
-   - Start with Docker Compose using the `private-chatbot-tika:latest` image built in Step 4:
+   - Start with Docker Compose using the `private-chatbot-tika:1.0.0` image built in Step 4:
    ```bash
    cp deploy/docker/app-tika/.env.example deploy/docker/app-tika/.env
    docker compose -f deploy/docker/app-tika/docker-compose.yml --env-file deploy/docker/app-tika/.env up -d --no-build
@@ -1578,12 +1579,12 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
      -e AI_API_KEY=changeme \
      -e AI_CHAT_MODEL=Llama-4-Maverick-17B-128E-Instruct-FP8 \
      --add-host=host.docker.internal:host-gateway \
-     private-chatbot-tika:latest
+     private-chatbot-tika:1.0.0
    ```
 
 3. **Option B — Separate Application (`deploy/docker/app/`) + Standalone Tika (`deploy/docker/tools/tika/`):**
    - Use this layout when scaling the app and Tika independently or sharing Tika with other internal containers.
-   - Start the application using the `private-chatbot:latest` image built in Step 2 (or loaded via `docker load`):
+   - Start the application using the `private-chatbot:1.0.0` image built in Step 2 (or loaded via `docker load`):
    ```bash
    cp deploy/docker/app/.env.example deploy/docker/app/.env
    docker compose -f deploy/docker/app/docker-compose.yml --env-file deploy/docker/app/.env up -d --no-build
@@ -1603,10 +1604,30 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
      -e AI_API_KEY=changeme \
      -e AI_CHAT_MODEL=Llama-4-Maverick-17B-128E-Instruct-FP8 \
      --add-host=host.docker.internal:host-gateway \
-     private-chatbot:latest
+     private-chatbot:1.0.0
    ```
 
-4. **Companion AI & Extraction Tools (`deploy/docker/tools/`):**
+4. **Optional — Nginx HTTPS Reverse Proxy & Internal-Only Spring Boot Lockdown (`deploy/docker/nginx/`):**
+   - Places a hardened Nginx container (`80` → `443` HTTPS, TLS 1.2/1.3, HSTS, SSE `proxy_buffering off`, `60m` upload cap) in front of Spring Boot on an isolated Docker network (`private-chatbot-proxy-net`) so Nginx cannot reach PostgreSQL and **Spring Boot port `8081` is completely unreachable from outside Docker**.
+   - Place `fullchain.pem` and `privkey.pem` under `deploy/docker/nginx/certs/`, then run from the repository root (see [`deploy/docker/nginx/README.md`](./deploy/docker/nginx/README.md) for all details):
+   ```bash
+   # 1. Start Nginx HTTPS proxy (creates private-chatbot-proxy-net)
+   cp deploy/docker/nginx/.env.example deploy/docker/nginx/.env
+   docker compose -f deploy/docker/nginx/docker-compose.yml --env-file deploy/docker/nginx/.env up -d
+
+   # 2. Start Spring Boot locked down behind Nginx (clears host port 8081 + enables SESSION_COOKIE_SECURE=true)
+   #    For all-in-one app-tika:
+   docker compose -f deploy/docker/app-tika/docker-compose.yml \
+     -f deploy/docker/app-tika/compose.behind-nginx.yml \
+     --env-file deploy/docker/app-tika/.env up -d --no-build
+
+   #    Or for separate app:
+   docker compose -f deploy/docker/app/docker-compose.yml \
+     -f deploy/docker/app/compose.behind-nginx.yml \
+     --env-file deploy/docker/app/.env up -d --no-build
+   ```
+
+5. **Companion AI & Extraction Tools (`deploy/docker/tools/`):**
    - **Standalone Apache Tika 4.1 Text & Persian/English OCR (`deploy/docker/tools/tika/`):** Uses the `private-chatbot/tika:4.1.0-1-fas` image built in Step 3 (`tika-text` on `:9998`, `tika-ocr` on `:9999`). Only needed with Option B above (not needed with `app-tika`). See [`deploy/docker/tools/tika/README.md`](./deploy/docker/tools/tika/README.md) for details.
      ```bash
      cp deploy/docker/tools/tika/.env.example deploy/docker/tools/tika/.env

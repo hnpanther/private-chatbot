@@ -41,7 +41,7 @@ services:
 
 volumes:
   postgres_data:
-    name: private-chatbot-pg18-data
+    name: ${POSTGRES_VOLUME_NAME:-private-chatbot-pg18-data}
 
 networks:
   chatbot_net:

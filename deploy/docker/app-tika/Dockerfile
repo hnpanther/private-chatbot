@@ -10,10 +10,10 @@
 # Build workflows from the repository root (no `cd` required):
 #
 # 1) Pre-built JAR workflow (after `./mvnw clean package -DskipTests`):
-#      docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+#      docker build --target prebuilt -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:1.0.0 .
 #
 # 2) Full multi-stage source build inside Docker (default target):
-#      docker build -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:latest .
+#      docker build -f deploy/docker/app-tika/Dockerfile -t private-chatbot-tika:1.0.0 .
 # =============================================================================
 
 ARG BUILD_IMAGE=eclipse-temurin:25-jdk-noble
