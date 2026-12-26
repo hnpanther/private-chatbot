@@ -179,6 +179,8 @@ class ChatbotDelegationIntegrationTest {
                         .param("llmBaseUrl", "http://attacker.evil:9000/v1")
                         .param("llmModel", "evil-model")
                         .param("ragEnabled", "true")
+                        .param("documentsOnly", "true")
+                        .param("noAnswerMessage", "متن مدیر واحد")
                         .param("thinkingEnabled", "false")
                         .param("chartsEnabled", "true")
                         .param("tablesEnabled", "true")
@@ -191,6 +193,9 @@ class ChatbotDelegationIntegrationTest {
         assertThat(reloadedBot.getDescription()).isEqualTo("دستیار تخصصی اسناد مناقصات");
         assertThat(reloadedBot.getSystemPrompt()).isEqualTo("فقط بر اساس اسناد مناقصه پاسخ بده.");
         assertThat(reloadedBot.isThinkingEnabled()).isFalse();
+        // The answer policy belongs to the full administrator.
+        assertThat(reloadedBot.isDocumentsOnly()).isFalse();
+        assertThat(reloadedBot.getNoAnswerMessage()).isNull();
         // Infrastructure & ownership fields MUST remain untouched!
         assertThat(reloadedBot.getName()).isEqualTo("چت‌بات مناقصات " + suffix);
         assertThat(reloadedBot.getDepartment().getId()).isEqualTo(tenderDept.getId());

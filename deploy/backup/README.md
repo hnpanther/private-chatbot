@@ -97,6 +97,7 @@ Use the application version of the backup or a newer one. A newer version upgrad
 
 ## Notes
 
+- **Keep `APP_MODEL_KEY_ENCRYPTION_KEY` in a second place.** Without it, the model keys in a restored database cannot be read. When `CONFIG_FILE` is set, the backup contains this key together with the encrypted values, so store such a backup as carefully as the keys themselves.
 - **Protect the backups.** They contain all conversations and documents, and `app.env` contains passwords. The Linux scripts make them readable for their owner only. On Windows, limit access to the folder yourself. The backups are not encrypted.
 - **S3 storage:** with `APP_STORAGE_TYPE=s3` the documents are in the bucket and not in `DATA_DIR`. These scripts do not save them, so back up the bucket with the tools of the S3 server.
 - **Not included:** the logs, the model servers, the Docker images and the external report database.

@@ -105,6 +105,9 @@
                                     <span th:unless="${b.ragEnabled}" class="pcb-badge pcb-badge-neutral" title="بدون تأخیر امبدینگ RAG">
                                         RAG خاموش
                                     </span>
+                                    <span th:if="${b.documentsOnly}" class="pcb-badge pcb-badge-success" title="بدون سند مرتبط، به‌جای مدل پیام ثابت نمایش داده می‌شود">
+                                        <i class="bi bi-shield-check"></i> فقط از اسناد
+                                    </span>
                                     <span th:if="${b.thinkingEnabled}" class="pcb-badge pcb-badge-brand" title="استدلال مدل فعال است">
                                         <i class="bi bi-cpu"></i> Thinking
                                     </span>
@@ -141,6 +144,8 @@
                                             th:data-icon="${b.icon}"
                                             th:data-ragfilterkey="${b.ragFilterKey}"
                                             th:data-ragenabled="${b.ragEnabled}"
+                                            th:data-documentsonly="${b.documentsOnly}"
+                                            th:data-noanswermessage="${b.noAnswerMessage}"
                                             th:data-charts="${b.chartsEnabled}"
                                             th:data-tables="${b.tablesEnabled}"
                                             th:data-diagrams="${b.diagramsEnabled}"
@@ -354,6 +359,20 @@
                         <input type="hidden" name="_ragEnabled" value="on">
                         <span style="font-size:0.85rem;">جستجوی پایگاه دانش (RAG) قبل از ارسال پیام انجام شود</span>
                     </label>
+
+                    <div id="documentsOnlyGroup">
+                        <label class="pcb-switch-row" for="botDocumentsOnly">
+                            <input type="checkbox" name="documentsOnly" value="true" id="botDocumentsOnly" data-change="toggleDocumentsOnly">
+                            <input type="hidden" name="_documentsOnly" value="on">
+                            <span style="font-size:0.85rem;">فقط بر اساس اسناد پاسخ بدهد و از دانش عمومی مدل استفاده نکند</span>
+                        </label>
+                        <div class="pcb-field" id="noAnswerGroup" style="display:none;">
+                            <label class="pcb-label" for="botNoAnswerMessage">متن پاسخ وقتی چیزی در اسناد پیدا نشود (اختیاری)</label>
+                            <input type="text" class="pcb-input" name="noAnswerMessage" id="botNoAnswerMessage" maxlength="500"
+                                   placeholder="در اسناد این دستیار اطلاعاتی برای پاسخ به این سؤال پیدا نشد.">
+                            <span class="pcb-hint">گزارش‌های دیتابیس و فایل پیوست خود کاربر هم منبع معتبر حساب می‌شوند. جستجوی پایگاه دانش در این حالت همیشه روشن است.</span>
+                        </div>
+                    </div>
 
                     <label class="pcb-switch-row" for="botChartsEnabled">
                         <input type="checkbox" name="chartsEnabled" value="true" id="botChartsEnabled" checked>

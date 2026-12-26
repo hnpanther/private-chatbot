@@ -198,6 +198,44 @@ class LlmServiceTest {
         verify(vectorStore).similaritySearch(any(SearchRequest.class));
     }
 
+    /** Related passages are not always an answer, so the prompt carries the strict rule with the exact reply. */
+    @Test
+    void documentsOnlyRuleIsPartOfThePrompt() {
+        ChatBot bot = buildGlobalBot(null);
+        bot.setNoAnswerMessage("پاسخی در اسناد نیست");
+        when(vectorStore.similaritySearch(any(SearchRequest.class)))
+                .thenReturn(List.of(Document.builder().id("1").text("متن مرتبط").metadata(Map.of("source", "a.pdf")).score(.9).build()));
+        assertThat(systemPrompt(bot)).doesNotContain("پاسخی در اسناد نیست");
+        bot.setDocumentsOnly(true);
+        assertThat(systemPrompt(bot)).contains("متن مرتبط", "Strict rule", "پاسخی در اسناد نیست");
+    }
+
+    /** A superseded or draft chunk is never evidence for an ordinary question. */
+    @Test
+    void obsoleteChunksAreUsedOnlyForQuestionsAboutEarlierRevisions() {
+        ChatBot bot = buildGlobalBot(null);
+        when(vectorStore.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(
+                Document.builder().id("1").text("مهلت ده روز").metadata(Map.of("source", "a-r3.pdf")).score(.9).build(),
+                Document.builder().id("2").text("مهلت پنج روز").score(.9)
+                        .metadata(Map.of("source", "a-r2.pdf", "validity", "SUPERSEDED", "superseded_revision", "2")).build(),
+                Document.builder().id("3").text("مهلت بیست روز").metadata(Map.of("source", "a-r4.pdf", "validity", "DRAFT")).score(.9).build()));
+        var now = llmService.retrieveRag(bot, List.of(), "مهلت چند روز است؟");
+        assertThat(now.contextText()).contains("ده روز").doesNotContain("پنج", "بیست", "منسوخ");
+        var past = llmService.retrieveRag(bot, List.of(), "در ویرایش قبلی مهلت چند روز بود؟");
+        assertThat(past.contextText()).contains("ده روز", "[نسخهٔ منسوخ، ویرایش 2 — اکنون معتبر نیست]\nمهلت پنج روز").doesNotContain("بیست");
+        // The warning survives when the file names are hidden from the user.
+        assertThat(past.withoutSources().contextText()).contains("نسخهٔ منسوخ، ویرایش 2").doesNotContain("a-r2.pdf");
+    }
+
+    @SuppressWarnings("unchecked")
+    private String systemPrompt(ChatBot bot) {
+        org.mockito.Mockito.clearInvocations(defaultChatClient.prompt());
+        llmService.chat(bot, List.of(), "سؤال");
+        ArgumentCaptor<List<org.springframework.ai.chat.messages.Message>> sent = ArgumentCaptor.forClass(List.class);
+        verify(defaultChatClient.prompt(), org.mockito.Mockito.atLeastOnce()).messages(sent.capture());
+        return sent.getAllValues().getLast().getFirst().getText();
+    }
+
     @Test
     void weakAndUnscoredChunksAreExcludedFromBothContextAndCitations() {
         var weak = Document.builder().text("Unrelated").metadata(Map.of("source", "weak")).score(0.31).build();

@@ -53,6 +53,7 @@ public class ChatService {
     private ReplyExportService replyExportService;
     private SpreadsheetAnalysisService spreadsheetAnalysisService;
     private ReportAnswerService reportAnswerService;
+    private WholeDocumentReader wholeDocumentReader;
 
     @Autowired(required = false)
     public void setChatAttachmentService(ChatAttachmentService chatAttachmentService) {
@@ -72,6 +73,11 @@ public class ChatService {
     @Autowired(required = false)
     public void setSpreadsheetAnalysisService(SpreadsheetAnalysisService spreadsheetAnalysisService) {
         this.spreadsheetAnalysisService = spreadsheetAnalysisService;
+    }
+
+    @Autowired(required = false)
+    public void setWholeDocumentReader(WholeDocumentReader wholeDocumentReader) {
+        this.wholeDocumentReader = wholeDocumentReader;
     }
 
     @Autowired(required = false)
@@ -634,6 +640,29 @@ public class ChatService {
     public OpenedEvidence openEvidence(User user, ChatBot chatBot, Long sessionId, List<ChatMessage> history,
                                        String question, String inline, List<String> attachmentIds,
                                        String retrievalMode, boolean oversized) {
+        return openEvidence(user, chatBot, sessionId, history, question, inline, attachmentIds, retrievalMode, oversized,
+                WholeDocumentReader.Progress.NONE);
+    }
+
+    /** {@code progress} is informed while a long document is read part by part. */
+    public OpenedEvidence openEvidence(User user, ChatBot chatBot, Long sessionId, List<ChatMessage> history,
+                                       String question, String inline, List<String> attachmentIds,
+                                       String retrievalMode, boolean oversized, WholeDocumentReader.Progress progress) {
+        boolean files = oversized || (inline != null && !inline.isBlank())
+                || (attachmentIds != null && !attachmentIds.isEmpty());
+        LlmService.RagRetrievalResult smallTalk = files ? null : DocumentsOnlyPolicy.smallTalk(chatBot, question);
+        if (smallTalk != null) {
+            return new OpenedEvidence("", smallTalk, List.of());
+        }
+        OpenedEvidence found = collectEvidence(user, chatBot, sessionId, history, question, inline, attachmentIds,
+                retrievalMode, oversized, progress);
+        return new OpenedEvidence(found.text(), DocumentsOnlyPolicy.enforce(chatBot, found.rag(), files), found.privateCitations());
+    }
+
+    /** Database reports first, then verified spreadsheet figures, documents and private files. */
+    private OpenedEvidence collectEvidence(User user, ChatBot chatBot, Long sessionId, List<ChatMessage> history,
+                                           String question, String inline, List<String> attachmentIds,
+                                           String retrievalMode, boolean oversized, WholeDocumentReader.Progress progress) {
         // A file sent with this message is the subject of the question. Otherwise an approved report comes first.
         boolean filesInTurn = attachmentIds != null && !attachmentIds.isEmpty();
         if (reportAnswerService != null && !filesInTurn
@@ -656,6 +685,10 @@ public class ChatService {
         LlmService.RagRetrievalResult rag = org
                 ? LlmService.RagRetrievalResult.withFiles(llmService.retrieveRag(chatBot, history, question), inline)
                 : LlmService.RagRetrievalResult.empty();
+        if (org && !filesPresent && wholeDocumentReader != null) {
+            rag = wholeDocumentReader.read(chatBot, history, question, rag,
+                    !user.hasPermission(Permission.CHAT_VIEW_CITATIONS), progress);
+        }
         if (rag != null && !user.hasPermission(Permission.CHAT_VIEW_CITATIONS)) {
             rag = rag.withoutSources();
         }
@@ -806,6 +839,8 @@ public class ChatService {
         if (rag != null && rag.contextText() != null) {
             chars += rag.contextText().length();
         }
+        // Reading a long document part by part also used the model.
+        if (rag != null) chars += rag.readChars();
         return Math.max(1, (int) Math.ceil(chars / 3.2));
     }
 

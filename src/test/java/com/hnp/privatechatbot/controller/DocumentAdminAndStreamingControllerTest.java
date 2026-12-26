@@ -87,7 +87,7 @@ class DocumentAdminAndStreamingControllerTest {
         alice.setUsername("alice");
         alice.setDepartments(Set.of(hrDept));
         alice.setRoles(Set.of(new Role("ROLE_DEPT_ADMIN", "Department Manager")));
-        lenient().when(chatService.openEvidence(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean()))
+        lenient().when(chatService.openEvidence(any(), any(), any(), any(), any(), any(), any(), any(), anyBoolean(), any()))
                 .thenReturn(new ChatService.OpenedEvidence("", LlmService.RagRetrievalResult.empty(), List.of()));
     }
 
@@ -145,7 +145,7 @@ class DocumentAdminAndStreamingControllerTest {
         assertThat(body).containsSubsequence("event:meta", "event:retry", "event:token", "event:blocks", "event:done")
                 .doesNotContain("event:error").containsOnlyOnce("event:meta");
         verify(chatService).prepareStreamingTurn(alice, 5L, null, "chart", false);
-        verify(chatService).openEvidence(eq(alice), eq(hrBot), eq(77L), any(), eq("chart"), any(), any(), any(), eq(false));
+        verify(chatService).openEvidence(eq(alice), eq(hrBot), eq(77L), any(), eq("chart"), any(), any(), any(), eq(false), any());
         verify(llmService, org.mockito.Mockito.times(2)).streamChat(eq(hrBot), anyList(), eq("chart"), eq(rag), any());
         verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq(reply), anyList(), anyInt(),
                 argThat(blocks -> blocks.size() == 1 && blocks.getFirst().type().equals("chart")));
@@ -161,7 +161,7 @@ class DocumentAdminAndStreamingControllerTest {
                 .thenReturn(new ChatService.PreparedTurn(hrBot, 77L, "سلام", "سلام", List.of()));
 
         RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L, Set.of(RagCitationDto.Method.EXACT));
-        when(chatService.openEvidence(eq(alice), eq(hrBot), any(), any(), eq("سلام"), any(), any(), any(), anyBoolean()))
+        when(chatService.openEvidence(eq(alice), eq(hrBot), any(), any(), eq("سلام"), any(), any(), any(), anyBoolean(), any()))
                 .thenReturn(new ChatService.OpenedEvidence("",
                         new LlmService.RagRetrievalResult("متن مستند", List.of(citation)), List.of()));
         when(llmService.streamChat(eq(hrBot), anyList(), eq("سلام"), any(), any()))
@@ -254,7 +254,7 @@ class DocumentAdminAndStreamingControllerTest {
                 .thenReturn(new ChatService.PreparedTurn(hrBot, 88L, "سلام", "سلام", List.of()));
 
         RagCitationDto citation = new RagCitationDto("policy.pdf", "صفحه ۱", "متن مستند", 12L, Set.of(RagCitationDto.Method.EXACT));
-        when(chatService.openEvidence(eq(bob), eq(hrBot), any(), any(), eq("سلام"), any(), any(), any(), anyBoolean()))
+        when(chatService.openEvidence(eq(bob), eq(hrBot), any(), any(), eq("سلام"), any(), any(), any(), anyBoolean(), any()))
                 .thenReturn(new ChatService.OpenedEvidence("",
                         new LlmService.RagRetrievalResult("متن مستند", List.of(citation)), List.of()));
         when(llmService.streamChat(eq(hrBot), anyList(), eq("سلام"), any(), any()))
@@ -542,5 +542,20 @@ class DocumentAdminAndStreamingControllerTest {
                 .andExpect(flash().attributeExists("success", "error"));
         verify(documentService).setEnabled(1L, false, alice, false);
         verify(documentService, org.mockito.Mockito.never()).deleteDocument(any(), any(), anyBoolean());
+    }
+
+    /** Every selected document is checked on its own, and an unknown state changes nothing. */
+    @Test
+    @WithMockUser(username = "admin", roles = {"ADMIN"})
+    void validityIsChangedForTheSelectionAndRefusesUnknownStates() throws Exception {
+        mockMvc.perform(post("/admin/documents/validity").param("ids", "1,2").param("validity", "SUPERSEDED").with(csrf()))
+                .andExpect(redirectedUrl("/admin/documents"));
+        verify(documentService).setValidity(eq(1L), eq(com.hnp.privatechatbot.entity.KnowledgeDocument.Validity.SUPERSEDED), any(), eq(true));
+        verify(documentService).setValidity(eq(2L), eq(com.hnp.privatechatbot.entity.KnowledgeDocument.Validity.SUPERSEDED), any(), eq(true));
+        mockMvc.perform(post("/admin/documents/validity").param("ids", "3").param("validity", "AUTO").with(csrf()));
+        verify(documentService).setValidity(eq(3L), eq(null), any(), eq(true));
+        mockMvc.perform(post("/admin/documents/validity").param("ids", "4").param("validity", "X").with(csrf()));
+        verify(documentService, org.mockito.Mockito.never()).setValidity(eq(4L), any(), any(), eq(true));
+        mockMvc.perform(post("/admin/documents/validity").param("ids", "4").param("validity", "DRAFT")).andExpect(status().isForbidden());
     }
 }

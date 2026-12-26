@@ -7,18 +7,23 @@ import com.hnp.privatechatbot.repository.OtpChallengeRepository;
 import com.hnp.privatechatbot.repository.UserRepository;
 import com.hnp.privatechatbot.security.LoginAttempts;
 import com.hnp.privatechatbot.util.OtpCryptoUtil;
+import com.hnp.privatechatbot.util.SlidingWindow;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Coordinates durable one-time password (OTP) challenges for both:
@@ -50,9 +55,20 @@ public class OtpAuthService {
     private final AppSettingService appSettingService;
     private final OtpWebhookClient webhookClient;
     private final LoginAttempts loginAttempts;
+    private final TransactionTemplate transaction;
 
-    /** Sliding window timestamps per client IP to prevent SMS flooding. */
-    private final Map<String, ConcurrentLinkedDeque<Long>> ipRequests = new ConcurrentHashMap<>();
+    /** Requests per client IP to prevent SMS flooding. */
+    private final SlidingWindow ipRequests = new SlidingWindow(Duration.ofMinutes(RATE_WINDOW_MINUTES), 50_000);
+
+    /**
+     * Mobile-only codes are issued and sent in the background, so the response takes the same time for a known and
+     * an unknown number. The queue is limited, and a refused task is only logged.
+     */
+    private final ThreadPoolExecutor dispatcher = new ThreadPoolExecutor(4, 4, 1, TimeUnit.MINUTES,
+            new ArrayBlockingQueue<>(200), Thread.ofPlatform().name("otp-dispatch-", 0).daemon().factory());
+
+    /** The only answer to a failed mobile-only verification, whatever the reason was. */
+    static final String MOBILE_CODE_REFUSED = "کد تایید نامعتبر یا منقضی شده است.";
 
     /** Result of initiating an OTP challenge. */
     public record StartResult(boolean started, String challengeId, String maskedDestination,
@@ -92,8 +108,8 @@ public class OtpAuthService {
     /**
      * Issues a second-step OTP challenge after password authentication succeeded.
      * Refuses sign-in if the webhook is disabled, unreachable, or the user has no delivery contact.
+     * No transaction is open while the webhook answers.
      */
-    @Transactional
     public StartResult startSecondStep(User user, String sessionId, String remoteIp) {
         if (user == null || !user.isEnabled()) {
             return StartResult.fail("disabled", "حساب کاربری غیرفعال است.");
@@ -112,14 +128,13 @@ public class OtpAuthService {
             return StartResult.fail("rate_limited", "تعداد درخواست‌های کد یک‌بارمصرف بیش از حد مجاز است. دقایقی دیگر تلاش کنید.");
         }
         String masked = OtpCryptoUtil.maskMobile(mobile);
-        return issueAndDispatch(user, sessionId, OtpChallenge.PURPOSE_SECOND_STEP, masked, cfg);
+        return issueAndDispatch(UUID.randomUUID().toString(), user, sessionId, OtpChallenge.PURPOSE_SECOND_STEP, masked, cfg);
     }
 
     /**
-     * Handles a passwordless mobile-phone sign-in request ({@code OtpMode.ONLY}).
-     * Always returns a non-disclosing state to avoid enumerating registered mobile numbers.
+     * Handles a passwordless mobile-phone sign-in request ({@code OtpMode.ONLY}). The result never depends on the
+     * number: every request receives a challenge id, and only the log says why no code was sent.
      */
-    @Transactional
     public StartResult requestMobileOnlyLogin(String rawMobile, String sessionId, String remoteIp) {
         AppSettingService.OtpWebhookSettings cfg = appSettingService.getOtpWebhookSettings();
         if (!cfg.enabled() || !cfg.mobileLoginEnabled() || cfg.url().isBlank()) {
@@ -128,59 +143,105 @@ public class OtpAuthService {
         if (!allowIpRequest(remoteIp)) {
             return StartResult.fail("rate_limited", "تعداد درخواست‌ها بیش از حد مجاز است. دقایقی دیگر تلاش کنید.");
         }
-        String normalized;
-        try {
-            normalized = OtpCryptoUtil.normalizeMobile(rawMobile);
-        } catch (IllegalArgumentException ex) {
-            return StartResult.ok(null, null);
-        }
-        if (normalized == null) {
-            return StartResult.ok(null, null);
-        }
+        String requestId = UUID.randomUUID().toString();
+        inBackground(() -> issueMobileCode(requestId, rawMobile, sessionId, cfg));
+        return StartResult.ok(requestId, null);
+    }
 
-        List<User> matches = userRepository.findByMobile(normalized);
+    private void issueMobileCode(String requestId, String rawMobile, String sessionId, AppSettingService.OtpWebhookSettings cfg) {
+        String mobile;
+        try {
+            mobile = OtpCryptoUtil.normalizeMobile(rawMobile);
+        } catch (IllegalArgumentException ex) {
+            mobile = null;
+        }
+        List<User> matches = mobile == null ? List.of() : userRepository.findByMobile(mobile);
         if (matches.size() != 1) {
-            if (matches.size() > 1) {
-                log.warn("Mobile-only OTP refused due to ambiguous mobile match count={}", matches.size());
-            }
-            return StartResult.ok(null, null);
+            log.info("Mobile sign-in code not sent: mobile={}, accounts={}", OtpCryptoUtil.maskMobile(mobile), matches.size());
+            return;
         }
         User user = matches.getFirst();
-        if (!user.isEnabled()
-                || user.getLoginType() == User.LOGIN_TYPE_AD_ONLY
-                || user.getEffectiveOtpMode() != OtpMode.ONLY
-                || loginAttempts.isLocked(user.getUsername())) {
-            return StartResult.ok(null, null);
+        String refused = refusal(user, RESEND_COOLDOWN_SECONDS);
+        if (refused != null) {
+            log.info("Mobile sign-in code not sent: user={}, reason={}", user.getUsername(), refused);
+            return;
         }
-        if (!allowUserRequest(user.getId()) || isInResendCooldown(user.getId())) {
-            return StartResult.ok(null, null);
-        }
-        StartResult issued = issueAndDispatch(user, sessionId, OtpChallenge.PURPOSE_MOBILE_ONLY, null, cfg);
-        if (!issued.started()) {
-            // Do not leak whether the number existed on webhook error during mobile-only flow,
-            // except when the webhook itself is completely unreachable.
-            return StartResult.fail("unavailable", "سرویس ارسال کد یک‌بارمصرف در دسترس نیست. کمی بعد دوباره تلاش کنید.");
-        }
-        return issued;
+        issueAndDispatch(requestId, user, sessionId, OtpChallenge.PURPOSE_MOBILE_ONLY, null, cfg);
+    }
+
+    /** Why this account receives no mobile-only code now, or null. */
+    private String refusal(User user, int cooldownSeconds) {
+        if (!user.isEnabled()) return "disabled";
+        if (user.getLoginType() == User.LOGIN_TYPE_AD_ONLY || user.getEffectiveOtpMode() != OtpMode.ONLY) return "sign-in method";
+        if (loginAttempts.isLocked(user.getUsername())) return "locked";
+        if (isInResendCooldown(user.getId(), cooldownSeconds)) return "cooldown";
+        return allowUserRequest(user.getId()) ? null : "rate limit";
     }
 
     /**
-     * Resends a fresh 6-digit code for an existing session-bound challenge after enforcing the 60s cooldown.
+     * Requests another mobile-only code. The caller enforces the waiting time by session, because it must also apply
+     * to an unknown number. The answer is the same for every number.
      */
-    @Transactional
+    public StartResult resendMobileOnly(String challengeId, String sessionId, String remoteIp) {
+        AppSettingService.OtpWebhookSettings cfg = appSettingService.getOtpWebhookSettings();
+        if (!cfg.enabled() || !cfg.mobileLoginEnabled() || cfg.url().isBlank()) {
+            return StartResult.fail("mobile_disabled", "ورود مستقیم با شماره تلفن همراه غیرفعال شده است.");
+        }
+        if (!allowIpRequest(remoteIp)) {
+            return StartResult.fail("rate_limited", "تعداد درخواست‌ها بیش از حد مجاز است. دقایقی دیگر تلاش کنید.");
+        }
+        String requestId = UUID.randomUUID().toString();
+        inBackground(() -> {
+            OtpChallenge current = challengeId == null ? null : challengeRepository.findById(challengeId).orElse(null);
+            if (current == null || !sessionId.equals(current.getSessionId())
+                    || !OtpChallenge.PURPOSE_MOBILE_ONLY.equals(current.getPurpose())) {
+                log.info("Mobile sign-in code not sent again: no earlier code in this session");
+                return;
+            }
+            // The first code was stored shortly after the session began to wait, so allow for that difference.
+            User user = current.getUser();
+            String refused = refusal(user, RESEND_COOLDOWN_SECONDS - 10);
+            if (refused != null) {
+                log.info("Mobile sign-in code not sent again: user={}, reason={}", user.getUsername(), refused);
+                return;
+            }
+            issueAndDispatch(requestId, user, sessionId, OtpChallenge.PURPOSE_MOBILE_ONLY, null, cfg);
+        });
+        return StartResult.ok(requestId, null);
+    }
+
+    private void inBackground(Runnable task) {
+        try {
+            dispatcher.execute(() -> {
+                try {
+                    task.run();
+                } catch (RuntimeException ex) {
+                    log.error("Mobile sign-in code could not be issued", ex);
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            log.warn("Mobile sign-in code dropped: too many requests are waiting");
+        }
+    }
+
+    /**
+     * Resends a second-step code for an existing session-bound challenge after enforcing the 60s cooldown.
+     * The password was already verified, so the exact reason may be shown.
+     */
     public StartResult resend(String challengeId, String sessionId, String remoteIp) {
         if (challengeId == null || challengeId.isBlank() || sessionId == null) {
             return StartResult.fail("missing", "نشست تایید کد معتبر نیست. لطفاً دوباره وارد شوید.");
         }
         OtpChallenge current = challengeRepository.findById(challengeId).orElse(null);
-        if (current == null || !sessionId.equals(current.getSessionId())) {
+        if (current == null || !sessionId.equals(current.getSessionId())
+                || !OtpChallenge.PURPOSE_SECOND_STEP.equals(current.getPurpose())) {
             return StartResult.fail("missing", "نشست تایید کد معتبر نیست. لطفاً دوباره وارد شوید.");
         }
         User user = current.getUser();
         if (user == null || !user.isEnabled() || loginAttempts.isLocked(user.getUsername())) {
             return StartResult.fail("locked", "امکان ارسال مجدد کد وجود ندارد.");
         }
-        if (isInResendCooldown(user.getId())) {
+        if (isInResendCooldown(user.getId(), RESEND_COOLDOWN_SECONDS)) {
             return StartResult.fail("cooldown", "لطفاً حداقل ۶۰ ثانیه پیش از درخواست مجدد کد صبر کنید.");
         }
         if (!allowIpRequest(remoteIp) || !allowUserRequest(user.getId())) {
@@ -190,32 +251,38 @@ public class OtpAuthService {
         if (!cfg.enabled() || cfg.url().isBlank()) {
             return StartResult.fail("unavailable", "سرویس ارسال کد یک‌بارمصرف در دسترس نیست.");
         }
-        if (OtpChallenge.PURPOSE_MOBILE_ONLY.equals(current.getPurpose()) && !cfg.mobileLoginEnabled()) {
-            current.setCancelled(true);
-            challengeRepository.save(current);
-            return StartResult.fail("mobile_disabled", "ورود مستقیم با شماره تلفن همراه غیرفعال شده است.");
-        }
-        return issueAndDispatch(user, sessionId, current.getPurpose(), current.getMaskedDestination(), cfg);
+        return issueAndDispatch(UUID.randomUUID().toString(), user, sessionId, current.getPurpose(), current.getMaskedDestination(), cfg);
     }
 
     /**
      * Verifies a submitted 6-digit code against the session-bound durable challenge.
      * Wrong codes increment the attempt counter and count toward {@link LoginAttempts} lockout.
+     *
+     * @param mobileOnly the session started without a password, so a refusal must not say whether the number is known
      */
     @Transactional
-    public VerifyResult verify(String challengeId, String sessionId, String rawCode, String remoteIp) {
+    public VerifyResult verify(String challengeId, String sessionId, String rawCode, String remoteIp, boolean mobileOnly) {
         String code = OtpCryptoUtil.normalizeOtpCode(rawCode);
         if (code.length() != 6 || !code.chars().allMatch(Character::isDigit)) {
             return VerifyResult.fail(false, "کد تایید باید ۶ رقم باشد.");
         }
+        VerifyResult result = check(challengeId, sessionId, code, remoteIp);
+        if (mobileOnly && !result.verified()) {
+            log.info("Mobile sign-in refused: locked={}, reason={}", result.locked(), result.errorMessageFa());
+            return VerifyResult.fail(false, MOBILE_CODE_REFUSED);
+        }
+        return result;
+    }
+
+    private VerifyResult check(String challengeId, String sessionId, String code, String remoteIp) {
         if (challengeId == null || challengeId.isBlank() || sessionId == null) {
-            return VerifyResult.fail(false, "کد تایید نامعتبر یا منقضی شده است.");
+            return VerifyResult.fail(false, MOBILE_CODE_REFUSED);
         }
         OtpChallenge challenge = challengeRepository.findById(challengeId).orElse(null);
         if (challenge == null || !sessionId.equals(challenge.getSessionId())) {
             return VerifyResult.fail(false, "کد تایید نامعتبر یا منقضی شده است.");
         }
-        // Re-check policy at verification time so turning off mobile login immediately invalidates in-flight codes.
+        // Checked again here, so turning off mobile login invalidates codes that were already sent.
         if (OtpChallenge.PURPOSE_MOBILE_ONLY.equals(challenge.getPurpose()) && !isMobileLoginEnabled()) {
             challenge.setCancelled(true);
             challengeRepository.save(challenge);
@@ -288,10 +355,9 @@ public class OtpAuthService {
         return webhookClient.send(cfg, payload);
     }
 
-    private StartResult issueAndDispatch(User user, String sessionId, String purpose,
+    /** Commits the challenge, calls the webhook without a database connection, and cancels the challenge on failure. */
+    private StartResult issueAndDispatch(String requestId, User user, String sessionId, String purpose,
                                          String maskedDestination, AppSettingService.OtpWebhookSettings cfg) {
-        challengeRepository.cancelActiveByUserId(user.getId());
-        String requestId = UUID.randomUUID().toString();
         String code = OtpCryptoUtil.generateSixDigitCode();
         LocalDateTime now = LocalDateTime.now();
 
@@ -306,7 +372,10 @@ public class OtpAuthService {
         challenge.setMaxAttempts(MAX_ATTEMPTS);
         challenge.setCreatedAt(now);
         challenge.setExpiresAt(now.plusSeconds(CODE_TTL_SECONDS));
-        challengeRepository.save(challenge);
+        transaction.executeWithoutResult(status -> {
+            challengeRepository.cancelActiveByUserId(user.getId());
+            challengeRepository.save(challenge);
+        });
 
         OtpWebhookClient.Payload payload = new OtpWebhookClient.Payload(
                 requestId,
@@ -316,22 +385,40 @@ public class OtpAuthService {
                 CODE_TTL_SECONDS,
                 purpose
         );
-        OtpWebhookClient.DeliveryResult result = webhookClient.send(cfg, payload);
-        if (!result.accepted()) {
-            challenge.setCancelled(true);
-            challengeRepository.save(challenge);
+        boolean accepted = false;
+        try {
+            accepted = webhookClient.send(cfg, payload).accepted();
+        } finally {
+            if (!accepted) {
+                transaction.executeWithoutResult(status -> challengeRepository.cancelById(requestId));
+            }
+        }
+        if (!accepted) {
+            log.warn("OTP delivery failed: user={}, purpose={}", user.getUsername(), purpose);
             return StartResult.fail("unavailable", "ارسال کد یک‌بارمصرف با خطا مواجه شد. لطفاً با مدیر سامانه تماس بگیرید.");
         }
         return StartResult.ok(requestId, maskedDestination);
+    }
+
+    /** Removes idle addresses and old challenges. The limits need only the challenges of the last minutes. */
+    @Scheduled(fixedDelay = 10, initialDelay = 10, timeUnit = TimeUnit.MINUTES)
+    void removeExpired() {
+        ipRequests.purge();
+        transaction.executeWithoutResult(status -> challengeRepository.deleteExpiredBefore(LocalDateTime.now().minusDays(1)));
+    }
+
+    @PreDestroy
+    void stopDispatcher() {
+        dispatcher.shutdown();
     }
 
     private String hashChallengeCode(String challengeId, String code) {
         return OtpCryptoUtil.hmacSha256Hex(appSettingService.otpHashKey(), challengeId + ":" + code);
     }
 
-    private boolean isInResendCooldown(Long userId) {
+    private boolean isInResendCooldown(Long userId, int seconds) {
         return challengeRepository.findTopByUserIdOrderByCreatedAtDesc(userId)
-                .map(last -> Duration.between(last.getCreatedAt(), LocalDateTime.now()).getSeconds() < RESEND_COOLDOWN_SECONDS)
+                .map(last -> Duration.between(last.getCreatedAt(), LocalDateTime.now()).getSeconds() < seconds)
                 .orElse(false);
     }
 
@@ -341,19 +428,6 @@ public class OtpAuthService {
     }
 
     private boolean allowIpRequest(String remoteIp) {
-        String key = (remoteIp == null || remoteIp.isBlank()) ? "unknown" : remoteIp.trim();
-        long now = System.currentTimeMillis();
-        long cutoff = now - Duration.ofMinutes(RATE_WINDOW_MINUTES).toMillis();
-        ConcurrentLinkedDeque<Long> queue = ipRequests.computeIfAbsent(key, k -> new ConcurrentLinkedDeque<>());
-        synchronized (queue) {
-            while (!queue.isEmpty() && queue.peekFirst() < cutoff) {
-                queue.pollFirst();
-            }
-            if (queue.size() >= MAX_REQUESTS_PER_IP_WINDOW) {
-                return false;
-            }
-            queue.addLast(now);
-            return true;
-        }
+        return ipRequests.allow(remoteIp == null || remoteIp.isBlank() ? "unknown" : remoteIp.trim(), MAX_REQUESTS_PER_IP_WINDOW);
     }
 }

@@ -233,6 +233,44 @@ public class DocumentAdminController {
         return "redirect:/admin/documents";
     }
 
+    /** Marks documents as valid, superseded or draft. {@code AUTO} returns them to the automatic comparison of revisions. */
+    @PostMapping("/validity")
+    public String setDocumentsValidity(@RequestParam List<Long> ids, @RequestParam String validity,
+                                       Authentication authentication, RedirectAttributes ra) {
+        KnowledgeDocument.Validity value;
+        try {
+            value = "AUTO".equals(validity) ? null : KnowledgeDocument.Validity.valueOf(validity);
+        } catch (IllegalArgumentException e) {
+            ra.addFlashAttribute("error", "وضعیت اعتبار انتخاب‌شده معتبر نیست.");
+            return "redirect:/admin/documents";
+        }
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        int changed = 0;
+        int refused = 0;
+        for (Long id : new java.util.LinkedHashSet<>(ids)) {
+            try {
+                documentService.setValidity(id, value, actor, fullAdmin);
+                changed++;
+            } catch (Exception e) {
+                refused++;
+                log.warn("Document validity could not be changed: documentId={}, validity={}, reason={}", id, validity, e.getMessage());
+            }
+        }
+        if (changed > 0) {
+            ra.addFlashAttribute("success", changed + switch (validity) {
+                case "SUPERSEDED" -> " سند منسوخ شد و فقط در سؤال دربارهٔ نسخه‌های قبلی استفاده می‌شود.";
+                case "DRAFT" -> " سند پیش‌نویس است و در پاسخ‌ها استفاده نمی‌شود.";
+                case "AUTO" -> " سند به تشخیص خودکار نسخهٔ معتبر برگشت.";
+                default -> " سند معتبر است و در پاسخ‌ها استفاده می‌شود.";
+            });
+        }
+        if (refused > 0) {
+            ra.addFlashAttribute("error", refused + " سند تغییر نکرد. دسترسی خود یا وجود سند را بررسی کنید.");
+        }
+        return "redirect:/admin/documents";
+    }
+
     /** Enforce the same document access checks for pause, resume and priority changes. */
     @PostMapping("/{id}/job")
     public String controlJob(@PathVariable Long id, @RequestParam String action, Authentication auth,

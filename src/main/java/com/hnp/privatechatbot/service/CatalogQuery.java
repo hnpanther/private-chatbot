@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.util.ControlledDocument;
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.util.TextSearch;
 import java.util.Comparator;
@@ -15,21 +16,49 @@ record CatalogQuery(Intent intent, String type, List<String> keys, String search
     private static final Pattern TYPE = Pattern.compile(
             "مناقصات|مناقصه|قرارداد|آیین نامه|آیین‌نامه|آییننامه|دستورالعمل|نرم افزار|تجهیزات|(?<![آ-ی])نامه|اسناد|سند|مدارک");
     private static final Pattern COUNT = Pattern.compile("تعداد|چند\\s*(?:تا\\s*)?(?:مناقص|قرارداد|سند|نامه|دستورالعمل|مدرک|آیین|تجهیز)|چندتاست");
-    private static final Pattern LIST = Pattern.compile("لیست|فهرست|همه|تمامی|کلیه|نام ببر|چه مناقص|(?:شماره|موضوع) (?:مناقصات|مناقصه ها)|مناقصات رو بده");
+    private static final Pattern LIST = Pattern.compile("(?<!چک ?)لیست|فهرست|همه|تمامی|کلیه|نام ببر|چه مناقص|(?:شماره|موضوع) (?:مناقصات|مناقصه ها)|مناقصات رو بده");
     private static final Pattern DETAIL = Pattern.compile(
-            "کارفرما|برنده|پیمانکار|مقدار|قیمت|شرکت کننده|مبلغ|مهلت|تاریخ|تضمین|ضمانت|شرایط|مدت|محل|زمان|هزینه|نحوه|جزئیات|مدارک لازم|پرداخت|خلاصه|بند |ماده |الزام|مقایسه|تفاوت");
+            "کارفرما|برنده|پیمانکار|مقدار|قیمت|شرکت کننده|مبلغ|مهلت|تاریخ|تضمین|ضمانت|شرایط|مدت|محل|زمان|هزینه|نحوه|جزئیات|مدارک لازم|پرداخت|خلاصه|بند |ماده |الزام|مقایسه|تفاوت|چطور|چگونه|پر کن");
     private static final Pattern SHORT = Pattern.compile(
             "(?<![آ-ی])(?:مناقصه|مناقصات|قرارداد|نامه|سند|آیین نامه|دستورالعمل|تجهیزات)\\s*(?:های?\\s*)?(?:(?:با )?(?:کد|شماره)\\s*)?[:#-]?\\s*(\\d{1,12})(?!\\d)");
     private static final Pattern PAIR = Pattern.compile("(?:و|با|،|,|تا)\\s*(\\d{2,12})(?!\\d)");
-    private static final Pattern CODE = Pattern.compile("(?<![a-z0-9])([a-z]{2,12}[-_/]\\d{2,12})(?![a-z0-9])");
+    private static final Pattern CODE = Pattern.compile("(?<![a-z0-9])([a-z]{2,12}(?:[-_/][a-z]{1,6}){1,3}[-_/]\\d{1,12}(?:[-_/]\\d{1,3})?|[a-z]{2,12}[-_/]\\d{2,12})(?![a-z0-9])");
     private static final Pattern TOPIC = Pattern.compile("موضوع|عنوان|مربوط به چی|درباره چی|چیه|چیست|برای چیه");
 
     private static final Pattern REFERENCE = Pattern.compile(
             "تضمینش|ضمانتش|مبلغش|مهلتش|موضوعش|شرایطش|(?:این|همون|همان|اون|آن) (?:مناقصه|قرارداد|سند|نامه)");
 
+    private static final Pattern CODE_REFERENCE = Pattern.compile("(?:این|همون|همان|اون) (?:روش اجرایی|دستورالعمل|فرم|نظام نامه|آیین نامه|مدرک|سند|نامه)"
+            + "|(?:^|\\s)(?:آن|اون)(?:\\s|$)|موضوعش|شرایطش|خلاصه.?اش|چک.?لیستش");
+
+    /**
+     * Carries the document code of the latest question that named one, so "what did the previous revision say?"
+     * stays with the same document. Null when the question does not refer to it.
+     */
+    private static String resolveCode(String question, List<ChatMessage> history) {
+        String q = normalize(question);
+        if (!CODE_REFERENCE.matcher(q).find() && !DocumentHistory.of(question).asked()) return null;
+        String rest = DocumentHistory.strip(q);
+        if (rest.matches(".*\\d.*") || rest.contains("مناقصه") || rest.contains("قرارداد")) return null;
+        for (ChatMessage previous : history.reversed()) {
+            if (previous.getRole() != ChatMessage.Role.USER || previous.getContent() == null
+                    || previous.getContent().equals(question)) continue;
+            String content = DocumentHistory.strip(normalize(previous.getContent()));
+            var codes = CODE.matcher(content).results().map(m -> m.group(1)).distinct().toList();
+            if (codes.size() == 1 && ControlledDocument.isCode(codes.getFirst())) return codes.getFirst() + " " + question;
+            // Only a chain of references may reach back further than the previous question.
+            if (!codes.isEmpty() || (!CODE_REFERENCE.matcher(content).find()
+                    && !DocumentHistory.of(previous.getContent()).asked())) return null;
+        }
+        return null;
+    }
+
     /** Carry a single explicit identifier across an immediate reference, never an old answer or a list. */
     static String resolveReference(String question, List<ChatMessage> history) {
-        if (history == null || history.isEmpty() || !REFERENCE.matcher(question).find()
+        if (history == null || history.isEmpty()) return question;
+        String coded = resolveCode(question, history);
+        if (coded != null) return coded;
+        if (!REFERENCE.matcher(question).find()
                 || question.matches(".*\\p{Nd}.*") || parse(question) != null) return question;
         for (ChatMessage previous : history.reversed()) {
             if (previous.getRole() != ChatMessage.Role.USER) continue;
@@ -53,7 +82,8 @@ record CatalogQuery(Intent intent, String type, List<String> keys, String search
 
     /** @param types names by code. Types added or renamed by the administrator are recognized by these names. */
     static CatalogQuery parse(String question, Map<String, String> types) {
-        String q = normalize(question);
+        // A revision number is not a document number. CatalogRetrieval reads it from the question itself.
+        String q = DocumentHistory.strip(normalize(question));
         var custom = customType(q, types);
         if (custom != null) q = custom.getValue();
         var te = CatalogExtractor.TE.matcher(q);

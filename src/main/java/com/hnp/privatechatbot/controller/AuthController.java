@@ -40,6 +40,8 @@ public class AuthController {
     private final HttpSessionSecurityContextRepository securityContextRepository =
             new HttpSessionSecurityContextRepository();
 
+    private static final String SESSION_OTP_REQUESTED_AT = "OTP_REQUESTED_AT";
+
     @Autowired
     public AuthController(@Autowired(required = false) OtpAuthService otpAuthService,
                           @Autowired(required = false) UserService userService) {
@@ -86,8 +88,7 @@ public class AuthController {
 
     /**
      * Starts a passwordless mobile-phone OTP login flow. Always redirects to {@code /login/otp}
-     * with a uniform non-disclosing notice unless mobile login is disabled, the webhook is unavailable,
-     * or the caller is rate-limited.
+     * with a uniform non-disclosing notice unless mobile login is disabled or the caller is rate-limited.
      */
     @PostMapping("/login/otp/request")
     public String requestMobileOtp(@RequestParam String mobile,
@@ -109,11 +110,8 @@ public class AuthController {
         }
 
         session.setAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_ACTIVE, Boolean.TRUE);
-        if (result.challengeId() != null) {
-            session.setAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_CHALLENGE_ID, result.challengeId());
-        } else {
-            session.removeAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_CHALLENGE_ID);
-        }
+        session.setAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_CHALLENGE_ID, result.challengeId());
+        session.setAttribute(SESSION_OTP_REQUESTED_AT, System.currentTimeMillis());
         session.removeAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_MASKED_DEST);
         session.setAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_PURPOSE, OtpChallenge.PURPOSE_MOBILE_ONLY);
         ra.addFlashAttribute("infoMsg", "در صورت مجاز بودن شماره واردشده، کد تایید ۶ رقمی ارسال شد.");
@@ -155,7 +153,7 @@ public class AuthController {
 
         String challengeId = (String) session.getAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_CHALLENGE_ID);
         OtpAuthService.VerifyResult result = otpAuthService.verify(
-                challengeId, session.getId(), code, request.getRemoteAddr());
+                challengeId, session.getId(), code, request.getRemoteAddr(), isMobileOnly(session));
         if (!result.verified()) {
             if (result.locked()) {
                 clearOtpSession(session);
@@ -189,9 +187,8 @@ public class AuthController {
             return "redirect:/login";
         }
         String challengeId = (String) session.getAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_CHALLENGE_ID);
-        if (challengeId == null) {
-            ra.addFlashAttribute("infoMsg", "در صورت مجاز بودن شماره واردشده، کد تایید جدید ارسال شد.");
-            return "redirect:/login/otp";
+        if (isMobileOnly(session)) {
+            return resendMobileOnly(challengeId, session, request, ra);
         }
         OtpAuthService.StartResult resent = otpAuthService.resend(
                 challengeId, session.getId(), request.getRemoteAddr());
@@ -204,11 +201,35 @@ public class AuthController {
         return "redirect:/login/otp";
     }
 
+    /** The waiting time is kept in the session, so an unknown number has to wait as well. */
+    private String resendMobileOnly(String challengeId, HttpSession session, HttpServletRequest request, RedirectAttributes ra) {
+        Object requestedAt = session.getAttribute(SESSION_OTP_REQUESTED_AT);
+        long waited = System.currentTimeMillis() - (requestedAt instanceof Long time ? time : 0L);
+        if (waited < OtpAuthService.RESEND_COOLDOWN_SECONDS * 1000L) {
+            ra.addFlashAttribute("errorMsg", "لطفاً حداقل ۶۰ ثانیه پیش از درخواست مجدد کد صبر کنید.");
+            return "redirect:/login/otp";
+        }
+        OtpAuthService.StartResult resent = otpAuthService.resendMobileOnly(challengeId, session.getId(), request.getRemoteAddr());
+        if (!resent.started()) {
+            ra.addFlashAttribute("errorMsg", resent.errorMessageFa());
+            return "redirect:/login/otp";
+        }
+        session.setAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_CHALLENGE_ID, resent.challengeId());
+        session.setAttribute(SESSION_OTP_REQUESTED_AT, System.currentTimeMillis());
+        ra.addFlashAttribute("infoMsg", "در صورت مجاز بودن شماره واردشده، کد تایید جدید ارسال شد.");
+        return "redirect:/login/otp";
+    }
+
+    private static boolean isMobileOnly(HttpSession session) {
+        return OtpChallenge.PURPOSE_MOBILE_ONLY.equals(session.getAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_PURPOSE));
+    }
+
     private static void clearOtpSession(HttpSession session) {
         session.removeAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_ACTIVE);
         session.removeAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_CHALLENGE_ID);
         session.removeAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_MASKED_DEST);
         session.removeAttribute(OtpAwareAuthenticationSuccessHandler.SESSION_OTP_PURPOSE);
+        session.removeAttribute(SESSION_OTP_REQUESTED_AT);
     }
 
     private static String mapOtpError(String code) {

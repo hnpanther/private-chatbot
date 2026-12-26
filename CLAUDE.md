@@ -51,6 +51,8 @@ Authentication mirrors the `file-management` enterprise security architecture:
 - `User.mobile` (unique normalized index `uq_users_mobile`) and `User.otpMode` (`NONE`, `SECOND_STEP`, `ONLY`) are enforced both in `UserService` and in `/admin/users`. Active Directory-only users (`loginType=2`) cannot select `ONLY`.
 - `OtpService` issues HMAC-hashed challenges in `otp_challenges` with expiry, resend cooldown, max-attempt lockout, and session ID rotation after verification.
 - `OtpSecretCrypto` encrypts the webhook secret at rest with AES-256-GCM (`APP_OTP_ENCRYPTION_KEY`).
+- Mobile-only sign-in answers identically for known and unknown numbers in every step (`requestMobileOnlyLogin`, `resendMobileOnly`, `verify` with `mobileOnly`). Log the reason instead of returning it. Codes are issued in the background to keep the response time equal.
+- `SlidingWindow` limits requests per IP address here and in `PublicChatService`, with a fixed maximum of addresses.
 - `OtpWebhookClient` signs webhook POST payloads with `HMAC-SHA256` (`X-OTP-Signature`) and enforces SSRF checks (blocks embedded URL credentials, `0.0.0.0`, `::`, and link-local `169.254.0.0/16`).
 - Independent fail-closed admin setting `otp.webhook.mobile-login-enabled` (default `false`): when disabled, `/login` hides the mobile sign-in tab and `OtpLoginController` rejects mobile-only `/login/otp/request`, `/login/otp/verify`, and `/login/otp/resend` requests server-side.
 
@@ -167,6 +169,18 @@ Store retrieval methods with each citation. Only `ROLE_ADMIN` may receive method
 
 **Hidden sources:** Without `CHAT_VIEW_CITATIONS`, neither the user nor the model receives a file name, location or report name. `ChatService.openEvidence` applies `RagRetrievalResult.withoutSources()`, which depends on the passage header written by `LlmService`, and `ReportAnswerService` leaves the title out itself. Catalog titles come from file names, so `CatalogRetrieval` and `CatalogExtractor.withoutTitle` prepare a second version in `RagRetrievalResult.concealed`. Only a document list may show a title to this user, and only a verified one. Citations are still stored for the audit pages. A new kind of evidence must follow the same rule.
 
+**Only from documents (Flyway V11):** `ChatBot.documentsOnly` is applied by `DocumentsOnlyPolicy` in `ChatService.openEvidence` and `PublicChatService.prepareTurn`. Without evidence the application answers itself and the model is not called. A new source of evidence must be recognized in `DocumentsOnlyPolicy.enforce`.
+
+**Document validity (Flyway V11):** `KnowledgeDocument.validity` is copied to `metadata.validity` of the chunks. `SUPERSEDED` is used only when `DocumentHistory` recognizes a question about earlier revisions, and `DRAFT` never. Every query over `vector_store` or the catalog that feeds an answer needs this rule next to the scope and `enabled` rules. `DocumentValidityService` compares revisions after each committed `CatalogChanged` event, so publish that event after any change of files, scope or catalog data. It never touches rows with `validity_locked`. `ControlledDocument` holds the code and revision patterns.
+
+**Whole documents:** `WholeDocumentReader` replaces the passages of a summary or checklist question when one document was identified. It uses `LlmService.ask` for each part and `RagRetrievalResult.appendix` for the notice about unread parts. `readChars` counts the reading for the quota. The stream sends `status` events and stops the reading when the client leaves.
+
+### Network Calls and Transactions
+No transaction may be open while a model, embedding server, webhook or file service answers. `ScopedVectorSearch.search` therefore has no `@Transactional`, and `OtpAuthService` commits the challenge, calls the webhook and cancels the challenge in a second transaction on failure. `DB_POOL_SIZE` must stay above `app.llm.max-concurrent-requests`.
+
+### Model Keys
+`ModelKeyCipher` encrypts `ChatBot.llmApiKey` in `AdminService.saveChatBot` and decrypts it only in `LlmService.buildOpenAiClient`. An unreadable key must fail there. Never fall back to the global key, because it would be sent to the address of that chatbot.
+
 ### Offline Deployment
 All HTML templates use WebJar paths (`/webjars/**`) — no CDN dependencies.
 Bootstrap RTL and Bootstrap Icons are bundled via Maven WebJars served automatically by Spring Boot.
@@ -277,6 +291,7 @@ src/test/java/com/hnp/privatechatbot/
 | `DB_URL`               | `jdbc:postgresql://localhost:5432/chatbot_db`    | PostgreSQL JDBC URL |
 | `DB_USERNAME`          | `postgres`                                       | DB username |
 | `DB_PASSWORD`          | `postgres`                                       | DB password |
+| `DB_POOL_SIZE` | `24` | Database connections per instance. Keep it above the limit of simultaneous model requests (16) |
 | `AI_BASE_URL`          | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** SDK appends `/chat/completions` automatically. |
 | `AI_API_KEY`           | `changeme`                                       | Global chat API key. Use `apikey <key>` only if required by the OpenAI-compatible API. |
 | `AI_CHAT_MODEL`        | *(none — must set)*                              | Chat model name as returned by the provider |
@@ -309,6 +324,9 @@ src/test/java/com/hnp/privatechatbot/
 | `RAG_CHUNK_MAX_SIZE`   | `2600`                                           | Maximum characters kept in one intact structural section before splitting |
 | `RAG_CHUNK_OVERLAP`    | `200`                                            | Character overlap when splitting oversized sections |
 | `RAG_NEIGHBOR_WINDOW`  | `1`                                              | Adjacent chunks (`chunk_index +/- N`) expanded within the same `section_path` (`0` disables) |
+| `RAG_AUTO_SUPERSEDE` | `true` | Mark older revisions of an IMS document as superseded automatically |
+| `RAG_WHOLE_DOCUMENT_MAX_CALLS` | `8` | Most model calls for reading one long document. `0` turns whole-document answers off |
+| `RAG_WHOLE_DOCUMENT_SECONDS` | `180` | No further part of a long document is started after this time |
 | `LOG_PATH`             | `ProdLogs`                                       | Directory for app.log and daily archives |
 | `SERVER_PORT`          | `8081`                                           | HTTP server port |
 | `AUTH_MAX_FAILED_ATTEMPTS` | `5`                                          | Consecutive wrong passwords per username before temporary lockout |
@@ -325,6 +343,7 @@ src/test/java/com/hnp/privatechatbot/
 | `AD_VERIFY_CERTIFICATE`| `true`                                           | `false` disables all TLS certificate checks (`CERT_NONE`, logs warning) |
 | `SESSION_COOKIE_SECURE`| `false`                                          | Set `true` behind HTTPS to mark `JSESSIONID` as `Secure` |
 | `APP_OTP_ENCRYPTION_KEY` | *(empty)*                                      | Base64 32-byte AES-256-GCM key for encrypting the OTP webhook secret at rest |
+| `APP_MODEL_KEY_ENCRYPTION_KEY` | *(built-in value, not secret)* | Encrypts the model keys of chatbots in the database. Set your own value in production and back it up separately |
 | `PUBLIC_CHAT_ENABLED`  | `false`                                          | Deployment-level fail-closed switch for `/public/chat/{slug}` and `/api/public/chat/**` |
 | `QUOTA_GLOBAL_DAILY_TOKENS` | `0`                                         | Fallback global daily token quota (`0` = unlimited) |
 | `QUOTA_GLOBAL_MONTHLY_TOKENS` | `0`                                       | Fallback global monthly token quota (`0` = unlimited) |
@@ -414,6 +433,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/documents/upload         | Upload files to `data/` and queue extraction/embedding |
 | POST   | /admin/documents/upload-file    | Upload one file and return JSON. The dialog sends a multi-file selection through this route |
 | POST   | /admin/documents/delete         | Delete the selected documents. Access is checked for each document |
+| POST   | /admin/documents/validity       | Set `VALID`, `SUPERSEDED`, `DRAFT` or `AUTO` for the selected documents |
 | POST   | /admin/documents/enabled        | Enable or disable the selected documents without deleting them |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
 | POST   | /admin/documents/{id}/job       | Pause, resume or change an authorized job priority |

@@ -187,6 +187,7 @@ public class KnowledgeDocumentService {
     @Autowired private DocumentCatalogService catalog;
     @Autowired private DocumentIndexService index;
     @Autowired private DocumentScanService scanner;
+    @Autowired private org.springframework.context.ApplicationEventPublisher events;
     @Value("${app.jobs.max-attempts:4}")
     private int maxAttempts = 4;
     private final ScheduledExecutorService leases = Executors.newSingleThreadScheduledExecutor(
@@ -431,6 +432,7 @@ public class KnowledgeDocumentService {
         }
         if (index != null) {
             index.changeScope(doc,buildScopeMetadata(doc));
+            catalogChanged();
             return documentRepository.save(doc);
         }
         doc.setStatus(KnowledgeDocument.Status.QUEUED);
@@ -508,6 +510,7 @@ public class KnowledgeDocumentService {
             storageService.deleteQuietly(doc.getStoredPath());
         }
         documentRepository.delete(doc);
+        catalogChanged();
         log.info("Deleted knowledge document id={}, file='{}'", documentId, doc.getOriginalFilename());
     }
 
@@ -524,8 +527,58 @@ public class KnowledgeDocumentService {
         doc.setEnabled(enabled);
         if (index != null) index.changeScope(doc, buildScopeMetadata(doc));
         documentRepository.save(doc);
+        catalogChanged();
         log.info("Knowledge document {}: id={}, actor={}", enabled ? "enabled" : "disabled", documentId,
                 actor != null ? actor.getUsername() : "admin");
+    }
+
+    /**
+     * Marks a document as valid, superseded or draft, or returns the decision to the automatic rule with null.
+     * It needs the same authority as disabling, because it changes the answers of every assigned chatbot.
+     */
+    @Transactional
+    public void setValidity(Long documentId, KnowledgeDocument.Validity validity, User actor, boolean isFullAdmin) {
+        if (jobs != null) jobs.lockDocument(documentId);
+        KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
+        requireSoleControl(doc, actor, isFullAdmin);
+        doc.setValidityLocked(validity != null);
+        applyValidity(doc, validity == null ? KnowledgeDocument.Validity.VALID : validity);
+        catalogChanged();
+        log.info("Knowledge document validity set: id={}, validity={}, actor={}", documentId,
+                validity == null ? "AUTOMATIC" : validity, actor != null ? actor.getUsername() : "admin");
+    }
+
+    /** Stores the automatic decision. A value that a person chose in the meantime stays. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void applyAutomaticValidity(long documentId, KnowledgeDocument.Validity validity) {
+        jobs.lockDocument(documentId);
+        KnowledgeDocument doc = documentRepository.findById(documentId).orElse(null);
+        if (doc == null || doc.isValidityLocked() || doc.getValidity() == validity) return;
+        applyValidity(doc, validity);
+        log.info("Knowledge document validity changed automatically: id={}, validity={}", documentId, validity);
+    }
+
+    private void applyValidity(KnowledgeDocument doc, KnowledgeDocument.Validity validity) {
+        doc.setValidity(validity);
+        documentRepository.save(doc);
+        if (index != null) index.changeValidity(doc, validityMetadata(doc));
+    }
+
+    /** Chunk metadata of a document that is not valid. A valid document has none, like documents from before V11. */
+    private Map<String, Object> validityMetadata(KnowledgeDocument doc) {
+        if (doc.getValidity() == KnowledgeDocument.Validity.VALID) return Map.of();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put(DocumentHistory.VALIDITY, doc.getValidity().name());
+        if (doc.getValidity() == KnowledgeDocument.Validity.SUPERSEDED && catalog != null && doc.getId() != null) {
+            var entry = catalog.entries(List.of(doc.getId())).get(doc.getId());
+            if (entry != null && !entry.revision().isBlank()) meta.put(DocumentHistory.REVISION, entry.revision());
+        }
+        return meta;
+    }
+
+    /** Lets {@link DocumentValidityService} compare the revisions again after this transaction. */
+    private void catalogChanged() {
+        if (events != null) events.publishEvent(new DocumentValidityService.CatalogChanged());
     }
 
     /** Actions that affect every chatbot of a document need authority over all of them. */
@@ -680,6 +733,7 @@ public class KnowledgeDocumentService {
                 List<String> chunkIds = new ArrayList<>(chunks.size());
                 List<Document> vectorDocs = new ArrayList<>(chunks.size());
                 Map<String, Object> scopeMeta = buildScopeMetadata(current);
+                scopeMeta.putAll(validityMetadata(current));
 
                 // Phase R1.3: Extract cover catalog identity upfront so every non-tabular chunk carries a
                 // self-describing contextual header ([<type> <number> | <subject> | <section_path>]) into embedding.
@@ -1200,7 +1254,7 @@ public class KnowledgeDocumentService {
                                           String sectionPath) {
         List<String> segments = new ArrayList<>(3);
         if (entry != null) {
-            String typeLabel = CatalogExtractor.TYPES.getOrDefault(entry.type(), "سند");
+            String typeLabel = CatalogExtractor.typeName(entry.type());
             String identity = (entry.number() != null && !entry.number().isBlank())
                     ? entry.number().strip()
                     : safeTruncate(entry.title() != null ? entry.title().strip() : "", 60);

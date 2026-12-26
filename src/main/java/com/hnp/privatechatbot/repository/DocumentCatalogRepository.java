@@ -1,6 +1,8 @@
 package com.hnp.privatechatbot.repository;
 
 import com.hnp.privatechatbot.dto.CatalogEntry;
+import com.hnp.privatechatbot.util.ControlledDocument;
+import com.hnp.privatechatbot.util.TextSearch;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.document.Document;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,7 +19,7 @@ import java.util.Map;
 public class DocumentCatalogRepository {
     private final JdbcTemplate db;
     private static final String SELECT = """
-            SELECT d.id,d.original_filename,d.chunk_count,m.*,
+            SELECT d.id,d.original_filename,d.chunk_count,d.validity,m.*,
                 (SELECT string_agg(l.type_code, ',') FROM document_type_links l WHERE l.document_id=d.id) AS types
             FROM knowledge_documents d
             JOIN document_metadata m ON m.document_id=d.id WHERE d.status='INDEXED'
@@ -28,9 +30,13 @@ public class DocumentCatalogRepository {
             rs.getString("title"), rs.getString("subject"), rs.getString("revision"), rs.getString("summary"),
             rs.getString("keywords"), rs.getString("attributes"), rs.getInt("confidence"),
             rs.getBoolean("verified"), rs.getString("source_page"),
-            rs.getString("types") == null ? List.of(rs.getString("document_type")) : List.of(rs.getString("types").split(",")));
+            rs.getString("types") == null ? List.of(rs.getString("document_type")) : List.of(rs.getString("types").split(",")),
+            "SUPERSEDED".equals(rs.getString("validity")));
 
     /** Disabled files are left out here, so inventory answers and counts ignore them as well. */
+    private static final String VALID = " AND d.validity='VALID' ";
+    /** A draft is never used, not even for a question about earlier revisions. */
+    private static final String VALID_OR_SUPERSEDED = " AND d.validity<>'DRAFT' ";
     private static final String SCOPE = """
             AND d.enabled AND (d.global_scope OR EXISTS (SELECT 1 FROM knowledge_document_chatbots a
                 WHERE a.document_id=d.id AND a.chatbot_id=?))
@@ -44,8 +50,13 @@ public class DocumentCatalogRepository {
 
     /** Push identifier selection into SQL so a single question does not load every cover. */
     public List<CatalogEntry> select(long botId, String type, List<String> keys) {
+        return select(botId, type, keys, false);
+    }
+
+    /** {@code history} also returns superseded revisions. */
+    public List<CatalogEntry> select(long botId, String type, List<String> keys, boolean history) {
         var parameters = new java.util.ArrayList<Object>(List.of(botId, type, type));
-        String sql = SELECT + SCOPE;
+        String sql = SELECT + SCOPE + (history ? VALID_OR_SUPERSEDED : VALID);
         if (!keys.isEmpty()) {
             sql += " AND m.normalized_number IN (" + String.join(",", java.util.Collections.nCopies(keys.size(), "?")) + ")";
             parameters.addAll(keys);
@@ -55,7 +66,7 @@ public class DocumentCatalogRepository {
 
     /** Count authorized files for diagnostics without loading their contents. */
     public int countVisible(long botId, String type) {
-        return db.queryForObject("SELECT count(*) FROM (" + SELECT + SCOPE + ") scoped", Integer.class, botId, type, type);
+        return db.queryForObject("SELECT count(*) FROM (" + SELECT + SCOPE + VALID + ") scoped", Integer.class, botId, type, type);
     }
 
     /** For the administrator review page only. */
@@ -99,6 +110,13 @@ public class DocumentCatalogRepository {
                 .stream().findFirst().orElse("");
     }
 
+    /** The administrator may have created a management system type before V11 did, with the same name and another code. */
+    private String sameName(String code) {
+        String name = ControlledDocument.NAMES.get(code);
+        return name == null ? code : db.queryForList("SELECT code FROM document_types WHERE normalized_name=?", String.class,
+                TextSearch.compact(name)).stream().findFirst().orElse(code);
+    }
+
     /** Serialize writes per file and never let a background refresh overwrite a reviewed entry. */
     @Transactional
     public void save(CatalogEntry row) {
@@ -109,7 +127,8 @@ public class DocumentCatalogRepository {
         if (!flags.isEmpty()) db.update("DELETE FROM document_metadata WHERE document_id=?", row.id());
         // The administrator may have deleted a type that the automatic extraction still recognizes.
         var known = db.queryForList("SELECT code FROM document_types", String.class);
-        var types = row.types().stream().filter(known::contains).distinct().toList();
+        var types = row.types().stream().map(code -> known.contains(code) ? code : sameName(code))
+                .filter(known::contains).distinct().toList();
         if (types.isEmpty()) types = List.of("OTHER");
         String main = types.contains(row.type()) ? row.type() : types.getFirst();
         db.update("""

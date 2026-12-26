@@ -28,6 +28,7 @@ public class DocumentCatalogService {
     private final DocumentTypeService documentTypes;
     private final DocumentJobRepository jobs;
     private final TransactionTemplate transactions;
+    private final org.springframework.context.ApplicationEventPublisher events;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** Recover previously indexed files and interrupted catalog writes without OCR or embeddings. */
@@ -66,6 +67,7 @@ public class DocumentCatalogService {
             jobs.progress(ticket,"PUBLISHING",99);
             repository.save(result);
             jobs.complete(ticket);
+            changed();
         });
     }
 
@@ -73,11 +75,22 @@ public class DocumentCatalogService {
     public void indexed(KnowledgeDocument doc, List<Document> chunks) {
         repository.save(CatalogExtractor.extract(doc.getId(), doc.getOriginalFilename(), doc.getChunkCount(),
                 chunks.stream().limit(8).toList()));
+        changed();
+    }
+
+    /** Compare the revisions again once the current transaction is committed. */
+    private void changed() {
+        events.publishEvent(new DocumentValidityService.CatalogChanged());
     }
 
     /** Load only live assignments for a request. */
     List<CatalogEntry> visible(long botId, String type, List<String> keys) {
         return repository.select(botId, type, keys);
+    }
+
+    /** {@code history} adds superseded revisions, for a question that asks about them. */
+    List<CatalogEntry> visible(long botId, String type, List<String> keys, boolean history) {
+        return repository.select(botId, type, keys, history);
     }
 
     /** Limit diagnostic counts to the same scope as the actual retrieval. */
@@ -118,5 +131,6 @@ public class DocumentCatalogService {
         repository.save(new CatalogEntry(id, "", 0, type, number.strip(), CatalogExtractor.key(number),
                 title.strip(), subject.strip(), revision.strip(), summary.strip(), keywords.strip(),
                 attributes, 100, true, location.strip(), types));
+        changed();
     }
 }

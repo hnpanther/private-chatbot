@@ -153,6 +153,10 @@ public class AdminService {
         return chatBotRepository.findById(id);
     }
 
+    /** Absent in unit tests, which then store keys as given. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ModelKeyCipher modelKeys;
+
     @Transactional
     public ChatBot saveChatBot(ChatBot chatBot) {
         boolean isNew = chatBot.getId() == null;
@@ -164,6 +168,10 @@ public class AdminService {
                 chatBot.isRagEnabled(),
                 chatBot.isThinkingEnabled());
 
+        DocumentsOnlyPolicy.normalize(chatBot);
+        if (modelKeys != null) {
+            chatBot.setLlmApiKey(modelKeys.encrypt(chatBot.getLlmApiKey()));
+        }
         ChatBot saved = chatBotRepository.save(chatBot);
         llmService.evictCache(saved.getId());
         log.info("ChatBot saved: id={}, name={}", saved.getId(), saved.getName());

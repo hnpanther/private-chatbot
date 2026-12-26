@@ -17,6 +17,7 @@ import com.hnp.privatechatbot.service.LlmService;
 import com.hnp.privatechatbot.service.QuotaExceededException;
 import com.hnp.privatechatbot.service.SpreadsheetAnalysisService;
 import com.hnp.privatechatbot.service.UserService;
+import com.hnp.privatechatbot.service.WholeDocumentReader;
 import com.hnp.privatechatbot.util.ShamsiDateUtil;
 import jakarta.annotation.PreDestroy;
 import jakarta.validation.Valid;
@@ -81,6 +82,10 @@ public class ChatApiController {
 
     @Value("${app.llm.read-timeout-seconds:300}")
     private int readTimeoutSeconds = 300;
+
+    /** A long document is read before the answer starts, so the connection stays open for longer. */
+    @Value("${app.rag.whole-document-seconds:180}")
+    private int wholeDocumentSeconds = 180;
 
     @Autowired
     public ChatApiController(ChatCapacity capacity,
@@ -163,6 +168,7 @@ public class ChatApiController {
      * <p>SSE event protocol:
      * <ol>
      *   <li>{@code event: meta} — {@code {"sessionId": 42, "sessionTitle": "..."}}</li>
+     *   <li>{@code event: status} — {@code {"part": 2, "total": 5}} while a long document is read</li>
      *   <li>{@code event: citations} — {@code {"citations": [...]}}</li>
      *   <li>{@code event: token} — {@code {"delta": "..."}} (emitted per streamed chunk)</li>
      *   <li>{@code event: blocks} — validated ranges, with a final complete snapshot</li>
@@ -210,7 +216,8 @@ public class ChatApiController {
                 return busyResponse();
             }
 
-            SseEmitter emitter = new SseEmitter(Math.max(60_000L, (readTimeoutSeconds + 30L) * 1000L));
+            SseEmitter emitter = new SseEmitter(
+                    Math.max(60_000L, (readTimeoutSeconds + wholeDocumentSeconds + 30L) * 1000L));
             Sinks.Empty<Void> stop = Sinks.empty();
             emitter.onCompletion(stop::tryEmitEmpty);
             emitter.onTimeout(stop::tryEmitEmpty);
@@ -274,10 +281,16 @@ public class ChatApiController {
             return;
         }
 
+        var left = new java.util.concurrent.atomic.AtomicBoolean();
+        stop.asMono().subscribe(ignored -> { }, ignored -> { }, () -> left.set(true));
         ChatService.OpenedEvidence opened;
         try {
             opened = chatService.openEvidence(user, turn.chatBot(), turn.sessionId(), turn.history(),
-                    turn.userMessage(), attachmentContext, attachmentIds, retrievalMode, oversized);
+                    turn.userMessage(), attachmentContext, attachmentIds, retrievalMode, oversized,
+                    (part, total) -> !left.get() && sendSseEvent(emitter, "status", Map.of("part", part, "total", total)));
+        } catch (WholeDocumentReader.Cancelled ex) {
+            log.debug("Client left while a document was read: sessionId={}", turn.sessionId());
+            return;
         } catch (IllegalArgumentException ex) {
             sendSseEvent(emitter, "error", Map.of("errorMessage", ex.getMessage()));
             return;

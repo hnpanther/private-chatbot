@@ -75,10 +75,17 @@ public class LlmService {
      *
      * @param concealed the direct answer, or without one the prompt text, in the version for users who may not see
      *                  the sources. Null when both versions are equal.
+     * @param readChars characters that {@link WholeDocumentReader} sent and received before the answer, for the quota
      */
     public record RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer,
                                      boolean noEvidence, String appendix, boolean sourcesHidden,
-                                     String concealed) {
+                                     String concealed, int readChars) {
+        /** An answer without a preceding reading of the whole document. */
+        private RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer,
+                                   boolean noEvidence, String appendix, boolean sourcesHidden, String concealed) {
+            this(contextText, citations, directAnswer, noEvidence, appendix, sourcesHidden, concealed, 0);
+        }
+
         /** The user may see the sources. */
         public RagRetrievalResult(String contextText, List<RagCitationDto> citations, String directAnswer,
                                   boolean noEvidence, String appendix) {
@@ -87,7 +94,7 @@ public class LlmService {
 
         /** Add the version without document titles. */
         RagRetrievalResult concealedAs(String value) {
-            return new RagRetrievalResult(contextText, citations, directAnswer, noEvidence, appendix, sourcesHidden, value);
+            return new RagRetrievalResult(contextText, citations, directAnswer, noEvidence, appendix, sourcesHidden, value, readChars);
         }
 
         /** Every source except a database report. */
@@ -102,6 +109,16 @@ public class LlmService {
          */
         public static RagRetrievalResult report(String instructionsAndRows, List<RagCitationDto> citations, String appendix) {
             return new RagRetrievalResult(instructionsAndRows, citations, null, false, appendix);
+        }
+
+        /** A complete document, or notes about all of its parts. {@code warning} names the parts that were not read. */
+        static RagRetrievalResult wholeDocument(String context, List<RagCitationDto> citations, String warning, int readChars) {
+            return new RagRetrievalResult(context, citations, null, false, warning, false, null, readChars);
+        }
+
+        /** Report rows bring their own instructions. Notes of a document use the ordinary evidence rules. */
+        boolean ownInstructions() {
+            return appendix != null && readChars == 0;
         }
 
         /** Evidence was found, or none was needed. */
@@ -152,7 +169,7 @@ public class LlmService {
                 }
             }
             return new RagRetrievalResult(text, citations, direct && concealed != null ? concealed : directAnswer,
-                    noEvidence, appendix, true, null);
+                    noEvidence, appendix, true, null, readChars);
         }
 
         public static RagRetrievalResult empty() {
@@ -257,7 +274,7 @@ public class LlmService {
     private static final Pattern SOURCE_REQUEST = Pattern.compile(
             "سند|اسناد|مستند|منبع|منابع|پایگاه دانش|سازمان|پرونده|گزارش|فایل|آیین.نامه|document|source|knowledge base|report|file", Pattern.CASE_INSENSITIVE);
     private static final Pattern FOLLOW_UP = Pattern.compile(
-            "همان|همون|قبلی|ادامه بده|بیشتر توضیح|توضیح بیشتر|در موردش|درباره.اش|در این مورد|این (?:سند|موضوع|مورد|گزارش)|"
+            "همان|همون|قبلی|(?:خلاصه|کوتاه|ساده|کامل|دقیق|واضح)[ \u200c]?تر(?:\\s|ش|$)|^\\s*(?:به \\S+ )?ترجمه(?:.?اش)? کن|خلاصه.?اش|چک.?لیستش|ادامه بده|بیشتر توضیح|توضیح بیشتر|در موردش|درباره.اش|در این مورد|این (?:سند|موضوع|مورد|گزارش)|"
                     + "(?:^|\\s)(?:آن|اون|آنها|اونا|اینها)(?:\\s|$)|\\b(?:follow[ -]?up|previous|continue|elaborate|that document|tell me more|about it)\\b",
             Pattern.CASE_INSENSITIVE);
 
@@ -356,7 +373,7 @@ public class LlmService {
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
         List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext,
-                rag != null && rag.noEvidence(), allowThinking, images, rag != null && rag.appendix() != null, rag != null && rag.sourcesHidden());
+                rag != null && rag.noEvidence(), allowThinking, images, rag != null && rag.ownInstructions(), rag != null && rag.sourcesHidden());
         ChatClient client = resolveChatClient(chatBot);
 
         try {
@@ -455,7 +472,7 @@ public class LlmService {
         boolean allowThinking = thinkingOverride != null ? thinkingOverride : chatBot.isThinkingEnabled();
         String ragContext = rag != null ? rag.contextText() : "";
         List<Message> messages = buildMessages(chatBot, rag != null && rag.scoped() ? List.of() : history, userMessage, ragContext,
-                rag != null && rag.noEvidence(), allowThinking, images, rag != null && rag.appendix() != null, rag != null && rag.sourcesHidden());
+                rag != null && rag.noEvidence(), allowThinking, images, rag != null && rag.ownInstructions(), rag != null && rag.sourcesHidden());
         ChatClient client = resolveChatClient(chatBot);
 
         log.debug("streamChat(): chatbotId={}, provider={}, allowThinking={}, ragCitations={}",
@@ -535,7 +552,7 @@ public class LlmService {
             return RagRetrievalResult.empty();
         }
         // Rendering supplied values needs no evidence from unrelated internal files.
-        if (VISUAL.matcher(userMessage).find() && SUPPLIED_DATA.matcher(userMessage).find()
+        if (!chatBot.isDocumentsOnly() && VISUAL.matcher(userMessage).find() && SUPPLIED_DATA.matcher(userMessage).find()
                 && !SOURCE_REQUEST.matcher(userMessage).find()) {
             return RagRetrievalResult.empty();
         }
@@ -602,13 +619,19 @@ public class LlmService {
         };
     }
 
+    /** Absent in unit tests, whose keys are plain. */
+    @Autowired(required = false)
+    private ModelKeyCipher modelKeys;
+
     /**
      * Constructs a per-chatbot OpenAI-compatible client preserving custom {@code Authorization}
      * header schemes ({@code Bearer <key>} and {@code apikey <key>}).
      */
     private ChatClient buildOpenAiClient(ChatBot chatBot) {
         String baseUrl   = nonBlank(chatBot.getLlmBaseUrl(), globalBaseUrl);
-        String storedKey = nonBlank(chatBot.getLlmApiKey(),  globalApiKey);
+        // An unreadable key fails here. Sending the global key to the address of this chatbot would leak it.
+        String ownKey    = modelKeys == null ? chatBot.getLlmApiKey() : modelKeys.decrypt(chatBot.getLlmApiKey());
+        String storedKey = nonBlank(ownKey, globalApiKey);
         String model     = nonBlank(chatBot.getLlmModel(),   globalModel);
 
         log.debug("Building OpenAI-compatible client: chatbotId={}, baseUrl={}, model={}",
@@ -708,23 +731,19 @@ public class LlmService {
     /** Both search paths share authorization, citation formatting and the final result budget. */
     private RagRetrievalResult retrieveRagResult(ChatBot chatBot, List<ChatMessage> history, String query, String question) {
         try {
+            boolean past = DocumentHistory.of(question).asked();
             String rawKey = chatBot.getRagFilterKey() != null ? chatBot.getRagFilterKey().trim() : "";
-            Set<String> filterTags = rawKey.isBlank()
-                    ? Collections.emptySet()
-                    : Arrays.stream(rawKey.split(","))
-                            .map(String::trim)
-                            .filter(s -> !s.isEmpty())
-                            .collect(Collectors.toSet());
+            Set<String> filterTags = filterTags(chatBot);
 
             int candidateK = rawKey.isBlank() ? ragTopK : ragTopK * 5;
             RagLookup lookup = RagLookup.parse(question, query);
             boolean ownerQuestion = lookup.identifier() != null && PhoneOwnerLookup.isQuestion(question)
                     && (chatBot.getSystemPrompt() == null || chatBot.getSystemPrompt().isBlank());
-            List<Document> lexical = searchText(chatBot, filterTags, lookup, ownerQuestion);
+            List<Document> lexical = searchText(chatBot, filterTags, lookup, ownerQuestion, past);
             String direct = ownerQuestion ? directoryAnswer(lexical, lookup) : null;
             // Similar identifiers are not evidence of identity. Never embed an exact lookup.
             List<Document> semantic = lookup.identifier() == null
-                    ? searchVectors(chatBot, query, filterTags, candidateK, lookup) : List.of();
+                    ? searchVectors(chatBot, query, filterTags, candidateK, lookup, past) : List.of();
             List<Document> primaryResults = mergePassages(lexical, semantic);
 
             if (primaryResults.isEmpty() && ownerQuestion) {
@@ -741,7 +760,7 @@ public class LlmService {
                     .filter(java.util.Objects::nonNull)
                     .collect(Collectors.toSet());
             List<Document> results = expandNeighborsWithinBudget(
-                    primaryResults, chatBot, filterTags, history, question, ownerQuestion);
+                    primaryResults, chatBot, filterTags, history, question, ownerQuestion, past);
 
             log.debug("RAG: {} primary / {} expanded chunk(s) retrieved for chatbot id={}, key='{}'",
                     primaryResults.size(), results.size(), chatBot.getId(), rawKey);
@@ -761,6 +780,11 @@ public class LlmService {
                 Object sheetHeader = meta.get(RagLookup.SHEET_HEADER);
                 if (sheetHeader != null) text = sheetHeader + "\n" + text;
                 String untitled = CatalogExtractor.withoutTitle(doc, text);
+                if (DocumentHistory.isSuperseded(meta)) {
+                    text = DocumentHistory.mark(text, meta.get(DocumentHistory.REVISION));
+                    untitled = DocumentHistory.mark(untitled, meta.get(DocumentHistory.REVISION));
+                    location = (location + " (منسوخ)").strip();
+                }
                 String snippetSource = CatalogExtractor.stripContextHeader(doc);
                 snippetSource = CatalogExtractor.repairHeader(source, snippetSource.trim());
 
@@ -802,6 +826,13 @@ public class LlmService {
         }
     }
 
+    /** Legacy tags of a chatbot. */
+    static Set<String> filterTags(ChatBot chatBot) {
+        String key = chatBot.getRagFilterKey();
+        return key == null || key.isBlank() ? Collections.emptySet()
+                : Arrays.stream(key.split(",")).map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toSet());
+    }
+
     /** Only bypass generation for an unambiguous match from an authorized worksheet. */
     private String directoryAnswer(List<Document> matches, RagLookup lookup) {
         if (matches.isEmpty()) return null;
@@ -818,11 +849,11 @@ public class LlmService {
     }
 
     /** Apply scope before extracting any spreadsheet records or producing snippets. */
-    private List<Document> searchText(ChatBot bot, Set<String> tags, RagLookup lookup, boolean ownerQuestion) {
+    private List<Document> searchText(ChatBot bot, Set<String> tags, RagLookup lookup, boolean ownerQuestion, boolean past) {
         if (textRepository == null) return List.of();
         try {
             return textRepository.search(lookup.identifier() == null ? null : lookup.identifier().pattern(),
-                    lookup.words(), ownerQuestion ? Math.max(2, ragTopK) : ragTopK, doc -> isDocumentVisibleToChatBot(doc, bot, tags)
+                    lookup.words(), ownerQuestion ? Math.max(2, ragTopK) : ragTopK, doc -> isDocumentVisibleToChatBot(doc, bot, tags, past)
                             ? lookup.keywordPassage(doc) : null);
         } catch (RuntimeException e) {
             log.warn("Local passage search failed for chatbot id={} ({})", bot.getId(), e.getClass().getSimpleName());
@@ -831,17 +862,19 @@ public class LlmService {
     }
 
     /** A provider outage must not discard successful local matches. */
-    private List<Document> searchVectors(ChatBot bot, String query, Set<String> tags, int candidateK, RagLookup lookup) {
+    private List<Document> searchVectors(ChatBot bot, String query, Set<String> tags, int candidateK, RagLookup lookup,
+                                         boolean past) {
         boolean useScopedJdbc = scopedVectorSearch != null && scopedVectorSearch.isAvailable();
         if (!useScopedJdbc && vectorStore == null) return List.of();
         try {
             List<Document> candidates = useScopedJdbc
-                    ? scopedVectorSearch.search(bot, query, tags, ragSimilarityThreshold, ragTopK)
+                    ? past ? scopedVectorSearch.search(bot, query, tags, ragSimilarityThreshold, ragTopK, true)
+                            : scopedVectorSearch.search(bot, query, tags, ragSimilarityThreshold, ragTopK)
                     : vectorStore.similaritySearch(SearchRequest.builder()
                             .query(query).similarityThreshold(ragSimilarityThreshold).topK(candidateK).build());
             if (candidates == null) return List.of();
             return candidates.stream()
-                    .filter(doc -> isDocumentVisibleToChatBot(doc, bot, tags))
+                    .filter(doc -> isDocumentVisibleToChatBot(doc, bot, tags, past))
                     .filter(doc -> doc.getScore() != null && Double.isFinite(doc.getScore())
                             && doc.getScore() >= ragSimilarityThreshold)
                     .filter(doc -> doc.getText() != null && !doc.getText().isBlank())
@@ -874,16 +907,12 @@ public class LlmService {
                                                        Set<String> filterTags,
                                                        List<ChatMessage> history,
                                                        String question,
-                                                       boolean ownerQuestion) {
+                                                       boolean ownerQuestion,
+                                                       boolean past) {
         if (primary == null || primary.isEmpty()) {
             return List.of();
         }
-        int window = contextTokensFor(chatBot);
-        int occupied = (question != null ? question.length() : 0) + 2_000
-                + (chatBot.getSystemPrompt() != null ? chatBot.getSystemPrompt().length() : 0)
-                // Recent turns keep up to a quarter of the window. Older ones give way to evidence.
-                + Math.min(historyLength(history), PromptBudget.window(window) / 4);
-        int maxEvidenceChars = Math.max(2_000, PromptBudget.room(window, occupied, -1));
+        int maxEvidenceChars = evidenceRoom(chatBot, history, question);
 
         List<Document> budgetedPrimary = new ArrayList<>();
         int usedChars = 0;
@@ -934,7 +963,7 @@ public class LlmService {
                 if (fetched != null) {
                     for (Document n : fetched) {
                         if (n != null && n.getText() != null && !n.getText().isBlank()
-                                && isDocumentVisibleToChatBot(n, chatBot, filterTags)) {
+                                && isDocumentVisibleToChatBot(n, chatBot, filterTags, past)) {
                             Integer nIdx = extractChunkIndex(n.getMetadata());
                             if (nIdx != null) {
                                 neighborLookup.put(entry.getKey() + ":" + nIdx, n);
@@ -994,6 +1023,16 @@ public class LlmService {
         return expanded;
     }
 
+    /** Characters of evidence that fit the prompt of this chatbot next to its instructions and recent turns. */
+    int evidenceRoom(ChatBot chatBot, List<ChatMessage> history, String question) {
+        int window = contextTokensFor(chatBot);
+        int occupied = (question != null ? question.length() : 0) + 2_000
+                + (chatBot.getSystemPrompt() != null ? chatBot.getSystemPrompt().length() : 0)
+                // Recent turns keep up to a quarter of the window. Older ones give way to evidence.
+                + Math.min(historyLength(history), PromptBudget.window(window) / 4);
+        return Math.max(2_000, PromptBudget.room(window, occupied, -1));
+    }
+
     private static int historyLength(List<ChatMessage> history) {
         return history == null ? 0 : history.stream()
                 .mapToInt(message -> message.getContent() == null ? 0 : message.getContent().length()).sum();
@@ -1046,6 +1085,14 @@ public class LlmService {
      * organizational documents or untagged legacy rows.
      */
     boolean isDocumentVisibleToChatBot(Document doc, ChatBot chatBot, Set<String> filterTags) {
+        return isDocumentVisibleToChatBot(doc, chatBot, filterTags, false);
+    }
+
+    /** {@code past} also admits superseded revisions. Drafts are never admitted. */
+    boolean isDocumentVisibleToChatBot(Document doc, ChatBot chatBot, Set<String> filterTags, boolean past) {
+        if (DocumentHistory.isDraft(doc.getMetadata()) || (!past && DocumentHistory.isSuperseded(doc.getMetadata()))) {
+            return false;
+        }
         boolean publicBot = chatBot != null && chatBot.isPublicAccess();
         Map<String, Object> meta = doc.getMetadata();
         if (meta == null || meta.isEmpty()) {
@@ -1207,10 +1254,12 @@ public class LlmService {
             systemSections.add(chatBot.getSystemPrompt().trim());
         }
         if (ragContext != null && !ragContext.isBlank()) {
-            systemSections.add(ownInstructions ? ragContext : groundingInstructions(sourcesHidden) + "\nRelevant organizational knowledge base context:\n" + ragContext);
+            systemSections.add(ownInstructions ? ragContext : groundingInstructions(sourcesHidden) + DocumentHistory.instructions(ragContext) + "\nRelevant organizational knowledge base context:\n" + ragContext);
         } else if (noEvidence) {
             systemSections.add(NO_EVIDENCE_INSTRUCTIONS);
         }
+        // A report brings its own complete rules, and its figures are written by the application.
+        if (chatBot.isDocumentsOnly() && !ownInstructions) systemSections.add(DocumentsOnlyPolicy.instructions(chatBot));
         if (!allowThinking && isReasoningModel(chatBot)) {
             systemSections.add("Return only the final answer in the user's language. "
                     + "For simple questions, give the requested fact in one short sentence.");

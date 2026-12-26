@@ -6,8 +6,11 @@ import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.PublicChatUsage;
 import com.hnp.privatechatbot.repository.ChatBotRepository;
 import com.hnp.privatechatbot.repository.PublicChatUsageRepository;
+import com.hnp.privatechatbot.util.SlidingWindow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,7 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
@@ -46,7 +49,6 @@ public class PublicChatService {
     /** Allowed slug syntax for public URLs ({@code /public/chat/{slug}}). */
     public static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$");
     private static final long SESSION_TTL_MS = Duration.ofHours(2).toMillis();
-    private static final long ONE_HOUR_MS = Duration.ofHours(1).toMillis();
 
     private final ChatBotRepository chatBotRepository;
     private final PublicChatUsageRepository usageRepository;
@@ -58,7 +60,7 @@ public class PublicChatService {
     private final AtomicInteger publicInFlight = new AtomicInteger(0);
 
     /** Rolling hourly request timestamps keyed by client IP address. */
-    private final Map<String, ConcurrentLinkedDeque<Long>> ipWindows = new ConcurrentHashMap<>();
+    private final SlidingWindow ipWindows = new SlidingWindow(Duration.ofHours(1), 50_000);
 
     /** Ephemeral anonymous session state (messages + non-resettable session token counter). */
     private final Map<String, AnonymousSession> anonymousSessions = new ConcurrentHashMap<>();
@@ -258,7 +260,10 @@ public class PublicChatService {
         }
 
         try {
-            LlmService.RagRetrievalResult rag = llmService.retrieveRag(bot, historySnapshot, message);
+            LlmService.RagRetrievalResult rag = DocumentsOnlyPolicy.smallTalk(bot, message);
+            if (rag == null) {
+                rag = DocumentsOnlyPolicy.enforce(bot, llmService.retrieveRag(bot, historySnapshot, message), false);
+            }
             List<RagCitationDto> publicCitations = sanitizePublicCitations(bot, rag);
             long promptTokens = estimateTokens(historySnapshot, message, rag);
             if (sessionLimit > 0 && (sessionTokensUsed + promptTokens) > sessionLimit + 200) {
@@ -287,7 +292,6 @@ public class PublicChatService {
     }
 
     /** Records ephemeral history and durable daily usage once a public turn completes. */
-    @Transactional
     public SessionUsageView recordCompletedTurn(PreparedPublicTurn turn, String assistantAnswer) {
         long outputTokens = estimateTextTokens(assistantAnswer);
         long totalTurnTokens = Math.max(1L, turn.estimatedPromptTokens() + outputTokens);
@@ -318,14 +322,24 @@ public class PublicChatService {
         return new SessionUsageView(newSessionTotal, turn.sessionTokenLimit(), remaining);
     }
 
-    /** Synchronized daily usage upsert safe under concurrent public requests on both PostgreSQL and H2. */
-    private synchronized void incrementDailyUsage(Long chatbotId, long tokens) {
+    /**
+     * Adds one answer to the daily counters. The database does the addition, so parallel answers and several
+     * application instances never overwrite each other. Each statement commits on its own, because a refused
+     * insert would make a surrounding PostgreSQL transaction unusable.
+     */
+    private void incrementDailyUsage(Long chatbotId, long tokens) {
         LocalDate today = LocalDate.now();
-        PublicChatUsage usage = usageRepository.findByUsageDateAndChatbotId(today, chatbotId)
-                .orElseGet(() -> new PublicChatUsage(today, chatbotId));
-        usage.setRequestCount(usage.getRequestCount() + 1L);
-        usage.setTotalTokens(usage.getTotalTokens() + tokens);
-        usageRepository.save(usage);
+        if (usageRepository.add(today, chatbotId, tokens) > 0) {
+            return;
+        }
+        try {
+            usageRepository.insertFirst(today, chatbotId, tokens);
+        } catch (DataIntegrityViolationException ex) {
+            // Another answer created the row of this day in the meantime.
+            if (usageRepository.add(today, chatbotId, tokens) == 0) {
+                throw ex;
+            }
+        }
     }
 
     private PublicSlot tryAcquirePublicSlot(int maxPublicConcurrent) {
@@ -346,20 +360,14 @@ public class PublicChatService {
     }
 
     private boolean tryConsumeIpQuota(String clientIp, int maxPerHour) {
-        String key = sanitizeIp(clientIp);
-        long now = System.currentTimeMillis();
-        long cutoff = now - ONE_HOUR_MS;
-        ConcurrentLinkedDeque<Long> window = ipWindows.computeIfAbsent(key, k -> new ConcurrentLinkedDeque<>());
-        synchronized (window) {
-            while (!window.isEmpty() && window.peekFirst() < cutoff) {
-                window.pollFirst();
-            }
-            if (window.size() >= maxPerHour) {
-                return false;
-            }
-            window.addLast(now);
-            return true;
-        }
+        return ipWindows.allow(sanitizeIp(clientIp), maxPerHour);
+    }
+
+    /** Removes addresses without a recent request and expired sessions, also when nobody uses a public chatbot. */
+    @Scheduled(fixedDelay = 10, initialDelay = 10, timeUnit = TimeUnit.MINUTES)
+    void removeExpired() {
+        ipWindows.purge();
+        evictExpiredSessions();
     }
 
     /** Clears in-memory IP rate-limit windows and ephemeral sessions (used in tests). */

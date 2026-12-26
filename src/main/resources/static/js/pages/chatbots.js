@@ -15,6 +15,15 @@ function toggleLlmFields(select) {
     apiKeyGroup.style.display = isOllama ? 'none' : 'block';
 }
 
+/** An answer from documents needs the document search, so the search switch follows this one. */
+function toggleDocumentsOnly() {
+    const only = document.getElementById('botDocumentsOnly').checked;
+    const rag = document.getElementById('botRagEnabled');
+    document.getElementById('noAnswerGroup').style.display = only ? '' : 'none';
+    if (only) rag.checked = true;
+    rag.disabled = only;
+}
+
 function togglePublicFields() {
     const enabled = document.getElementById('botPublicAccess')?.checked;
     const fields = document.getElementById('publicAccessFields');
@@ -42,6 +51,9 @@ function resetModal() {
     document.getElementById('botLlmFreqPenalty').value = '';
     document.getElementById('botLlmPresPenalty').value = '';
     document.getElementById('botRagEnabled').checked = true;
+    document.getElementById('botDocumentsOnly').checked = false;
+    document.getElementById('botNoAnswerMessage').value = '';
+    toggleDocumentsOnly();
     document.getElementById('botThinkingEnabled').checked = true;
     document.getElementById('botDiagramsEnabled').checked = true;
     document.getElementById('botTablesEnabled').checked = true;
@@ -72,6 +84,7 @@ function setDelegatedMode(restricted) {
     document.getElementById('botRagKeyGroup').style.display = restricted ? 'none' : '';
     document.getElementById('llmProviderGroup').style.display = restricted ? 'none' : '';
     document.getElementById('llmSamplingGroup').style.display = restricted ? 'none' : '';
+    document.getElementById('documentsOnlyGroup').style.display = restricted ? 'none' : '';
     const pubGroup = document.getElementById('publicAccessGroup');
     if (pubGroup) pubGroup.style.display = restricted ? 'none' : '';
     if (restricted) {
@@ -102,6 +115,9 @@ function editBot(btn) {
     document.getElementById('botLlmFreqPenalty').value  = btn.dataset.llmfreqpenalty || '';
     document.getElementById('botLlmPresPenalty').value  = btn.dataset.llmprespenalty || '';
     document.getElementById('botRagEnabled').checked    = btn.dataset.ragenabled !== 'false';
+    document.getElementById('botDocumentsOnly').checked = btn.dataset.documentsonly === 'true';
+    document.getElementById('botNoAnswerMessage').value = btn.dataset.noanswermessage || '';
+    toggleDocumentsOnly();
     document.getElementById('botThinkingEnabled').checked = btn.dataset.thinkingenabled !== 'false';
     document.getElementById('botDiagramsEnabled').checked = btn.dataset.diagrams !== 'false';
     document.getElementById('botTablesEnabled').checked = btn.dataset.tables !== 'false';
@@ -138,6 +154,7 @@ window.PcbUI.actions({
     openNewBotModal,
     editBot,
     toggleLlmFields,
+    toggleDocumentsOnly,
     togglePublicFields,
     updateBotIconPreview: (input) => updateBotIconPreview(input.value)
 });

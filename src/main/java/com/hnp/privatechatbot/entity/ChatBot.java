@@ -68,6 +68,17 @@ public class ChatBot {
     private boolean ragEnabled = true;
 
     /**
+     * When true, every answer comes from documents, database reports or the user's own files. A question without
+     * such evidence receives {@link #getNoAnswerMessage()} without a model call. Requires {@link #ragEnabled}.
+     */
+    @Column(name = "documents_only", nullable = false, columnDefinition = "boolean default false")
+    private boolean documentsOnly = false;
+
+    /** Reply when {@link #documentsOnly} finds nothing. Blank uses the default text of {@code DocumentsOnlyPolicy}. */
+    @Column(name = "no_answer_message", length = 500)
+    private String noAnswerMessage;
+
+    /**
      * Controls whether reasoning/thinking mode is allowed for reasoning-capable models
      * (e.g., Qwen3, DeepSeek-R1). When false, the prompt instructs the model to answer directly
      * without extended chain-of-thought blocks.
@@ -102,7 +113,7 @@ public class ChatBot {
      * Supports plain keys (sent as "Bearer <key>") and prefixed keys
      * such as "apikey <key>" used by some providers.
      */
-    @Column(name = "llm_api_key", length = 500)
+    @Column(name = "llm_api_key", length = 2000)
     private String llmApiKey;
 
     /** Model name to pass in the "model" field of each chat request. */

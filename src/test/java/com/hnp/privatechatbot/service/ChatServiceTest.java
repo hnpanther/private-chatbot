@@ -320,6 +320,24 @@ class ChatServiceTest {
                 .isSameAs(found);
     }
 
+    /** The fixed reply comes from the application. Greetings do not even search. */
+    @Test
+    void documentsOnlyChatbotAnswersWithoutTheModelWhenNothingIsFound() {
+        bot.setRagEnabled(true);
+        bot.setDocumentsOnly(true);
+        bot.setNoAnswerMessage("در اسناد نیست.");
+        assertThat(chatService.openEvidence(regularUser, bot, 100L, List.of(), "سلام", "", List.of(), "AUTO", false)
+                .rag().directAnswer()).contains(bot.getName());
+        verifyNoInteractions(llmService);
+
+        when(llmService.retrieveRag(any(), any(), any())).thenReturn(LlmService.RagRetrievalResult.notFound());
+        assertThat(chatService.openEvidence(regularUser, bot, 100L, List.of(), "پایتخت فرانسه؟", "", List.of(), "AUTO", false)
+                .rag().directAnswer()).isEqualTo("در اسناد نیست.");
+        // The user's own file is a source, so the model may answer from it.
+        assertThat(chatService.openEvidence(regularUser, bot, 100L, List.of(), "این فایل چیست؟", "file text", List.of(), "AUTO", false)
+                .rag().directAnswer()).isNull();
+    }
+
     @Test
     void verifiedSpreadsheetAnswerSkipsRetrieval() {
         when(spreadsheetAnalysisService.verifiedAnswer(eq(regularUser), eq(10L), eq(100L), any(), eq("جمع مبلغ")))

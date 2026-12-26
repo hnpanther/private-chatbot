@@ -152,6 +152,7 @@ Default credentials (change immediately in production):
 | `DB_URL`                | `jdbc:postgresql://localhost:5433/chatbot_db`    | PostgreSQL JDBC URL |
 | `DB_USERNAME`           | `postgres`                                       | Database username |
 | `DB_PASSWORD`           | `postgres`                                       | Database password |
+| `DB_POOL_SIZE` | `24` | Database connections per instance. Keep it above the limit of simultaneous model requests (16) |
 | `AI_BASE_URL`           | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** The SDK appends `/chat/completions` automatically. Example: `http://localhost:8001/v1` |
 | `AI_API_KEY`            | `changeme`                                       | Global chat API key. For custom authorization, prefix with `apikey `: `apikey 283de96a-...`. For standard OpenAI-compatible APIs use the bare key or `Bearer <key>`. |
 | `AI_CHAT_MODEL`         | `DeepSeek-R1-qwen-7b-awq`                       | Chat model name as returned by the provider |
@@ -194,6 +195,9 @@ Default credentials (change immediately in production):
 | `RAG_CHUNK_MAX_SIZE`    | `2600`                                           | Maximum characters kept intact in a single structural clause/section |
 | `RAG_CHUNK_OVERLAP`     | `200`                                            | Character overlap carried when splitting oversized sections |
 | `RAG_NEIGHBOR_WINDOW`   | `1`                                              | Adjacent chunks (`chunk_index +/- N`) expanded within the same `section_path` (`0` disables) |
+| `RAG_AUTO_SUPERSEDE` | `true` | Mark older revisions of an IMS document as superseded automatically |
+| `RAG_WHOLE_DOCUMENT_MAX_CALLS` | `8` | Most model calls for reading one long document. `0` turns whole-document answers off |
+| `RAG_WHOLE_DOCUMENT_SECONDS` | `180` | No further part of a long document is started after this time |
 | `APP_DATA_DIR`          | `./data`                                         | Local git-ignored disk directory storing uploaded RAG documents |
 | `UPLOAD_MAX_FILE_SIZE`  | `50MB`                                           | Maximum size per uploaded document |
 | `TIKA_ENABLED`          | `true`                                           | Enable Apache Tika 4.1 extraction for PDFs, Office documents, and images |
@@ -222,6 +226,7 @@ Default credentials (change immediately in production):
 | `AD_VERIFY_CERTIFICATE` | `true`                                           | `false` accepts any LDAPS certificate without verification (logs a startup warning) |
 | `SESSION_COOKIE_SECURE` | `false`                                          | Set to `true` when served over HTTPS (marks the `JSESSIONID` cookie as `Secure` in addition to `HttpOnly` and `SameSite=Lax`) |
 | `APP_OTP_ENCRYPTION_KEY`| *(empty — derives fallback key)*                 | Base64-encoded 32-byte AES-256-GCM key used to encrypt the OTP webhook secret at rest (strongly recommended in production) |
+| `APP_MODEL_KEY_ENCRYPTION_KEY` | *(built-in value, not secret)* | Encrypts the model keys of chatbots in the database. Set your own value in production and back it up separately |
 | `PUBLIC_CHAT_ENABLED`   | `false`                                          | Deployment-level fail-closed kill switch for unauthenticated public chatbots (`/public/chat/{slug}`). When `false`, public routes return 404 and cannot be enabled from the Admin Panel |
 | `QUOTA_GLOBAL_DAILY_TOKENS` | `0`                                          | Fallback global daily token quota (`0` = unlimited) when not overridden in `/admin/settings` |
 | `QUOTA_GLOBAL_MONTHLY_TOKENS` | `0`                                        | Fallback global monthly token quota (`0` = unlimited) when not overridden in `/admin/settings` |
@@ -364,6 +369,29 @@ In the admin panel, the **RAG Filter Key** field on each chatbot is a comma-sepa
 ### Document types
 
 An administrator manages the document types at `/admin/documents/types` and selects one or more of them in the catalog entry of a document. Added types also work in questions such as "list the minutes" when the question contains the type name. The automatic extraction assigns the original types only. A type in use cannot be deleted, and the general type cannot be changed.
+
+### Revisions of IMS documents
+
+Each document is valid, superseded or a draft. Only valid documents answer ordinary questions.
+
+- **Automatic:** When `IMS-PR-005` revision 3 is indexed, revision 2 becomes superseded. If revision 3 is deleted, disabled or marked as a draft, revision 2 becomes valid again. The rule applies to procedures, work instructions, forms and manuals with a document code and a revision, for example `IMS-PR-005-R3.docx` or `HSE-WI-12 ویرایش ۴.pdf`.
+- **Scope:** The new revision must be assigned to every chatbot that has the old one. Otherwise the old one stays valid, so no chatbot loses the document. Attachments and tender files are never superseded.
+- **Manual:** Select documents on `/admin/documents`, choose a state and save it. A manual choice is kept until "automatic" is selected.
+- **Earlier revisions:** A question about "the previous revision", "revision 2" or the difference between revisions also uses superseded documents. The answer says that the revision is no longer valid. Drafts never answer.
+
+**After an upgrade:** Run the catalog rebuild on `/admin/documents` once. Codes and types of existing IMS documents are read again, and older revisions are then marked. Set `RAG_AUTO_SUPERSEDE=false` to decide every state by hand.
+
+### Summaries and checklists of a complete document
+
+Ordinary retrieval reads a few passages. When a question asks for a summary, a checklist or all requirements, and it concerns one document, the complete document is read. A document that fits the model window is sent at once. A longer one is read in parts, which needs one model call for each part and shows the progress in the chat.
+
+When the limit of calls or time is reached, the answer ends with a notice that names the unread pages. The tokens of all parts count towards the quota. Public chatbots and spreadsheets are excluded.
+
+### Answers only from documents
+
+The chatbot form has the switch "only from documents". Such a chatbot never answers from the general knowledge of the model. When no document, report or attached file supports an answer, the application sends a fixed message without calling the model. The message can be changed for each chatbot. Greetings and questions about its abilities receive a short reply.
+
+The switch cannot guarantee a correct answer: when related passages are found, the model still writes the text. Check important amounts and dates in the source.
 
 ### Deleting records
 
@@ -991,6 +1019,14 @@ A bare key without a prefix is automatically sent as `Bearer <key>`. The same ru
 
 ---
 
+### Encryption of model keys
+
+The API keys of chatbots are encrypted in the database with `APP_MODEL_KEY_ENCRYPTION_KEY`. Existing keys are encrypted at the next start. The built-in default is part of the source code and does not protect against anyone who has it. Before the first start in production, set your own value, for example from `openssl rand -base64 32`.
+
+- Keep a copy of this value outside the database backup. A backup that contains both protects nothing.
+- When the value is lost or changed, chatbots with their own key stop answering and the log names them. Restore the value, or enter each key again.
+- Database backups made before the encryption still contain the readable keys. Replace those keys at the provider if the backups left your control.
+
 ### Matching the settings to the model
 
 | Setting | Where | Rule |
@@ -1358,6 +1394,7 @@ private-chatbot/
 | POST   | /admin/documents/upload         | Upload files to `data/` and enqueue RAG extraction |
 | POST   | /admin/documents/upload-file    | Upload one file and return JSON. The dialog sends a multi-file selection through this route |
 | POST   | /admin/documents/delete         | Delete the selected documents. Access is checked for each document |
+| POST   | /admin/documents/validity | Mark selected documents as `VALID`, `SUPERSEDED` or `DRAFT`, or return them to `AUTO` |
 | POST   | /admin/documents/enabled        | Enable or disable the selected documents without deleting them |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG scope |
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
@@ -1686,6 +1723,7 @@ Optional one-time passcode (OTP) delivery is configured at **`/admin/settings`**
   - `ONLY` — passwordless mobile-number sign-in (blocked for Active Directory-only accounts `loginType=2`, and requires a unique mobile number).
 - **Independent admin toggle for mobile-only sign-in:** `otpMobileLoginEnabled` in `/admin/settings` defaults to **`false`** (fail-closed). When disabled, the mobile-login tab is omitted from `/login` and direct requests to `/login/otp/request`, `/login/otp/verify`, and `/login/otp/resend` for mobile-only flows are rejected server-side.
 - **Challenge security:** Codes are stored as HMAC hashes in `otp_challenges` with expiry, resend cooldown, max-attempt lockout, and session ID rotation upon successful sign-in.
+- **Unknown numbers:** Mobile-only sign-in gives the same answer for a registered and an unknown number in every step, also when the delivery fails or the account is locked. The real reason is in the log. The code is sent in the background, so the response time does not reveal it either.
 
 ## Isolated Public Unauthenticated Chatbots
 

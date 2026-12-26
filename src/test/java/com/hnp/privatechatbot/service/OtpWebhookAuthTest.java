@@ -210,8 +210,7 @@ class OtpWebhookAuthTest {
                 .andReturn();
 
         MockHttpSession session = (MockHttpSession) reqRes.getRequest().getSession(false);
-        assertThat(lastBody.get()).isNotNull();
-        JsonNode payload = JSON.readTree(lastBody.get());
+        JsonNode payload = JSON.readTree(awaitBody());
         assertThat(payload.path("purpose").asText()).isEqualTo("MOBILE_ONLY");
         String code = payload.path("code").asText();
 
@@ -258,7 +257,7 @@ class OtpWebhookAuthTest {
                 .andExpect(redirectedUrl("/login/otp"))
                 .andReturn();
         MockHttpSession inFlightSession = (MockHttpSession) started.getRequest().getSession(false);
-        String inFlightCode = JSON.readTree(lastBody.get()).path("code").asText();
+        String inFlightCode = JSON.readTree(awaitBody()).path("code").asText();
         lastBody.set(null);
 
         // Admin disables mobile-phone login while keeping OTP webhook enabled for SECOND_STEP
@@ -367,5 +366,86 @@ class OtpWebhookAuthTest {
             sb.append(c >= '0' && c <= '9' ? (char) ('\u06F0' + (c - '0')) : c);
         }
         return sb.toString();
+    }
+
+    /** Mobile-only codes are sent in the background. */
+    private String awaitBody() throws InterruptedException {
+        for (int i = 0; i < 100 && lastBody.get() == null; i++) Thread.sleep(50);
+        assertThat(lastBody.get()).isNotNull();
+        return lastBody.get();
+    }
+
+    /** What a visitor can see of a request: target, messages and the code page. */
+    private java.util.List<Object> visible(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
+                                           MockHttpSession session) throws Exception {
+        MvcResult result = mockMvc.perform(request.session(session).with(csrf())).andReturn();
+        String page = mockMvc.perform(get("/login/otp").session(session).flashAttrs(result.getFlashMap()))
+                .andReturn().getResponse().getContentAsString().replaceAll("(?s)<input[^>]*_csrf[^>]*>|<meta[^>]*csrf[^>]*>", "");
+        return java.util.List.of(result.getResponse().getStatus(), result.getResponse().getRedirectedUrl(),
+                new java.util.TreeMap<>(result.getFlashMap()), page);
+    }
+
+    @Test
+    void knownAndUnknownNumbersLookTheSameInEveryStep() throws Exception {
+        ensureUser("otp_probe", null, "09125550001", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.ONLY);
+        // The delivery to the known number also fails, which must stay invisible.
+        webhookStatus.set(503);
+        var known = new MockHttpSession();
+        var unknown = new MockHttpSession();
+        assertThat(visible(post("/login/otp/request").param("mobile", "09125550001"), known))
+                .isEqualTo(visible(post("/login/otp/request").param("mobile", "09125550002"), unknown));
+        String code = JSON.readTree(awaitBody()).path("code").asText();
+        String wrong = "000000".equals(code) ? "111111" : "000000";
+        assertThat(visible(post("/login/otp/resend"), known)).isEqualTo(visible(post("/login/otp/resend"), unknown));
+        // More attempts than the lock allows.
+        for (int i = 0; i < 7; i++) {
+            assertThat(visible(post("/login/otp/verify").param("code", wrong), known))
+                    .isEqualTo(visible(post("/login/otp/verify").param("code", wrong), unknown));
+        }
+        for (var session : java.util.List.of(known, unknown)) {
+            session.setAttribute("OTP_REQUESTED_AT", System.currentTimeMillis() - 61_000);
+        }
+        assertThat(visible(post("/login/otp/resend"), known)).isEqualTo(visible(post("/login/otp/resend"), unknown));
+        // A code whose delivery failed never signs in.
+        assertThat(visible(post("/login/otp/verify").param("code", code), known).get(1)).isEqualTo("/login/otp");
+    }
+
+    @Test
+    void wrongCodesLockTheMobileAccountWithoutSayingSo() throws Exception {
+        ensureUser("otp_locked", null, "09125550003", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.ONLY);
+        var session = new MockHttpSession();
+        visible(post("/login/otp/request").param("mobile", "09125550003"), session);
+        String code = JSON.readTree(awaitBody()).path("code").asText();
+        String wrong = "000000".equals(code) ? "111111" : "000000";
+        for (int i = 0; i < 5; i++) visible(post("/login/otp/verify").param("code", wrong), session);
+        assertThat(visible(post("/login/otp/verify").param("code", code), session).get(1)).isEqualTo("/login/otp");
+        mockMvc.perform(get("/chat").session(session)).andExpect(redirectedUrl("/login"));
+    }
+
+    @Autowired
+    private javax.sql.DataSource dataSource;
+
+    /** A slow webhook must not hold a connection while it answers. */
+    @Test
+    void noDatabaseConnectionIsHeldWhileTheWebhookAnswers() throws Exception {
+        ensureUser("otp_slow_hook", "Pass1234!", "09125550004", User.LOGIN_TYPE_LOCAL_ONLY, OtpMode.SECOND_STEP);
+        var pool = dataSource.unwrap(com.zaxxer.hikari.HikariDataSource.class).getHikariPoolMXBean();
+        AtomicInteger busy = new AtomicInteger(-1);
+        webhookServer.removeContext("/otp");
+        webhookServer.createContext("/otp", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            // Another cached test context may run a short job, so the lowest value counts.
+            int lowest = Integer.MAX_VALUE;
+            for (int i = 0; i < 10; i++) {
+                lowest = Math.min(lowest, pool.getActiveConnections());
+                try { Thread.sleep(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
+            busy.set(lowest);
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        mockMvc.perform(post("/login").with(csrf()).param("username", "otp_slow_hook").param("password", "Pass1234!"))
+                .andExpect(redirectedUrl("/login/otp"));
+        assertThat(busy.get()).isZero();
     }
 }

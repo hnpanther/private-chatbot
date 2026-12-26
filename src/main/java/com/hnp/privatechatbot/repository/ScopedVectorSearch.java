@@ -11,7 +11,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -47,6 +46,7 @@ public class ScopedVectorSearch {
                    AND (? <> '' AND string_to_array(coalesce(metadata->>'chatbot_id', ''), ',') && string_to_array(?, ',')))
                OR metadata->>'document_scope' IS NULL
             )
+              AND coalesce(metadata->>'validity', 'VALID') = 'VALID'
               AND 1 - (embedding <=> ?::vector) >= ?
             ORDER BY embedding <=> ?::vector
             LIMIT ?
@@ -61,10 +61,15 @@ public class ScopedVectorSearch {
                   (? <> '' AND ? = ANY (string_to_array(coalesce(metadata->>'assigned_chatbot_ids', ''), ',')))
                OR (? <> '' AND string_to_array(coalesce(metadata->>'chatbot_id', ''), ',') && string_to_array(?, ','))
               )
+              AND coalesce(metadata->>'validity', 'VALID') = 'VALID'
               AND 1 - (embedding <=> ?::vector) >= ?
             ORDER BY embedding <=> ?::vector
             LIMIT ?
             """;
+
+    /** The validity rule of both statements. A question about earlier revisions replaces it. Drafts stay excluded. */
+    private static final String VALID_ONLY = "coalesce(metadata->>'validity', 'VALID') = 'VALID'";
+    private static final String WITH_SUPERSEDED = "coalesce(metadata->>'validity', 'VALID') <> 'DRAFT'";
 
     private final JdbcTemplate jdbc;
     private final ObjectProvider<EmbeddingModel> embeddingModelProvider;
@@ -115,14 +120,24 @@ public class ScopedVectorSearch {
 
     /**
      * Embeds {@code query} once and retrieves the top semantic matches authorized for {@code bot}
-     * directly from PostgreSQL {@code vector_store}.
+     * directly from PostgreSQL {@code vector_store}. There is no transaction here on purpose: the embedding server
+     * answers before a database connection is taken, so a slow server cannot exhaust the connection pool.
      */
-    @Transactional(readOnly = true)
     public List<Document> search(ChatBot bot,
                                  String query,
                                  Set<String> filterTags,
                                  double similarityThreshold,
                                  int topK) {
+        return search(bot, query, filterTags, similarityThreshold, topK, false);
+    }
+
+    /** {@code history} also returns chunks of superseded revisions. */
+    public List<Document> search(ChatBot bot,
+                                 String query,
+                                 Set<String> filterTags,
+                                 double similarityThreshold,
+                                 int topK,
+                                 boolean history) {
         EmbeddingModel model = resolveEmbeddingModel();
         if (model == null || query == null || query.isBlank() || topK <= 0) {
             return List.of();
@@ -139,7 +154,8 @@ public class ScopedVectorSearch {
         int sqlLimit = tagsCsv.isEmpty() ? Math.max(1, topK) : Math.max(1, topK * 5);
 
         boolean publicBot = bot != null && bot.isPublicAccess();
-        String sql = publicBot ? PUBLIC_SCOPED_SIMILARITY_SQL : SCOPED_SIMILARITY_SQL;
+        String scoped = publicBot ? PUBLIC_SCOPED_SIMILARITY_SQL : SCOPED_SIMILARITY_SQL;
+        String sql = history ? scoped.replace(VALID_ONLY, WITH_SUPERSEDED) : scoped;
 
         return jdbc.query(connection -> {
             var ps = connection.prepareStatement(sql);

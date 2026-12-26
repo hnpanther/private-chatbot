@@ -54,6 +54,9 @@ public class ExternalVectorIngestionService {
     @Autowired
     private DocumentCatalogService catalog;
 
+    @Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
+
     private final KnowledgeDocumentRepository documentRepository;
     private final ChatBotRepository chatBotRepository;
     private final DocumentStorageService storageService;
@@ -303,6 +306,7 @@ public class ExternalVectorIngestionService {
         }
 
         documentRepository.delete(doc);
+        if (events != null) events.publishEvent(new DocumentValidityService.CatalogChanged());
         log.info("External API deleted document id={}, file='{}', deletedChunks={}",
                 documentId, doc.getOriginalFilename(), chunkIds.size());
         return chunkIds.size();

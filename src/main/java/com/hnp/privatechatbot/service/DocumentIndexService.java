@@ -136,6 +136,17 @@ public class DocumentIndexService {
         });
     }
 
+    /** Mark live chunks as valid, superseded or draft. The scope stays unchanged, so a restored document needs no re-indexing. */
+    public void changeValidity(KnowledgeDocument doc, Map<String,Object> validity) {
+        if (doc.getChunkCount() > 0) {
+            db.update("""
+                    UPDATE vector_store SET metadata=((metadata::jsonb - 'validity' - 'superseded_revision')
+                        || ?::jsonb)::json WHERE metadata->>'document_id'=?
+                    """,JSON.valueToTree(validity).toString(),doc.getId().toString());
+        }
+        fence(doc.getId());
+    }
+
     /** Change live scope immediately without re-embedding or leaving stale tags during outages. */
     public void changeScope(KnowledgeDocument doc, Map<String,Object> scope) {
         if (doc.getChunkCount() > 0) {
@@ -144,10 +155,14 @@ public class DocumentIndexService {
                         - 'chatbot_id') || ?::jsonb)::json WHERE metadata->>'document_id'=?
                     """,JSON.valueToTree(scope).toString(),doc.getId().toString());
         }
-        // Fence the old scope before another batch can publish it.
+        fence(doc.getId());
+    }
+
+    /** A running job read the old metadata, so it starts again before another batch can publish it. */
+    private void fence(long id) {
         db.update("""
                 UPDATE document_jobs SET state=CASE WHEN state='RUNNING' THEN 'QUEUED' ELSE state END
                 WHERE document_id=? AND state<>'DONE'
-                """,doc.getId());
+                """,id);
     }
 }

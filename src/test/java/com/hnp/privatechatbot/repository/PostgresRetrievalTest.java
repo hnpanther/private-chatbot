@@ -1,0 +1,220 @@
+package com.hnp.privatechatbot.repository;
+
+import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.Department;
+import com.hnp.privatechatbot.entity.KnowledgeDocument;
+import com.hnp.privatechatbot.entity.KnowledgeDocument.Validity;
+import com.hnp.privatechatbot.service.DocumentCatalogService;
+import com.hnp.privatechatbot.service.KnowledgeDocumentService;
+import com.hnp.privatechatbot.service.LlmService;
+import com.hnp.privatechatbot.service.PublicChatService;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.sql.DriverManager;
+import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+
+/**
+ * Runs all migrations and the PostgreSQL-only retrieval statements against pgvector, because H2 has no
+ * {@code vector_store}. Uses its own container and the image of the deployment, and is skipped without Docker.
+ */
+@SpringBootTest(properties = "spring.autoconfigure.exclude="
+        + "org.springframework.ai.model.ollama.autoconfigure.OllamaChatAutoConfiguration,"
+        + "org.springframework.ai.model.ollama.autoconfigure.OllamaEmbeddingAutoConfiguration")
+@DirtiesContext
+class PostgresRetrievalTest {
+
+    private static final String CONTAINER = "pcb-postgres-retrieval-test";
+    private static final String PASSWORD = "suite-only";
+    private static boolean started;
+
+    @MockitoBean EmbeddingModel embeddings;
+    @Autowired JdbcTemplate db;
+    @Autowired ScopedVectorSearch vectors;
+    @Autowired RagTextRepository text;
+    @Autowired LlmService llm;
+    @Autowired DocumentCatalogService catalog;
+    @Autowired KnowledgeDocumentService documents;
+    @Autowired KnowledgeDocumentRepository files;
+    @Autowired ChatBotRepository bots;
+    @Autowired DepartmentRepository departments;
+    @Autowired PublicChatService publicChat;
+    @Autowired PublicChatUsageRepository usage;
+
+    private ChatBot bot;
+
+    private static String url;
+
+    /** Runs before the application context is created, so the class is skipped as a whole without Docker. */
+    @BeforeAll
+    static void start() throws Exception {
+        Assumptions.assumeTrue(run("docker", "info"), "Docker is not available");
+        run("docker", "rm", "-f", CONTAINER);
+        started = run("docker", "run", "-d", "--pull", "never", "--name", CONTAINER, "-e", "POSTGRES_PASSWORD=" + PASSWORD,
+                "-p", "127.0.0.1::5432", "pgvector/pgvector:0.8.7-pg18-trixie");
+        Assumptions.assumeTrue(started, "The pgvector image is not available");
+        Process port = new ProcessBuilder("docker", "port", CONTAINER, "5432").start();
+        String mapping = new String(port.getInputStream().readAllBytes()).lines().findFirst().orElseThrow().trim();
+        url = "jdbc:postgresql://127.0.0.1:" + mapping.substring(mapping.lastIndexOf(':') + 1) + "/postgres";
+        // The image restarts the server once after its setup, so two answers in a row are required.
+        int answers = 0;
+        for (int i = 0; i < 120 && answers < 2; i++) {
+            try (var connection = DriverManager.getConnection(url, "postgres", PASSWORD)) {
+                answers++;
+            } catch (java.sql.SQLException e) {
+                answers = 0;
+            }
+            Thread.sleep(500);
+        }
+    }
+
+    @DynamicPropertySource
+    static void postgres(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> "postgres");
+        registry.add("spring.datasource.password", () -> PASSWORD);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+        registry.add("spring.flyway.placeholders.richJsonType", () -> "JSONB");
+    }
+
+    @AfterAll
+    static void stop() throws Exception {
+        if (started) run("docker", "rm", "-f", CONTAINER);
+    }
+
+    private static boolean run(String... command) throws Exception {
+        Process process = new ProcessBuilder(command).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+        return process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0;
+    }
+
+    @BeforeEach
+    void setUp() {
+        float[] vector = new float[1024];
+        vector[0] = 1;
+        when(embeddings.embed(anyString())).thenReturn(vector);
+        when(embeddings.dimensions()).thenReturn(1024);
+        Department department = new Department();
+        department.setName("IMS " + System.nanoTime());
+        departments.save(department);
+        bot = new ChatBot();
+        bot.setName("IMS");
+        bot.setDepartment(department);
+        bot.setRagEnabled(true);
+        bots.save(bot);
+    }
+
+    private long file(String name, String... chunks) {
+        KnowledgeDocument doc = new KnowledgeDocument();
+        doc.setOriginalFilename(name);
+        doc.setStoredPath("documents/test/" + name);
+        doc.setStatus(KnowledgeDocument.Status.INDEXED);
+        doc.setGlobalScope(false);
+        doc.setAssignedChatBots(new HashSet<>(Set.of(bot)));
+        doc.setChunkCount(chunks.length);
+        files.save(doc);
+        for (int i = 0; i < chunks.length; i++) {
+            db.update("""
+                    INSERT INTO vector_store (id, content, metadata, embedding)
+                    VALUES (gen_random_uuid(), ?, jsonb_build_object('document_id', ?::text, 'source', ?::text, 'page', ?::int,
+                        'chunk_index', ?::int, 'document_scope', 'SCOPED', 'assigned_chatbot_ids', ?::text),
+                        ('[1' || repeat(',0', 1023) || ']')::vector)
+                    """, chunks[i], doc.getId().toString(), name, i + 1, i, bot.getId().toString());
+        }
+        catalog.indexed(doc, List.of(new Document("روش اجرایی", java.util.Map.of("page", 1))));
+        return doc.getId();
+    }
+
+    private List<String> search(boolean history) {
+        return vectors.search(bot, "سقف خرید", Set.of(), .6, 20, history).stream().map(Document::getText).toList();
+    }
+
+    @Test
+    void migrationsAreCompleteAndTheNewColumnsExist() {
+        assertThat(db.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE NOT success", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT max(installed_rank) FROM flyway_schema_history", Integer.class)).isGreaterThanOrEqualTo(11);
+        assertThat(catalog.types()).containsKeys("IMS_PROCEDURE", "WORK_INSTRUCTION", "FORM", "MANUAL");
+    }
+
+    @Test
+    void supersededRevisionsLeaveEverySearchAndReturnForHistoryQuestions() {
+        long old = file("IMS-PR-201-R2.docx", "سقف خرید پنجاه میلیون", "تایید مدیر مالی");
+        assertThat(search(false)).hasSize(2);
+        long current = file("IMS-PR-201-R3.docx", "سقف خرید هشتاد میلیون", "تایید مدیر عامل");
+        assertThat(files.findById(old).orElseThrow().getValidity()).isEqualTo(Validity.SUPERSEDED);
+        assertThat(db.queryForObject("SELECT count(*) FROM vector_store WHERE metadata->>'document_id'=? AND metadata->>'validity'='SUPERSEDED' AND metadata->>'superseded_revision'='2'",
+                Integer.class, String.valueOf(old))).isEqualTo(2);
+        assertThat(search(false)).containsExactlyInAnyOrder("سقف خرید هشتاد میلیون", "تایید مدیر عامل");
+        assertThat(search(true)).hasSize(4);
+
+        // The complete retrieval path, with catalog, full-text and vector search.
+        assertThat(llm.retrieveRag(bot, List.of(), "سقف خرید در IMS-PR-201 چقدر است؟").contextText())
+                .contains("هشتاد").doesNotContain("پنجاه");
+        assertThat(llm.retrieveRag(bot, List.of(), "سقف خرید در ویرایش قبلی IMS-PR-201 چقدر بود؟").contextText())
+                .contains("پنجاه", "نسخهٔ منسوخ، ویرایش 2").doesNotContain("هشتاد");
+        assertThat(llm.retrieveRag(bot, List.of(), "سقف خرید چقدر است؟").contextText()).contains("هشتاد").doesNotContain("پنجاه");
+        assertThat(llm.retrieveRag(bot, List.of(), "سقف خرید در ویرایش قبلی چقدر بود؟").contextText()).contains("پنجاه");
+
+        documents.setValidity(current, Validity.DRAFT, null, true);
+        assertThat(search(false)).containsExactlyInAnyOrder("سقف خرید پنجاه میلیون", "تایید مدیر مالی");
+        assertThat(search(true)).hasSize(2);
+        documents.deleteDocument(current, null, true);
+        documents.deleteDocument(old, null, true);
+    }
+
+    @Test
+    void publicChatbotsFollowTheSameRule() {
+        bot.setPublicAccess(true);
+        bot.setPublicSlug("t-" + System.nanoTime());
+        bots.save(bot);
+        file("IMS-PR-202-R1.docx", "قدیمی");
+        file("IMS-PR-202-R2.docx", "جدید");
+        assertThat(search(false)).containsExactly("جدید");
+        assertThat(search(true)).containsExactlyInAnyOrder("قدیمی", "جدید");
+    }
+
+    @Test
+    void theWholeDocumentIsLoadedInReadingOrder() {
+        String[] chunks = IntStream.range(0, 12).mapToObj(i -> "قطعه " + i).toArray(String[]::new);
+        long id = file("IMS-PR-203-R1.docx", chunks);
+        assertThat(text.wholeDocument(id)).extracting(Document::getText).containsExactly(chunks);
+        assertThat(text.wholeDocument(-1)).isEmpty();
+    }
+
+    @Test
+    void parallelPublicAnswersAreCountedExactly() {
+        try (var pool = Executors.newFixedThreadPool(8)) {
+            CompletableFuture.allOf(IntStream.range(0, 200).mapToObj(i -> CompletableFuture.runAsync(
+                    () -> ReflectionTestUtils.invokeMethod(publicChat, "incrementDailyUsage", bot.getId(), 7L), pool))
+                    .toArray(CompletableFuture[]::new)).join();
+        }
+        var row = usage.findByUsageDateAndChatbotId(LocalDate.now(), bot.getId()).orElseThrow();
+        assertThat(row.getRequestCount()).isEqualTo(200);
+        assertThat(row.getTotalTokens()).isEqualTo(1_400);
+    }
+}

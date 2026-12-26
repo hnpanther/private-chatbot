@@ -18,14 +18,14 @@
 | **Phase 8** | Images, OCR and vision | **Delivered** | Interpret scans and images through approved internal services |
 | **Phase 9** | Chat-generated files | **9.1, 9.2 and 9.4 (P1–P3) delivered** | Export a saved reply, build a workbook and PDF from one stored calculation, normalize labeled charts, shape Persian PDFs with real RTL tables, and embed authorized chart/diagram PNGs. Extra chart types (9.4 P4) remain planned |
 | **Phase 10** | Scoped Chatbot Group Delegation & RAG Answer Quality (R0 + R1) | **Delivered** | Delegate per-chatbot RAG, safe operational settings, and chat audit to specific groups; golden RAG evaluation runner, SQL-scoped vector search, structured clause/IMS chunking, context headers, neighbor expansion, and strict grounding |
-| **Phase 11** | Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5) | **Planned** | Local cross-encoder reranker, LLM query rewriting & domain synonyms, whole-document/map-reduce answers, IMS revision lifecycle (`VALID`/`SUPERSEDED`), cross-document structured facts (`document_facts`), and a document reference graph (`document_references`) |
+| **Phase 11** | Advanced RAG Retrieval, Whole-Document Synthesis, IMS Revisions & Structured Facts (R2–R5) | **Partly completed** (R3.1, R5) | Local cross-encoder reranker, LLM query rewriting & domain synonyms, whole-document/map-reduce answers, IMS revision lifecycle (`VALID`/`SUPERSEDED`), cross-document structured facts (`document_facts`), and a document reference graph (`document_references`) |
 | **Phase 12** | Modern Enterprise Chat Workspace UX (LibreChat-Inspired Capabilities) | **Planned** | Slash-command prompt library, thumbs-up/down quality feedback & triage, conversation branching/forking, side-by-side artifact preview, personal folders & read-only sharing, custom user instructions, temporary chats, model comparison, and offline MCP/tool calling |
 | **Phase 13** | Read-Only Answers from Organizational Databases | **13.1 delivered** | Answer questions from live business systems through approved queries, then a restricted query builder, with per-user row access and dated sources |
 | **Phase 14** | One-Time Password Sign-In | **Delivered** | Choose local password, Active Directory, one-time code (`SECOND_STEP` or `ONLY`) or a combination per user, with HMAC-SHA256 signed codes delivered by an organization-owned webhook |
-| **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Planned** | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
+| **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Started** ("only from documents" per chatbot) | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
 | **Phase 16** | Test Questions per Chatbot: Measuring Answer Quality | **Planned** | Keep real questions with the correct source and facts for each chatbot, run them from the admin panel and compare the results before and after a change |
 | **Phase 17** | Isolated Public (Unauthenticated) Chatbots | **Delivered** | Publish selected chatbots at `/public/chat/{slug}` with strict `SCOPED`-only RAG isolation, master kill switch, per-session token cap, per-bot & combined daily token caps, per-IP hourly rate limits, and dedicated concurrency cap |
-| **Phase 18** | Security & Concurrency Hardening (audit of 2026-12-26) | **Planned** | Close the default administrator password, the privilege escalation through user and group management, and the unbounded in-memory login records; then move network calls out of database transactions and encrypt per-chatbot model keys |
+| **Phase 18** | Security & Concurrency Hardening (audit of 2026-12-26) | **Partly completed** (18.5–18.9) | Close the default administrator password, the privilege escalation through user and group management, and the unbounded in-memory login records; then move network calls out of database transactions and encrypt per-chatbot model keys |
 
 ---
 
@@ -470,12 +470,12 @@ Detailed technical design and acceptance gates live in [`RAG_IMPROVEMENT_PLAN.md
 - **Query Rewriting & Domain Synonyms (`R2.3`–`R2.4`):** Add short, low-latency LLM query rewriting for colloquial/follow-up questions and an admin-editable domain synonym table (`rag_synonyms`) expanding full-text queries.
 
 ### 11.2. Phase R3 — Document-Level Answers
-- **Whole-Document & Map-Reduce Path (`R3.1`):** When a single document is identified for summary or checklist questions, load all chunks within `PromptBudget` or run ordered map-reduce synthesis with SSE progress events.
+- **Whole-Document & Map-Reduce Path (`R3.1`):** When a single document is identified for summary or checklist questions, load all chunks within `PromptBudget` or run ordered map-reduce synthesis with SSE progress events. **Delivered:** `WholeDocumentReader`, limited by calls and time. The answer names parts that were not read.
 - **Precomputed Document & Section Summaries (`R3.2`):** Generate structured summaries asynchronously after indexing and store them as `metadata.kind = "SUMMARY"` vectors and unverified catalog summaries.
 
 ### 11.3. Phase R5 — IMS Revision & Identifier Rules
-- **Revision Lifecycle (`R5.1`):** Track `VALID`, `SUPERSEDED`, and `DRAFT` states on `knowledge_documents` so newer revisions automatically supersede older ones in default retrieval unless historical lookup is explicitly requested.
-- **Multi-Segment IMS Codes & Types (`R5.2`):** Support multi-segment identifiers (e.g., `IMS-PR-005`, `HSE-WI-12`, `FR-QA-03-R2`) and dedicated types (`WORK_INSTRUCTION`, `FORM`, `MANUAL`).
+- **Revision Lifecycle (`R5.1`):** Track `VALID`, `SUPERSEDED`, and `DRAFT` states on `knowledge_documents` so newer revisions automatically supersede older ones in default retrieval unless historical lookup is explicitly requested. **Delivered** (Flyway V11). A manual state always wins, and a new revision supersedes the old one only when it covers the same chatbots.
+- **Multi-Segment IMS Codes & Types (`R5.2`):** Support multi-segment identifiers (e.g., `IMS-PR-005`, `HSE-WI-12`, `FR-QA-03-R2`) and dedicated types (`WORK_INSTRUCTION`, `FORM`, `MANUAL`). **Delivered**, with `IMS_PROCEDURE` as a fourth type. Existing documents need one catalog rebuild.
 
 ### 11.4. Phase R4 — Structured Facts for Cross-Document Questions
 - **Typed Document Facts (`R4.1`–`R4.2`):** Persist verified structured facts (`document_facts` with verbatim quotes, locations, normalized numbers, and Gregorian/Shamsi dates) and route filter/rank questions (e.g., upcoming deadlines, largest guarantees, employer filters) through a whitelisted query builder with per-row citations.
@@ -635,6 +635,7 @@ An administrator defines rules without code. Each rule has a subject, an audienc
 
 - Provide a tested starting set for all chatbots. A chatbot may add stricter rules but cannot weaken the organization's rules.
 - A refusal does not reveal that a restricted document exists.
+- **Delivered:** a switch for each chatbot that corresponds to `SOURCE_ONLY` for all its questions, with a configurable message. Rules by subject and audience are still planned.
 
 ### 15.3. Layer 3 — Checks around the model
 - **Question:** Use deterministic patterns with checksum validation for identifiers, then an optional local classifier for subjects and attempts to override instructions. Normalize Persian and Arabic letters, digits and hidden characters first.
@@ -761,11 +762,11 @@ Findings of a code audit on 2026-12-26 at commit `3d32b77`. They were confirmed 
 | 18.2 | S1 | A user manager can become a full administrator | Planned |
 | 18.3 | S1 | Failed sign-ins are kept in memory without a limit | Planned |
 | 18.4 | S2 | Default database password and published ports | Planned |
-| 18.5 | S2 | Network calls inside database transactions | Planned |
-| 18.6 | S2 | Per-chatbot model keys stored in plain text | Planned |
-| 18.7 | S3 | Mobile sign-in reveals which numbers are registered | Planned |
-| 18.8 | S3 | Rate-limit records per IP address are never removed | Planned |
-| 18.9 | S3 | Daily usage of public chatbots can be miscounted | Planned |
+| 18.5 | S2 | Network calls inside database transactions | Completed |
+| 18.6 | S2 | Per-chatbot model keys stored in plain text | Completed |
+| 18.7 | S3 | Mobile sign-in reveals which numbers are registered | Completed |
+| 18.8 | S3 | Rate-limit records per IP address are never removed | Completed |
+| 18.9 | S3 | Daily usage of public chatbots can be miscounted | Completed |
 
 ### 18.1. Default administrator password (S1)
 - **Problem:** `config/DataInitializer` creates `admin` with the password `admin123`, writes that password to the log and does not force a change. The account is created again whenever no user named `admin` exists.
@@ -788,23 +789,28 @@ Findings of a code audit on 2026-12-26 at commit `3d32b77`. They were confirmed 
 ### 18.5. Network calls inside database transactions (S2)
 - **Problem:** `OtpAuthService` calls the webhook inside `@Transactional`, and `ScopedVectorSearch.search` calls `model.embed` inside `@Transactional(readOnly = true)`. A slow service therefore holds a database connection. The connection pool has no configured size, so it uses the Hikari default of 10, while `app.llm.max-concurrent-requests` is 16.
 - **Fix:** Create the embedding before the transaction begins. Commit the OTP challenge, call the webhook, then record the result in a second short transaction. Cancel the challenge when delivery fails. Set the pool size explicitly and explain its relation to the concurrency limit.
+- **Delivered:** The embedding is created before a connection is taken, the OTP webhook runs between two short transactions, and `DB_POOL_SIZE` is 24 by default.
 
 ### 18.6. Per-chatbot model keys in plain text (S2)
 - **Problem:** `ChatBot.llmApiKey` is stored as typed, so a database backup contains every key.
 - **Fix:** Encrypt with AES-256-GCM, as `OtpSecretCrypto` does for the webhook secret, using a separate environment key. Encrypt existing values in a repeatable step and never return a key to the edit form. This delivers part of "encrypted credential references" in the enterprise readiness programme.
 - **Risk:** Losing the environment key makes the stored keys unreadable. Document its backup before enabling encryption.
+- **Delivered:** `ModelKeyCipher` with `APP_MODEL_KEY_ENCRYPTION_KEY`. A built-in default applies without this variable, so production needs its own value.
 
 ### 18.7. Registered mobile numbers can be discovered (S3)
 - **Problem:** A request for an unknown number returns the same start answer as a known one, but `verify` then gives a different message for each. A webhook failure and `resend` also differ. This applies only when mobile sign-in is enabled, which is off by default.
 - **Fix:** Use one message for every failed verification and the same answers for resend and delivery failure. Keep the real reason in the log without the full number. Compare response times too, because only a known number calls the webhook.
+- **Delivered:** All steps give the same answer, and codes are issued in the background.
 
 ### 18.8. IP rate-limit records are never removed (S3)
 - **Problem:** `ipWindows` in `PublicChatService` and `ipRequests` in `OtpAuthService` keep one entry for each address, even after its window is empty.
 - **Fix:** Remove empty windows on a schedule and set an upper limit on the number of entries.
+- **Delivered:** `SlidingWindow` with a scheduled cleanup and at most 50,000 addresses.
 
 ### 18.9. Daily usage of public chatbots (S3)
 - **Problem:** `PublicChatService.incrementDailyUsage` is `synchronized`, but it runs inside a surrounding transaction. The lock is released before the commit, so two simultaneous answers can lose a count or try to insert the same row. Several application instances do not share the lock at all.
 - **Fix:** Use one atomic `INSERT ... ON CONFLICT DO UPDATE` with the increment in SQL. Provide an equivalent for the H2 tests.
+- **Delivered:** The database adds the counters. An update followed by an insert was used instead of `ON CONFLICT`, so H2 and PostgreSQL run the same statements.
 
 ### 18.10. Order of delivery
 1. **Before any code:** on every installation, change the `admin` and database passwords and close ports 5432 and 8081 to the outside.

@@ -127,6 +127,8 @@
                         <option value="ACTIVE" th:selected="${state == 'ACTIVE'}">در حال پردازش</option>
                         <option value="FAILED" th:selected="${state == 'FAILED'}">خطادار</option>
                         <option value="DISABLED" th:selected="${state == 'DISABLED'}">غیرفعال</option>
+                        <option value="SUPERSEDED" th:selected="${state == 'SUPERSEDED'}">منسوخ</option>
+                        <option value="DRAFT" th:selected="${state == 'DRAFT'}">پیش‌نویس</option>
                     </select>
                     <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
                 </form>
@@ -145,6 +147,14 @@
                         th:formaction="@{/admin/documents/enabled}"><i class="bi bi-pause-circle"></i> غیرفعال‌کردن</button>
                 <button type="submit" class="pcb-btn pcb-btn-sm" data-reversible name="enabled" value="true"
                         th:formaction="@{/admin/documents/enabled}"><i class="bi bi-play-circle"></i> فعال‌کردن</button>
+                <select name="validity" class="pcb-select" aria-label="وضعیت اعتبار اسناد انتخاب‌شده" style="width:auto;">
+                    <option value="AUTO">اعتبار: تشخیص خودکار</option>
+                    <option value="VALID">معتبر</option>
+                    <option value="SUPERSEDED">منسوخ</option>
+                    <option value="DRAFT">پیش‌نویس</option>
+                </select>
+                <button type="submit" class="pcb-btn pcb-btn-sm" data-reversible
+                        th:formaction="@{/admin/documents/validity}"><i class="bi bi-patch-check"></i> ثبت اعتبار</button>
                 <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-sm"><i class="bi bi-trash3"></i> حذف انتخاب‌شده‌ها</button>
             </form>
 
@@ -208,6 +218,14 @@
                                 <span th:unless="${doc.enabled}" class="pcb-badge pcb-badge-warning"
                                       title="فایل و بردارها باقی مانده‌اند ولی در پاسخ‌ها استفاده نمی‌شوند">
                                     <i class="bi bi-pause-circle"></i> غیرفعال
+                                </span>
+                                <span th:if="${doc.validity.name() == 'SUPERSEDED'}" class="pcb-badge pcb-badge-neutral"
+                                      th:title="${doc.validityLocked ? 'مدیر این نسخه را منسوخ کرده است' : 'نسخهٔ جدیدتری از همین سند موجود است'}">
+                                    <i class="bi bi-clock-history"></i> منسوخ<th:block th:unless="${doc.validityLocked}"> (خودکار)</th:block>
+                                </span>
+                                <span th:if="${doc.validity.name() == 'DRAFT'}" class="pcb-badge pcb-badge-warning"
+                                      title="تا وقتی پیش‌نویس است در پاسخ‌ها استفاده نمی‌شود">
+                                    <i class="bi bi-pencil"></i> پیش‌نویس
                                 </span>
                                 <!-- "Ready to search" would be wrong for a disabled document. -->
                                 <div th:data-doc-status-cell="${doc.id}" th:style="${doc.enabled ? '' : 'display:none;'}">

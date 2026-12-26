@@ -32,4 +32,10 @@ public interface ChatBotRepository extends JpaRepository<ChatBot, Long> {
 
     /** Looks up any chatbot using the given public slug to enforce uniqueness on save. */
     java.util.Optional<ChatBot> findByPublicSlugIgnoreCase(String publicSlug);
+
+    /** Replaces a stored model key only when it is still the expected one. */
+    @org.springframework.transaction.annotation.Transactional
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("UPDATE ChatBot b SET b.llmApiKey = :replacement WHERE b.id = :id AND b.llmApiKey = :expected")
+    int replaceModelKey(@Param("id") Long id, @Param("expected") String expected, @Param("replacement") String replacement);
 }

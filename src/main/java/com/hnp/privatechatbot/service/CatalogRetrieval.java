@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.util.ControlledDocument;
 import com.hnp.privatechatbot.dto.CatalogEntry;
 import com.hnp.privatechatbot.dto.RagCitationDto;
 import com.hnp.privatechatbot.dto.RagCitationDto.Method;
@@ -31,6 +32,12 @@ public class CatalogRetrieval {
         Map<String, String> types = catalog.types();
         CatalogQuery query = CatalogQuery.parse(question, types);
         if (query == null) return null;
+        if (!query.keys().isEmpty() && !query.type().isBlank() && query.keys().stream().allMatch(k -> k.matches("[a-z].*"))) {
+            // A full code identifies the document. The type named in the question is often used loosely.
+            var typed = catalog.visible(bot, query.type(), query.keys(), true);
+            boolean incomplete = query.keys().stream().anyMatch(k -> typed.stream().noneMatch(e -> e.key().equals(k)));
+            if (incomplete) query = new CatalogQuery(query.intent(), "", query.keys(), query.search());
+        }
         if (!query.type().isBlank() && !types.containsKey(query.type())) {
             // The administrator deleted this built-in type, so only the document number can still be used.
             if (query.keys().isEmpty()) return null;
@@ -42,12 +49,24 @@ public class CatalogRetrieval {
     private RagRetrievalResult answer(CatalogQuery query, Map<String, String> types, long bot, String question,
                                       VectorStore vectors, int budget, double threshold) {
         if (query.keys().size() > budget) return direct("برای مقایسه، تعداد کمتری سند را در هر درخواست انتخاب کنید.");
-        List<CatalogEntry> visible = catalog.visible(bot, query.type(), query.keys());
+        DocumentHistory history = DocumentHistory.of(question);
+        List<CatalogEntry> visible = history.asked() ? catalog.visible(bot, query.type(), query.keys(), true)
+                : catalog.visible(bot, query.type(), query.keys());
+        if (history.obsolete() && query.keys().isEmpty()) {
+            visible = visible.stream().filter(CatalogEntry::superseded).toList();
+        }
         var groups = new LinkedHashMap<String,List<CatalogEntry>>();
         for (var entry : visible) {
             if (query.keys().isEmpty() || query.keys().contains(entry.key())) {
-                groups.computeIfAbsent(entry.group(query.type()), ignored -> new ArrayList<>()).add(entry);
+                // The Word and PDF files of one controlled document can have different types.
+                String group = ControlledDocument.isCode(entry.number()) ? "code/" + entry.key() : entry.group(query.type());
+                groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(entry);
             }
+        }
+        groups.replaceAll((name, files) -> new ArrayList<>(history.select(files)));
+        if (!history.asked() && !query.keys().isEmpty() && onlySuperseded(bot, query, groups.values())) {
+            return direct("نسخهٔ معتبری از این سند در دسترس نیست و نسخهٔ موجود منسوخ شده است. "
+                    + "برای دیدن محتوای آن، در سؤال خود بنویسید «نسخهٔ منسوخ».");
         }
         // The name of an added type can be an ordinary word, so a miss continues with the normal search.
         if (groups.isEmpty() && !query.type().isBlank() && !CatalogExtractor.TYPES.containsKey(query.type())) return null;
@@ -80,30 +99,32 @@ public class CatalogRetrieval {
             files += group.size();
             chunks += group.stream().mapToInt(CatalogEntry::chunks).sum();
             group.sort(Comparator.comparing(CatalogEntry::verified).thenComparing(CatalogEntry::confidence)
-                    .thenComparing(CatalogEntry::revision).reversed());
+                    .thenComparing(CatalogEntry::revisionNumber).thenComparing(CatalogEntry::revision).reversed());
             CatalogEntry best = group.getFirst();
             String number = best.number().isBlank() ? best.title() : best.number();
             String subject = best.subject().isBlank() ? "موضوع ثبت نشده" : best.subject();
-            rows.add("- " + literal(number) + " — " + literal(subject));
+            String state = best.superseded() ? " (منسوخ" + (best.revision().isBlank() ? "" : "، ویرایش " + literal(best.revision())) + ")" : "";
+            rows.add("- " + literal(number) + " — " + literal(subject) + state);
             // An automatic title is the file name, so a list shows it only after an administrator verified it.
             // Answers from the text of a document never need its title.
             String label = !best.number().isBlank() ? best.number()
                     : qa ? "Document " + (concealedRows.size() + 1)
                     : best.verified() ? best.title() : "سند بدون شماره";
-            concealedRows.add("- " + literal(label) + " — " + literal(subject));
+            concealedRows.add("- " + literal(label) + " — " + literal(subject) + state);
             for (var entry : group) {
-                citations.add(new RagCitationDto(entry.filename(), entry.location(),
+                citations.add(new RagCitationDto(entry.filename(), place(entry, entry.location()),
                         entry.number() + " " + entry.subject(), entry.id(), Set.of(Method.METADATA)));
             }
             if (!qa) continue;
             if (best.verified() && (!best.summary().isBlank() || !best.attributes().strip().equals("{}"))) {
                 hasEvidence = true;
                 // Reviewed fields remain attributable even if the source passage is not among the top hits.
-                String reviewed = "] " + best.summary() + "\n" + best.attributes();
+                String reviewed = "] " + (best.superseded() ? DocumentHistory.mark("", best.revision()) : "")
+                        + best.summary() + "\n" + best.attributes();
                 passages.add("[" + number + reviewed);
                 concealedPassages.add("[" + label + reviewed);
             }
-            var hits = ranked(group, query, question, vectors, Math.max(1, remaining / left--), threshold);
+            var hits = byRevision(group, query, question, vectors, Math.max(1, remaining / left--), threshold);
             remaining -= hits.size();
             hasEvidence |= !hits.isEmpty();
             if (hits.isEmpty() && !best.verified()) {
@@ -115,9 +136,14 @@ public class CatalogRetrieval {
                 var entry = hit.entry();
                 String content = CatalogExtractor.repairHeader(entry.filename(), doc.getText());
                 String cleanBody = CatalogExtractor.repairHeader(entry.filename(), CatalogExtractor.stripContextHeader(doc)).strip();
-                String location = CatalogExtractor.location(doc);
+                String untitled = CatalogExtractor.withoutTitle(doc, content);
+                if (entry.superseded()) {
+                    content = DocumentHistory.mark(content, entry.revision());
+                    untitled = DocumentHistory.mark(untitled, entry.revision());
+                }
+                String location = place(entry, CatalogExtractor.location(doc));
                 passages.add("[" + number + " | " + location + "]\n" + content);
-                concealedPassages.add("[" + label + "]\n" + CatalogExtractor.withoutTitle(doc, content));
+                concealedPassages.add("[" + label + "]\n" + untitled);
                 citations.add(new RagCitationDto(entry.filename(), location,
                         cleanBody.substring(0, Math.min(220, cleanBody.length())), entry.id(), hit.methods(), hit.score()));
             }
@@ -140,6 +166,31 @@ public class CatalogRetrieval {
         String concealed = answer == null ? concealedInventory + "\n\n" + String.join("\n\n", concealedPassages)
                 : answer.replace(inventory, concealedInventory);
         return new RagRetrievalResult(context, List.copyOf(citations), answer).concealedAs(concealed);
+    }
+
+    /** Every requested number exists, but only in revisions that are no longer valid. */
+    private boolean onlySuperseded(long bot, CatalogQuery query, java.util.Collection<List<CatalogEntry>> valid) {
+        var missing = query.keys().stream().filter(k -> valid.stream().noneMatch(g -> g.getFirst().key().equals(k))).toList();
+        return !missing.isEmpty() && catalog.visible(bot, query.type(), missing, true).stream().anyMatch(CatalogEntry::superseded);
+    }
+
+    private static String place(CatalogEntry entry, String location) {
+        return entry.superseded() ? (location + " (منسوخ)").strip() : location;
+    }
+
+    /** A comparison of revisions needs passages of both sides, so each side has its own share of the budget. */
+    private List<Hit> byRevision(List<CatalogEntry> group, CatalogQuery query, String question,
+                                 VectorStore vectors, int limit, double threshold) {
+        var revisions = group.stream().collect(Collectors.groupingBy(CatalogEntry::revisionNumber,
+                java.util.TreeMap::new, Collectors.toList()));
+        if (revisions.size() < 2 || group.stream().noneMatch(CatalogEntry::superseded)) {
+            return ranked(group, query, question, vectors, limit, threshold);
+        }
+        List<Hit> hits = new ArrayList<>();
+        for (var files : revisions.descendingMap().values()) {
+            hits.addAll(ranked(files, query, question, vectors, Math.max(1, limit / revisions.size()), threshold));
+        }
+        return hits;
     }
 
     /** Keep catalog fields from producing Markdown links or code blocks. */

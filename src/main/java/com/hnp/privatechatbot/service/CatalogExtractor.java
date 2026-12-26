@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.util.ControlledDocument;
 import com.hnp.privatechatbot.dto.CatalogEntry;
 import org.springframework.ai.document.Document;
 
@@ -7,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /** Deterministic, offline cover extraction shared by live ingestion and backfill. */
@@ -19,6 +21,9 @@ final class CatalogExtractor {
     private static final Pattern REV = Pattern.compile("(?i)rev(?:ision)?[ ._-]*(\\d{1,6})");
     private static final Pattern NUMBER = Pattern.compile(
             "(?:شماره|کد)\\s*(?:مناقصه|قرارداد|سند|نامه|دستورالعمل|تجهیز)\\s*[:：]?\\s*([a-z0-9][a-z0-9_/-]{1,79})");
+    private static final Pattern CONTROLLED_NUMBER = Pattern.compile(
+            "(?:شماره|کد)\\s*(?:مدرک|فرم|روش اجرایی|نظام[\\s\\u200c]?نامه|دستورالعمل کاری|آیین[\\s\\u200c]?نامه)\\s*[:：]?\\s*"
+                    + "([a-z]{1,8}(?:[-_/][a-z]{1,6}){0,3}[-_/]\\d{1,6}(?:[-_/]\\d{1,3})?)(?![a-z0-9])");
     private static final Pattern SUBJECT = Pattern.compile(
             "(?:موضوع|عنوان)(?:\\s+(?:مناقصه|قرارداد|نامه|سند|پیمان|دستورالعمل))?\\s*[:：]\\s*(.{4,350}?)"
                     + "(?=\\s+(?:کد مدرک|برآورد اولیه|شماره بازنگری|شماره مناقصه|تاریخ[: ])|$)");
@@ -35,6 +40,8 @@ final class CatalogExtractor {
         String folded = RagLookup.fold(number).strip();
         var te = TE.matcher(folded);
         if (te.matches()) folded = te.group(1);
+        // Codes such as IMS/PR/005 and IMS-PR-005 name the same document.
+        if (ControlledDocument.isCode(folded)) folded = folded.replace('/', '-');
         return folded.replaceAll("[\\s_–—-]", "").replaceFirst("^0+(?=[0-9])", "");
     }
 
@@ -66,6 +73,14 @@ final class CatalogExtractor {
         String type = number.isEmpty() ? classify(title) : "TENDER";
         var rev = REV.matcher(title);
         String revision = rev.find() ? rev.group(1) : "";
+        var code = number.isEmpty() ? ControlledDocument.codeIn(title) : null;
+        if (code != null) {
+            number = code.number();
+            if (revision.isEmpty()) revision = code.revision();
+            String byCode = ControlledDocument.typeOf(number);
+            if (!byCode.isEmpty() && !type.equals("TENDER")) type = byCode;
+        }
+        if (revision.isEmpty()) revision = ControlledDocument.revisionIn(title);
         String subject = "", location = "";
         int confidence = 0;
         for (Document chunk : cover) {
@@ -77,8 +92,13 @@ final class CatalogExtractor {
             if (type.equals("OTHER")) type = classify(text.substring(0, Math.min(180, text.length())));
             if (number.isEmpty()) {
                 if (type.equals("TENDER")) number = tenderNumber(text);
-                var code = NUMBER.matcher(folded);
-                if (number.isEmpty() && code.find()) number = code.group(1).toUpperCase(Locale.ROOT);
+                var labeledNumber = NUMBER.matcher(folded);
+                if (number.isEmpty() && labeledNumber.find()) number = labeledNumber.group(1).toUpperCase(Locale.ROOT);
+                // "Document code" is also printed on tender and contract templates, where it is not the number.
+                if (number.isEmpty() && !Set.of("TENDER", "CONTRACT", "LETTER").contains(type)) {
+                    var controlled = CONTROLLED_NUMBER.matcher(folded);
+                    if (controlled.find()) number = controlled.group(1).toUpperCase(Locale.ROOT);
+                }
                 if (!number.isBlank()) location = place;
             }
             var labeled = SUBJECT.matcher(text);
@@ -110,7 +130,7 @@ final class CatalogExtractor {
             String value = fields.getOrDefault("شماره بازنگری", "");
             if (value.length() <= 50) revision = value;
         }
-        String keywords = TYPES.get(type) + " " + number;
+        String keywords = typeName(type) + " " + number;
         return new CatalogEntry(id, filename, count, type, number, key(number), title, subject, revision,
                 subject, keywords.strip(), JSON.valueToTree(fields).toString(), confidence, false, location);
     }
@@ -130,11 +150,27 @@ final class CatalogExtractor {
 
     /** Match the more specific categories before generic correspondence. */
     private static String classify(String text) {
-        String folded = RagLookup.fold(text).replace('‌', ' ');
-        for (String type : List.of("TENDER","CONTRACT","POLICY","PROCEDURE","SOFTWARE","EQUIPMENT","LETTER")) {
+        String folded = RagLookup.fold(text).replace('‌', ' ').strip();
+        // "روش اجرایی مدیریت قراردادها" is a procedure about contracts, not a contract.
+        for (var controlled : ControlledDocument.NAMES.entrySet()) {
+            if (folded.startsWith(controlled.getValue())) return controlled.getKey();
+        }
+        for (String type : List.of("TENDER","CONTRACT","POLICY")) {
+            if (folded.contains(TYPES.get(type))) return type;
+        }
+        for (var controlled : ControlledDocument.NAMES.entrySet()) {
+            // "Form" alone is too common inside other names.
+            if (!controlled.getKey().equals("FORM") && folded.contains(controlled.getValue())) return controlled.getKey();
+        }
+        for (String type : List.of("PROCEDURE","SOFTWARE","EQUIPMENT","LETTER")) {
             if (folded.contains(TYPES.get(type))) return type;
         }
         return "OTHER";
+    }
+
+    /** Name of a type that extraction can assign. Types created by the administrator are shown as a document. */
+    static String typeName(String type) {
+        return TYPES.getOrDefault(type, ControlledDocument.NAMES.getOrDefault(type, TYPES.get("OTHER")));
     }
 
     /**
@@ -148,7 +184,7 @@ final class CatalogExtractor {
         int separator = header.indexOf(" | ");
         int end = separator < 0 ? header.length() - 1 : separator;
         String head = header.substring(1, end);
-        String type = TYPES.values().stream().filter(name -> head.equals(name) || head.startsWith(name + " "))
+        String type = java.util.stream.Stream.concat(TYPES.values().stream(), ControlledDocument.NAMES.values().stream()).filter(name -> head.equals(name) || head.startsWith(name + " "))
                 .max(java.util.Comparator.comparingInt(String::length)).orElse("");
         String identity = head.substring(type.length()).strip();
         String source = String.valueOf(doc.getMetadata().getOrDefault("source", ""));

@@ -23,7 +23,7 @@ import java.util.function.Function;
 public final class DocumentFilters {
 
     /** State filter of the list. Each value counts the same documents as the tile with that name. */
-    public enum State { ALL, INDEXED, ACTIVE, FAILED, DISABLED }
+    public enum State { ALL, INDEXED, ACTIVE, FAILED, DISABLED, SUPERSEDED, DRAFT }
 
     private DocumentFilters() {
     }
@@ -80,6 +80,8 @@ public final class DocumentFilters {
                     cb.and(cb.isNull(info(doc, query, cb, "jobState")),
                             cb.equal(doc.get("status"), KnowledgeDocument.Status.FAILED)));
             case DISABLED -> cb.isFalse(doc.get("enabled"));
+            case SUPERSEDED -> cb.equal(doc.get("validity"), KnowledgeDocument.Validity.SUPERSEDED);
+            case DRAFT -> cb.equal(doc.get("validity"), KnowledgeDocument.Validity.DRAFT);
         };
     }
 

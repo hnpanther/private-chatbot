@@ -120,6 +120,28 @@ public class RagTextRepository {
         });
     }
 
+    /** Every chunk of one document in reading order. The caller checks the scope of each chunk. */
+    public List<Document> wholeDocument(long documentId) {
+        return jdbc.query("""
+                SELECT id, content, metadata FROM vector_store
+                WHERE metadata->>'document_id' = ? AND (metadata->>'chunk_index') ~ '^[0-9]+$'
+                ORDER BY (metadata->>'chunk_index')::int
+                """, rs -> {
+            List<Document> chunks = new ArrayList<>();
+            while (rs.next()) {
+                String text = rs.getString("content");
+                if (text == null || text.isBlank()) continue;
+                try {
+                    Map<String, Object> metadata = JSON.readValue(rs.getString("metadata"), new TypeReference<>() {});
+                    chunks.add(Document.builder().id(rs.getString("id")).text(text).metadata(metadata).build());
+                } catch (JsonProcessingException e) {
+                    throw new SQLException("Invalid vector metadata", e);
+                }
+            }
+            return chunks;
+        }, Long.toString(documentId));
+    }
+
     /** Bind text and identifiers separately from SQL and close the cursor at the result budget. */
     private List<Document> execute(String sql, String query, List<Long> ids, int limit,
                                    UnaryOperator<Document> authorizedPassage) {

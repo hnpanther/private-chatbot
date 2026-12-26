@@ -555,6 +555,13 @@ function handleSseFrame(frameText, assistantUi, turnHasFile, onDelta, onError) {
     } else if (eventName === 'blocks' && Array.isArray(payload.blocks)) {
         assistantUi.blocks = payload.complete ? payload.blocks : assistantUi.blocks.concat(payload.blocks);
         onDelta('');
+    } else if (eventName === 'status' && payload.total) {
+        // Transient like a retry: the first token of the answer replaces it.
+        assistantUi.retrying = true;
+        const progress = `در حال خواندن کل سند، بخش ${Number(payload.part).toLocaleString('fa-IR')} از ${Number(payload.total).toLocaleString('fa-IR')}…`;
+        const hint = document.getElementById('streamingStatusHint');
+        if (hint) hint.textContent = progress;
+        assistantUi.bubble.textContent = progress;
     } else if (eventName === 'retry') {
         // Retry status is transient and must never become part of the assistant message.
         assistantUi.retrying = true;

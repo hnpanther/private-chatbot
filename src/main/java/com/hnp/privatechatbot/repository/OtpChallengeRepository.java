@@ -17,6 +17,11 @@ public interface OtpChallengeRepository extends JpaRepository<OtpChallenge, Stri
     @Query("UPDATE OtpChallenge c SET c.cancelled = true WHERE c.user.id = :userId AND c.consumedAt IS NULL AND c.cancelled = false")
     int cancelActiveByUserId(@Param("userId") Long userId);
 
+    /** Cancels one challenge whose code could not be delivered. */
+    @Modifying
+    @Query("UPDATE OtpChallenge c SET c.cancelled = true WHERE c.id = :id")
+    int cancelById(@Param("id") String id);
+
     /** Returns the most recent challenge issued for the user to enforce resend cooldowns. */
     Optional<OtpChallenge> findTopByUserIdOrderByCreatedAtDesc(Long userId);
 

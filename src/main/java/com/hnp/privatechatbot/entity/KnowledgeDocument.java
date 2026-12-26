@@ -80,6 +80,20 @@ public class KnowledgeDocument {
     @Column(name = "enabled", nullable = false, columnDefinition = "boolean default true")
     private boolean enabled = true;
 
+    /**
+     * Validity of a controlled document. A superseded revision is used only for questions about earlier revisions,
+     * and a draft is never used.
+     */
+    public enum Validity { VALID, SUPERSEDED, DRAFT }
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "validity", nullable = false, length = 16)
+    private Validity validity = Validity.VALID;
+
+    /** True when a person chose {@link #validity}. {@code DocumentValidityService} never changes such a value. */
+    @Column(name = "validity_locked", nullable = false, columnDefinition = "boolean default false")
+    private boolean validityLocked = false;
+
     /** Specific chatbots allowed to retrieve RAG chunks from this document when {@code !globalScope}. */
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
