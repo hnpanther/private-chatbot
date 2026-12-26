@@ -25,6 +25,7 @@
 | **Phase 15** | Guardrails: What the Chatbot May Say, and to Whom | **Planned** | Enforce audience rules in data access first, then check questions and answers against administrator-defined policies |
 | **Phase 16** | Test Questions per Chatbot: Measuring Answer Quality | **Planned** | Keep real questions with the correct source and facts for each chatbot, run them from the admin panel and compare the results before and after a change |
 | **Phase 17** | Isolated Public (Unauthenticated) Chatbots | **Delivered** | Publish selected chatbots at `/public/chat/{slug}` with strict `SCOPED`-only RAG isolation, master kill switch, per-session token cap, per-bot & combined daily token caps, per-IP hourly rate limits, and dedicated concurrency cap |
+| **Phase 18** | Security & Concurrency Hardening (audit of 2026-12-26) | **Planned** | Close the default administrator password, the privilege escalation through user and group management, and the unbounded in-memory login records; then move network calls out of database transactions and encrypt per-chatbot model keys |
 
 ---
 
@@ -747,3 +748,75 @@ Start step 1 when the pilot has produced real questions. Until then, ratings are
 - Persian and Latin digits, separators, `26` against `126`, several sources, a follow-up and a question without an answer are scored correctly.
 - An unreachable model, a cancelled run, a restart during a run and two application instances leave a clear state without duplicate results.
 - Users without the permission cannot open the questions, the runs or the export.
+
+---
+
+## Phase 18 — Security & Concurrency Hardening
+
+Findings of a code audit on 2026-12-26 at commit `3d32b77`. They were confirmed by reading the code. None was reproduced with a test, so each fix starts with a failing test. Severity: **S1** fix before the next deployment, **S2** fix soon, **S3** fix when the area is next changed. Java paths are below `src/main/java/com/hnp/privatechatbot/`.
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| 18.1 | S1 | A known default administrator password | Planned |
+| 18.2 | S1 | A user manager can become a full administrator | Planned |
+| 18.3 | S1 | Failed sign-ins are kept in memory without a limit | Planned |
+| 18.4 | S2 | Default database password and published ports | Planned |
+| 18.5 | S2 | Network calls inside database transactions | Planned |
+| 18.6 | S2 | Per-chatbot model keys stored in plain text | Planned |
+| 18.7 | S3 | Mobile sign-in reveals which numbers are registered | Planned |
+| 18.8 | S3 | Rate-limit records per IP address are never removed | Planned |
+| 18.9 | S3 | Daily usage of public chatbots can be miscounted | Planned |
+
+### 18.1. Default administrator password (S1)
+- **Problem:** `config/DataInitializer` creates `admin` with the password `admin123`, writes that password to the log and does not force a change. The account is created again whenever no user named `admin` exists.
+- **Fix:** Read the first password from an environment variable. Without it, generate a random one and show it once. Require a new password at the first sign-in. Seed only when no enabled administrator exists. Never log a password that an operator supplied.
+- **Existing installations:** The seed does not touch an existing account. An operator must change the password of `admin` by hand.
+
+### 18.2. Privilege escalation through user and group management (S1)
+- **Problem:** `/admin/users/**` and `/admin/roles/**` accept `PERM_ADMIN_MANAGE_USERS`. `UserService.createUser` and `updateUser` accept any role, including `ROLE_ADMIN`, and can set the password of an administrator. `toggleUserEnabled` and `changeLoginType` do not know who is asking. `RoleService.saveRole` and `cloneRole` can give a custom group any permission. Only `deleteUser` protects administrators.
+- **Fix:** Pass the acting user to every one of these methods and check in the service. Only a full administrator may change an administrator's account or grant and remove `ROLE_ADMIN`. Anyone else may grant only permissions and groups that they hold themselves. Hide the refused choices in the pages as well.
+
+### 18.3. Unbounded failed sign-in records (S1)
+- **Problem:** `security/LoginAttempts` uses the full typed username as the map key. Only the displayed name is shortened. The size check removes expired entries only, so many long names sent without signing in can fill the heap.
+- **Fix:** Refuse a username longer than the database column before recording it. Set a hard limit on the number of entries and remove the oldest unlocked ones first. A flood must not release an account that is locked.
+
+### 18.4. Default database password and published ports (S2)
+- **Problem:** `DB_PASSWORD` and `POSTGRES_PASSWORD` fall back to `postgres`. `deploy/docker/db/docker-compose.yml` publishes port 5432 on every network interface, and the application stacks publish 8081 unless `compose.behind-nginx.yml` is used. `application-local.properties` also contains a default password for the report database.
+- **Fix:** Require the passwords in the compose files with `${VAR:?message}`. Publish 5432 on `127.0.0.1` by default. Make the Nginx overlay the documented production setup. Remove the report database default and change that password wherever it is in use.
+- **Existing installations:** `POSTGRES_PASSWORD` applies only to an empty data directory. Change the password in PostgreSQL first, then in the environment file.
+
+### 18.5. Network calls inside database transactions (S2)
+- **Problem:** `OtpAuthService` calls the webhook inside `@Transactional`, and `ScopedVectorSearch.search` calls `model.embed` inside `@Transactional(readOnly = true)`. A slow service therefore holds a database connection. The connection pool has no configured size, so it uses the Hikari default of 10, while `app.llm.max-concurrent-requests` is 16.
+- **Fix:** Create the embedding before the transaction begins. Commit the OTP challenge, call the webhook, then record the result in a second short transaction. Cancel the challenge when delivery fails. Set the pool size explicitly and explain its relation to the concurrency limit.
+
+### 18.6. Per-chatbot model keys in plain text (S2)
+- **Problem:** `ChatBot.llmApiKey` is stored as typed, so a database backup contains every key.
+- **Fix:** Encrypt with AES-256-GCM, as `OtpSecretCrypto` does for the webhook secret, using a separate environment key. Encrypt existing values in a repeatable step and never return a key to the edit form. This delivers part of "encrypted credential references" in the enterprise readiness programme.
+- **Risk:** Losing the environment key makes the stored keys unreadable. Document its backup before enabling encryption.
+
+### 18.7. Registered mobile numbers can be discovered (S3)
+- **Problem:** A request for an unknown number returns the same start answer as a known one, but `verify` then gives a different message for each. A webhook failure and `resend` also differ. This applies only when mobile sign-in is enabled, which is off by default.
+- **Fix:** Use one message for every failed verification and the same answers for resend and delivery failure. Keep the real reason in the log without the full number. Compare response times too, because only a known number calls the webhook.
+
+### 18.8. IP rate-limit records are never removed (S3)
+- **Problem:** `ipWindows` in `PublicChatService` and `ipRequests` in `OtpAuthService` keep one entry for each address, even after its window is empty.
+- **Fix:** Remove empty windows on a schedule and set an upper limit on the number of entries.
+
+### 18.9. Daily usage of public chatbots (S3)
+- **Problem:** `PublicChatService.incrementDailyUsage` is `synchronized`, but it runs inside a surrounding transaction. The lock is released before the commit, so two simultaneous answers can lose a count or try to insert the same row. Several application instances do not share the lock at all.
+- **Fix:** Use one atomic `INSERT ... ON CONFLICT DO UPDATE` with the increment in SQL. Provide an equivalent for the H2 tests.
+
+### 18.10. Order of delivery
+1. **Before any code:** on every installation, change the `admin` and database passwords and close ports 5432 and 8081 to the outside.
+2. 18.1, 18.2, 18.3 and 18.4.
+3. 18.5, then 18.6.
+4. 18.7, 18.8 and 18.9.
+
+### 18.11. Acceptance gate
+- A new installation has no account with a known password, and no password supplied by an operator appears in the log.
+- A user with only `PERM_ADMIN_MANAGE_USERS` cannot gain a permission they do not hold, or change, disable or reset an administrator. Tests cover each method, including direct POST requests.
+- Many failed sign-ins with long and different usernames keep memory within a fixed limit, and a locked account stays locked.
+- With a webhook and an embedding service that do not answer, other pages still get a database connection.
+- A backup taken after the encryption step contains no readable model key, and existing chatbots still answer.
+- Known and unknown mobile numbers receive the same status and message in every step.
+- Parallel public answers produce the exact request and token totals.
