@@ -2325,3 +2325,8 @@ body.workspace-body { height: 100dvh; }
     text-align: center;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
 }
+
+/* Bespoke RTL confirmation modal popup for destructive actions */
+.pcb-confirm-dialog { max-width: 440px; }
+.pcb-confirm-title { display: inline-flex; align-items: center; gap: 0.5rem; }
+.pcb-confirm-message { margin: 0; font-size: 0.9rem; line-height: 1.8; color: var(--text-primary); }

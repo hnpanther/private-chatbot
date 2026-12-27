@@ -60,7 +60,7 @@
 
     /** Move focus into the modal and remember the origin for keyboard navigation. */
     function openDialog(dialogId) {
-        const backdrop = document.getElementById(dialogId);
+        const backdrop = typeof dialogId === 'string' ? document.getElementById(dialogId) : dialogId;
         if (!backdrop || backdrop.classList.contains('open')) return;
         const previous = document.querySelector('.pcb-dialog-backdrop.open');
         if (previous) closeDialog(previous);
@@ -108,6 +108,116 @@
         setTimeout(() => {
             item.remove();
         }, 3200);
+    }
+
+    // ── 2b. Bespoke Offline Persian RTL Confirmation Modal ───────────────────
+
+    let confirmResolver = null;
+
+    function ensureConfirmDialog() {
+        let backdrop = document.getElementById('pcbConfirmDialog');
+        if (backdrop) return backdrop;
+
+        backdrop = document.createElement('div');
+        backdrop.className = 'pcb-dialog-backdrop';
+        backdrop.id = 'pcbConfirmDialog';
+        backdrop.setAttribute('aria-hidden', 'true');
+
+        const panel = document.createElement('div');
+        panel.className = 'pcb-dialog pcb-confirm-dialog';
+        panel.setAttribute('role', 'alertdialog');
+        panel.setAttribute('aria-modal', 'true');
+        panel.setAttribute('aria-labelledby', 'pcbConfirmTitle');
+        panel.setAttribute('aria-describedby', 'pcbConfirmMessage');
+
+        const header = document.createElement('div');
+        header.className = 'pcb-dialog-header';
+        const titleWrap = document.createElement('h2');
+        titleWrap.className = 'pcb-dialog-title pcb-confirm-title';
+        titleWrap.id = 'pcbConfirmTitle';
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-exclamation-triangle-fill';
+        icon.id = 'pcbConfirmIcon';
+        const titleText = document.createElement('span');
+        titleText.id = 'pcbConfirmTitleText';
+        titleText.textContent = 'تأیید حذف';
+        titleWrap.append(icon, titleText);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'pcb-btn pcb-btn-icon sm pcb-btn-ghost';
+        closeBtn.setAttribute('aria-label', 'بستن');
+        closeBtn.innerHTML = '<i class="bi bi-x-lg"></i>';
+        header.append(titleWrap, closeBtn);
+
+        const body = document.createElement('div');
+        body.className = 'pcb-dialog-body';
+        const msg = document.createElement('p');
+        msg.className = 'pcb-confirm-message';
+        msg.id = 'pcbConfirmMessage';
+        body.append(msg);
+
+        const footer = document.createElement('div');
+        footer.className = 'pcb-dialog-footer';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'pcb-btn';
+        cancelBtn.id = 'pcbConfirmCancelBtn';
+        cancelBtn.textContent = 'انصراف';
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'pcb-btn pcb-btn-danger';
+        okBtn.id = 'pcbConfirmOkBtn';
+        okBtn.textContent = 'بله، حذف شود';
+        footer.append(cancelBtn, okBtn);
+
+        panel.append(header, body, footer);
+        backdrop.append(panel);
+        document.body.append(backdrop);
+
+        const settle = (accepted) => {
+            closeDialog(backdrop);
+            const resolve = confirmResolver;
+            confirmResolver = null;
+            if (resolve) resolve(accepted);
+        };
+
+        cancelBtn.addEventListener('click', () => settle(false));
+        closeBtn.addEventListener('click', () => settle(false));
+        okBtn.addEventListener('click', () => settle(true));
+        backdrop.addEventListener('click', (e) => { if (e.target === backdrop) settle(false); });
+        backdrop.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.stopPropagation();
+                settle(false);
+            }
+        });
+        return backdrop;
+    }
+
+    /**
+     * Opens a styled RTL confirmation popup modal and resolves with {@code true} only when confirmed.
+     */
+    function confirmDialog(message, { title = 'تأیید حذف', confirmLabel = 'بله، حذف شود', danger = true } = {}) {
+        const backdrop = ensureConfirmDialog();
+        if (confirmResolver) {
+            const prev = confirmResolver;
+            confirmResolver = null;
+            prev(false);
+        }
+        document.getElementById('pcbConfirmTitleText').textContent = title;
+        document.getElementById('pcbConfirmMessage').textContent = message || 'آیا از انجام این عملیات اطمینان دارید؟';
+        const okBtn = document.getElementById('pcbConfirmOkBtn');
+        okBtn.textContent = confirmLabel;
+        okBtn.className = danger ? 'pcb-btn pcb-btn-danger' : 'pcb-btn pcb-btn-primary';
+        const icon = document.getElementById('pcbConfirmIcon');
+        icon.style.color = danger ? 'var(--danger)' : 'var(--brand)';
+
+        openDialog(backdrop);
+        document.getElementById('pcbConfirmCancelBtn')?.focus();
+        return new Promise((resolve) => {
+            confirmResolver = resolve;
+        });
     }
 
     // ── 3. Offline Clipboard Helper ──────────────────────────────────────────
@@ -571,9 +681,28 @@
         });
         form.addEventListener('submit', (event) => {
             const count = refresh();
-            const text = form.dataset.confirm.replace('{n}', count.toLocaleString('fa-IR'));
+            if (!count) {
+                event.preventDefault();
+                return;
+            }
             const reversible = event.submitter?.hasAttribute('data-reversible');
-            if (!count || (!reversible && !window.confirm(text))) event.preventDefault();
+            if (reversible || form.dataset.pcbConfirmed === '1') {
+                delete form.dataset.pcbConfirmed;
+                return;
+            }
+            event.preventDefault();
+            const submitter = event.submitter;
+            const text = form.dataset.confirm.replace('{n}', count.toLocaleString('fa-IR'));
+            confirmDialog(text, { title: 'تأیید حذف دسته‌جمعی', confirmLabel: 'بله، حذف شود', danger: true })
+                .then((ok) => {
+                    if (!ok) return;
+                    form.dataset.pcbConfirmed = '1';
+                    if (submitter && typeof form.requestSubmit === 'function') {
+                        form.requestSubmit(submitter);
+                    } else {
+                        form.submit();
+                    }
+                });
         });
         // Browsers may restore checked boxes after a reload.
         refresh();
@@ -763,10 +892,39 @@
         });
     });
 
-    // Destructive forms carry their question in data-confirm-submit.
+    // Destructive forms carry data-confirm-submit, and any POST form targeting /delete or /remove
+    // automatically shows the RTL confirmation modal popup before submitting.
     document.addEventListener('submit', (event) => {
-        const question = event.target.dataset?.confirmSubmit;
-        if (question && !window.confirm(question)) event.preventDefault();
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        if (form.dataset.pcbConfirmed === '1') {
+            delete form.dataset.pcbConfirmed;
+            return;
+        }
+        // Bulk forms manage their own selection-aware confirmation inside bindBulkSelect.
+        if (form.dataset.confirm) return;
+
+        const submitter = event.submitter;
+        const effectiveAction = (submitter?.getAttribute('formaction') || form.getAttribute('action') || '').split('?')[0];
+        const isDeleteAction = form.method?.toLowerCase() === 'post' && /\/(delete|remove)$/.test(effectiveAction);
+        const question = form.dataset.confirmSubmit || (isDeleteAction ? 'آیا از حذف این رکورد اطمینان دارید؟' : '');
+        if (!question) return;
+
+        event.preventDefault();
+        const destructive = isDeleteAction || /حذف|ابطال/.test(question);
+        confirmDialog(question, {
+            title: destructive ? 'تأیید حذف' : 'تأیید عملیات',
+            confirmLabel: destructive ? 'بله، حذف شود' : 'تأیید و ادامه',
+            danger: destructive
+        }).then((ok) => {
+            if (!ok) return;
+            form.dataset.pcbConfirmed = '1';
+            if (submitter && typeof form.requestSubmit === 'function') {
+                form.requestSubmit(submitter);
+            } else {
+                form.submit();
+            }
+        });
     }, true);
 
     // An action on a list row returns to the same search and page. See ListStateInterceptor.
@@ -812,6 +970,7 @@
         toggleTheme,
         openDialog,
         closeDialog,
+        confirm: confirmDialog,
         openCommandPalette,
         toast,
         copyToClipboard,

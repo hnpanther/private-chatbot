@@ -689,7 +689,12 @@ async function deleteSession(btn) {
     const sessionId = btn.dataset.sessionid;
     const botId     = btn.dataset.botid;
     const isActive  = btn.dataset.isactive === 'true' || String(currentSessionId) === String(sessionId);
-    if (!confirm('آیا از حذف این مکالمه و تمام پیام‌های آن اطمینان دارید؟')) return;
+    const confirmed = await window.PcbUI.confirm('آیا از حذف این مکالمه و تمام پیام‌های آن اطمینان دارید؟', {
+        title: 'تأیید حذف مکالمه',
+        confirmLabel: 'بله، حذف شود',
+        danger: true
+    });
+    if (!confirmed) return;
 
     btn.disabled = true;
     try {
@@ -702,12 +707,15 @@ async function deleteSession(btn) {
                 window.location.href = `/chat/${botId}`;
             } else {
                 btn.closest('.session-row')?.remove();
+                window.PcbUI.toast('مکالمه با موفقیت حذف شد.', 'success');
             }
         } else {
             btn.disabled = false;
+            window.PcbUI.toast('حذف مکالمه ممکن نشد (کد ' + res.status + ').', 'error');
         }
     } catch (e) {
         btn.disabled = false;
+        window.PcbUI.toast('خطا در ارتباط با سرور هنگام حذف مکالمه.', 'error');
     }
 }
 

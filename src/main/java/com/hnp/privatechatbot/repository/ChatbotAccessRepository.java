@@ -227,9 +227,11 @@ public class ChatbotAccessRepository {
         return new HashSet<>(db.queryForList(
                 "SELECT l.document_id FROM document_category_links l"
                         + " JOIN chatbot_department_categories c ON c.category_id = l.category_id"
-                        + " WHERE c.chatbot_id = ? AND c.department_id IN (" + inMarks + ")"
-                        + " UNION SELECT document_id FROM chatbot_department_documents"
-                        + " WHERE chatbot_id = ? AND department_id IN (" + inMarks + ")",
+                        + " JOIN knowledge_documents d ON d.id = l.document_id"
+                        + " WHERE d.enabled = TRUE AND c.chatbot_id = ? AND c.department_id IN (" + inMarks + ")"
+                        + " UNION SELECT dd.document_id FROM chatbot_department_documents dd"
+                        + " JOIN knowledge_documents d ON d.id = dd.document_id"
+                        + " WHERE d.enabled = TRUE AND dd.chatbot_id = ? AND dd.department_id IN (" + inMarks + ")",
                 Long.class, unionParams.toArray()));
     }
 
@@ -260,8 +262,12 @@ public class ChatbotAccessRepository {
                 Long.class, chatbotId, userId);
         return limited.isEmpty() ? null : new HashSet<>(db.queryForList("""
                 SELECT l.document_id FROM document_category_links l
-                JOIN chatbot_member_categories c ON c.category_id = l.category_id WHERE c.member_id = ?
-                UNION SELECT document_id FROM chatbot_member_documents WHERE member_id = ?
+                JOIN chatbot_member_categories c ON c.category_id = l.category_id
+                JOIN knowledge_documents d ON d.id = l.document_id
+                WHERE d.enabled = TRUE AND c.member_id = ?
+                UNION SELECT md.document_id FROM chatbot_member_documents md
+                JOIN knowledge_documents d ON d.id = md.document_id
+                WHERE d.enabled = TRUE AND md.member_id = ?
                 """, Long.class, limited.getFirst(), limited.getFirst()));
     }
 
@@ -372,8 +378,13 @@ public class ChatbotAccessRepository {
         unionParams.addAll(limitedIds);
         String inMarks = marks(limitedIds.size());
         return new HashSet<>(db.queryForList(
-                "SELECT l.document_id FROM document_category_links l JOIN chatbot_role_categories c ON c.category_id = l.category_id WHERE c.role_limit_id IN ("
-                        + inMarks + ") UNION SELECT document_id FROM chatbot_role_documents WHERE role_limit_id IN (" + inMarks + ")",
+                "SELECT l.document_id FROM document_category_links l"
+                        + " JOIN chatbot_role_categories c ON c.category_id = l.category_id"
+                        + " JOIN knowledge_documents d ON d.id = l.document_id"
+                        + " WHERE d.enabled = TRUE AND c.role_limit_id IN (" + inMarks + ")"
+                        + " UNION SELECT rd.document_id FROM chatbot_role_documents rd"
+                        + " JOIN knowledge_documents d ON d.id = rd.document_id"
+                        + " WHERE d.enabled = TRUE AND rd.role_limit_id IN (" + inMarks + ")",
                 Long.class, unionParams.toArray()));
     }
 

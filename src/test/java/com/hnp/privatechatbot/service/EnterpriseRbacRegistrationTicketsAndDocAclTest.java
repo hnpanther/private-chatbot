@@ -245,6 +245,13 @@ class EnterpriseRbacRegistrationTicketsAndDocAclTest {
         // Admin and Department Manager of this chatbot are NEVER restricted
         assertThat(accessService.allowedDocuments(admin, bot)).isNull();
         assertThat(accessService.allowedDocuments(deptMgr, bot)).isNull();
+
+        // Disabling a document immediately removes it from allowedDocuments even when explicitly granted to a user/group
+        doc1.setEnabled(false);
+        documentRepository.saveAndFlush(doc1);
+        assertThat(accessService.allowedDocuments(userA, bot)).containsExactlyInAnyOrder(doc2.getId());
+        assertThat(accessService.allowedDocuments(userB, bot)).containsExactlyInAnyOrder(doc4.getId());
+        assertThat(accessService.allowedDocuments(userC, bot)).containsExactlyInAnyOrder(doc2.getId(), doc3.getId(), doc4.getId());
     }
 
     @Test

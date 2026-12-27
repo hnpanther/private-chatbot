@@ -94,6 +94,14 @@
     }
 
     async function removeFile(file) {
+        if (ui && typeof ui.confirm === 'function') {
+            const ok = await ui.confirm('آیا از حذف فایل «' + (file.name || 'پیوست') + '» اطمینان دارید؟', {
+                title: 'تأیید حذف فایل',
+                confirmLabel: 'بله، حذف شود',
+                danger: true
+            });
+            if (!ok) return;
+        }
         const res = await fetch('/api/chat/attachments/' + encodeURIComponent(file.id), {
             method: 'DELETE',
             headers: {[options.csrfHeader]: options.csrfToken}
