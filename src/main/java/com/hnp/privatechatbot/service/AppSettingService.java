@@ -33,6 +33,7 @@ public class AppSettingService {
     public static final int MAX_RETENTION_DAYS = 3_650;
     public static final String KEY_BRAND_TITLE = "brand.title";
     public static final String KEY_BRAND_SUBTITLE = "brand.subtitle";
+    public static final String KEY_BRAND_COMPANY_NAME = "brand.company-name";
     public static final String KEY_BRAND_LOGO = "brand.logo";
     public static final String KEY_OTP_ENABLED = "otp.webhook.enabled";
     public static final String KEY_OTP_MOBILE_LOGIN_ENABLED = "otp.webhook.mobile-login-enabled";
@@ -62,6 +63,7 @@ public class AppSettingService {
     public static final int DEFAULT_PUBLIC_MAX_HISTORY_TURNS = 6;
     private static final int TITLE_LIMIT = 80;
     private static final int SUBTITLE_LIMIT = 140;
+    private static final int COMPANY_NAME_LIMIT = 140;
     private static final int LOGO_BYTES = 1_000_000;
 
     private final AppSettingRepository repository;
@@ -90,8 +92,12 @@ public class AppSettingService {
 
     private volatile byte[] cachedOtpKey32;
 
-    /** Visible product name, tagline, and whether a custom login mark is stored. */
-    public record Brand(String title, String subtitle, boolean logo) {}
+    /** Visible product name, tagline, official company/organization name, and custom login mark flag. */
+    public record Brand(String title, String subtitle, String companyName, boolean logo) {
+        public Brand(String title, String subtitle, boolean logo) {
+            this(title, subtitle, "", logo);
+        }
+    }
 
     /**
      * Runtime configuration for the Phase 14 OTP webhook.
@@ -164,24 +170,34 @@ public class AppSettingService {
         log.info("Updated attachment retention by {}: days={}", actorUsername, days);
     }
 
-    /** Current product name and tagline. Missing values stay at the built-in Persian defaults. */
+    /** Current product name, tagline, and official company name. Missing values stay at the built-in Persian defaults. */
     @Transactional(readOnly = true)
     public Brand brand() {
         return new Brand(
                 text(KEY_BRAND_TITLE, DEFAULT_BRAND_TITLE),
                 text(KEY_BRAND_SUBTITLE, DEFAULT_BRAND_SUBTITLE),
+                text(KEY_BRAND_COMPANY_NAME, ""),
                 logoFile().isFile());
     }
 
-    /**
-     * Stores the product name and tagline. A blank value returns to the built-in default.
-     * An uploaded image replaces the login and navigation mark. {@code removeLogo} deletes that file.
-     */
+    /** Backward-compatible overload preserving the current official company name. */
     @Transactional
     public void updateBrand(String title, String subtitle, byte[] logo, boolean removeLogo, String actorUsername)
             throws IOException {
+        updateBrand(title, subtitle, text(KEY_BRAND_COMPANY_NAME, ""), logo, removeLogo, actorUsername);
+    }
+
+    /**
+     * Stores the product name, tagline, and optional official company/organization name.
+     * Blank title/subtitle return to the built-in defaults; a blank company name clears it.
+     * An uploaded image replaces the login and navigation mark. {@code removeLogo} deletes that file.
+     */
+    @Transactional
+    public void updateBrand(String title, String subtitle, String companyName, byte[] logo, boolean removeLogo, String actorUsername)
+            throws IOException {
         upsert(KEY_BRAND_TITLE, bounded(title, DEFAULT_BRAND_TITLE, TITLE_LIMIT, "عنوان"), actorUsername);
         upsert(KEY_BRAND_SUBTITLE, bounded(subtitle, DEFAULT_BRAND_SUBTITLE, SUBTITLE_LIMIT, "زیرعنوان"), actorUsername);
+        upsert(KEY_BRAND_COMPANY_NAME, bounded(companyName, "", COMPANY_NAME_LIMIT, "عنوان رسمی شرکت"), actorUsername);
         if (removeLogo) {
             Files.deleteIfExists(logoFile().toPath());
             upsert(KEY_BRAND_LOGO, "", actorUsername);

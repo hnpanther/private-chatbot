@@ -41,13 +41,22 @@ public class OtpWebhookClient {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    /** Validated webhook delivery payload. */
+    /** Validated webhook delivery payload for OTP codes. */
     public record Payload(
             String requestId,
             String code,
             String mobile,
             String email,
             int expiresInSeconds,
+            String purpose
+    ) {}
+
+    /** Validated webhook delivery payload for plain-text SMS notifications (e.g., account activation). */
+    public record NotificationPayload(
+            String requestId,
+            String mobile,
+            String message,
+            String companyName,
             String purpose
     ) {}
 
@@ -79,11 +88,8 @@ public class OtpWebhookClient {
         return uri;
     }
 
-    /** Dispatches the signed JSON payload to the configured webhook endpoint. */
+    /** Dispatches a signed OTP JSON payload to the configured webhook endpoint. */
     public DeliveryResult send(AppSettingService.OtpWebhookSettings settings, Payload payload) {
-        URI uri = validateTargetUri(settings.url(), settings.allowedHosts());
-        int timeoutSeconds = Math.clamp(settings.timeoutSeconds(), 2, 30);
-
         Map<String, Object> bodyMap = new LinkedHashMap<>();
         bodyMap.put("requestId", payload.requestId());
         bodyMap.put("code", payload.code());
@@ -95,12 +101,35 @@ public class OtpWebhookClient {
         }
         bodyMap.put("expiresInSeconds", payload.expiresInSeconds());
         bodyMap.put("purpose", payload.purpose());
+        return dispatchJson(settings, payload.requestId(), payload.purpose(), bodyMap);
+    }
+
+    /** Dispatches a signed SMS notification JSON payload (e.g., account activation) to the configured webhook. */
+    public DeliveryResult sendNotification(AppSettingService.OtpWebhookSettings settings, NotificationPayload payload) {
+        Map<String, Object> bodyMap = new LinkedHashMap<>();
+        bodyMap.put("requestId", payload.requestId());
+        bodyMap.put("type", "NOTIFICATION");
+        bodyMap.put("purpose", payload.purpose());
+        bodyMap.put("mobile", payload.mobile());
+        bodyMap.put("message", payload.message());
+        if (payload.companyName() != null && !payload.companyName().isBlank()) {
+            bodyMap.put("companyName", payload.companyName());
+        }
+        return dispatchJson(settings, payload.requestId(), payload.purpose(), bodyMap);
+    }
+
+    private DeliveryResult dispatchJson(AppSettingService.OtpWebhookSettings settings,
+                                        String requestId,
+                                        String purpose,
+                                        Map<String, Object> bodyMap) {
+        URI uri = validateTargetUri(settings.url(), settings.allowedHosts());
+        int timeoutSeconds = Math.clamp(settings.timeoutSeconds(), 2, 30);
 
         String rawBody;
         try {
             rawBody = JSON.writeValueAsString(bodyMap);
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed serializing OTP webhook payload", ex);
+            throw new IllegalStateException("Failed serializing webhook payload", ex);
         }
 
         String timestamp = String.valueOf(Instant.now().getEpochSecond());
@@ -108,7 +137,7 @@ public class OtpWebhookClient {
                 .timeout(Duration.ofSeconds(timeoutSeconds))
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header(HEADER_TIMESTAMP, timestamp)
-                .header(HEADER_REQUEST_ID, payload.requestId())
+                .header(HEADER_REQUEST_ID, requestId)
                 .POST(HttpRequest.BodyPublishers.ofString(rawBody, StandardCharsets.UTF_8));
 
         if (settings.secret() != null && !settings.secret().isEmpty()) {
@@ -130,20 +159,18 @@ public class OtpWebhookClient {
             int status = response.statusCode();
             boolean ok = status >= 200 && status < 300;
             if (!ok) {
-                log.warn("OTP webhook rejected delivery: requestId={}, purpose={}, status={}",
-                        payload.requestId(), payload.purpose(), status);
+                log.warn("Webhook rejected delivery: requestId={}, purpose={}, status={}", requestId, purpose, status);
                 return new DeliveryResult(false, status, "HTTP " + status);
             }
-            log.info("OTP webhook accepted delivery: requestId={}, purpose={}, status={}",
-                    payload.requestId(), payload.purpose(), status);
+            log.info("Webhook accepted delivery: requestId={}, purpose={}, status={}", requestId, purpose, status);
             return new DeliveryResult(true, status, "OK");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            log.warn("OTP webhook interrupted: requestId={}, purpose={}", payload.requestId(), payload.purpose());
+            log.warn("Webhook interrupted: requestId={}, purpose={}", requestId, purpose);
             return new DeliveryResult(false, 0, "Interrupted");
         } catch (Exception ex) {
-            log.warn("OTP webhook unreachable: requestId={}, purpose={}, error={}, detail={}",
-                    payload.requestId(), payload.purpose(), ex.getClass().getSimpleName(), ex.getMessage());
+            log.warn("Webhook unreachable: requestId={}, purpose={}, error={}, detail={}",
+                    requestId, purpose, ex.getClass().getSimpleName(), ex.getMessage());
             return new DeliveryResult(false, 0, ex.getClass().getSimpleName());
         }
     }

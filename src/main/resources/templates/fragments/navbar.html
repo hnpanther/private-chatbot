@@ -62,6 +62,18 @@
         </div>
 
         <div class="topbar-left">
+            <!-- Pending Access-Request Notification Bell (visible to admins, dept managers, and chatbot managers) -->
+            <a th:if="${pendingAccessRequestCount != null and pendingAccessRequestCount > 0}"
+               th:href="@{/admin/access(view='requests',state='PENDING')}"
+               class="pcb-btn pcb-btn-icon topbar-notif-btn"
+               id="pendingRequestsBell"
+               th:data-pending-requests="${pendingAccessRequestCount}"
+               th:title="${pendingAccessRequestCount + ' درخواست عضویت منتظر بررسی است'}"
+               th:aria-label="${pendingAccessRequestCount + ' درخواست عضویت منتظر بررسی است'}">
+                <i class="bi bi-bell-fill"></i>
+                <span class="topbar-notif-badge" th:text="${pendingAccessRequestCount}"></span>
+            </a>
+
             <!-- Quick Switcher Trigger (Ctrl+K) -->
             <button type="button" class="cmd-trigger-btn" data-action="open-cmd-palette"
                     title="جستجوی سریع گفتگوها و صفحات (Ctrl+K)">
@@ -183,6 +195,9 @@
        class="admin-nav-item">
         <i class="bi bi-person-check"></i>
         <span>درخواست‌ها و دسترسی اعضا</span>
+        <span th:if="${pendingAccessRequestCount != null and pendingAccessRequestCount > 0}"
+              class="pcb-badge pcb-badge-warning" style="margin-right:auto;"
+              th:text="${pendingAccessRequestCount}"></span>
     </a>
 
     <a th:href="@{/admin/tickets}"

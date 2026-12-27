@@ -95,6 +95,13 @@
                     </div>
                 </div>
                 <div class="pcb-field" style="margin-top:0.8rem;">
+                    <label class="pcb-label" for="brandCompanyName">عنوان رسمی شرکت / سازمان</label>
+                    <input type="text" class="pcb-input" id="brandCompanyName" name="brandCompanyName" maxlength="140"
+                           placeholder="مثلاً: شرکت تدارکات شرق"
+                           th:value="${brand != null ? brand.companyName : ''}">
+                    <span class="pcb-hint">در پیامک‌های اطلاع‌رسانی (از جمله تأیید درخواست عضویت) به‌عنوان نام رسمی سازمان در خط پایانی درج می‌شود.</span>
+                </div>
+                <div class="pcb-field" style="margin-top:0.8rem;">
                     <label class="pcb-label" for="brandLogoFile">لوگوی ورود</label>
                     <input type="file" class="pcb-input" id="brandLogoFile" name="logo" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
                     <span class="pcb-hint" th:if="${brand != null and brand.logo}">لوگوی فعلی ذخیره شده است. انتخاب فایل جدید آن را جایگزین می‌کند.</span>

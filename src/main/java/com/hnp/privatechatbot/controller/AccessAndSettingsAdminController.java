@@ -299,6 +299,7 @@ public class AccessAndSettingsAdminController {
     @PostMapping("/settings/brand")
     public String saveBrand(@RequestParam(required = false) String brandTitle,
                             @RequestParam(required = false) String brandSubtitle,
+                            @RequestParam(required = false) String brandCompanyName,
                             @RequestParam(required = false) MultipartFile logo,
                             @RequestParam(defaultValue = "false") boolean removeLogo,
                             Authentication authentication,
@@ -306,8 +307,8 @@ public class AccessAndSettingsAdminController {
         String actor = authentication != null ? authentication.getName() : "admin";
         try {
             byte[] bytes = logo != null && !logo.isEmpty() ? logo.getBytes() : null;
-            appSettingService.updateBrand(brandTitle, brandSubtitle, bytes, removeLogo, actor);
-            ra.addFlashAttribute("success", "نام، زیرعنوان و لوگوی سامانه ذخیره شد.");
+            appSettingService.updateBrand(brandTitle, brandSubtitle, brandCompanyName, bytes, removeLogo, actor);
+            ra.addFlashAttribute("success", "نام، عنوان رسمی شرکت و لوگوی سامانه ذخیره شد.");
         } catch (IllegalArgumentException ex) {
             ra.addFlashAttribute("error", ex.getMessage());
         } catch (Exception ex) {

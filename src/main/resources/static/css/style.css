@@ -2296,3 +2296,32 @@ body.workspace-body { height: 100dvh; }
     letter-spacing: 0.28em; font-weight: 700; font-size: 1rem;
 }
 .captcha-input:placeholder-shown { letter-spacing: normal; font-weight: 400; font-size: 0.88rem; text-align: right; }
+
+/* Topbar pending access-request notification bell for admins and managers */
+.topbar-notif-btn {
+    position: relative;
+    color: var(--warning);
+    border-color: rgba(217, 119, 6, 0.35);
+    background: var(--warning-soft, rgba(217, 119, 6, 0.12));
+}
+.topbar-notif-btn:hover {
+    background: var(--warning);
+    color: #fff;
+    border-color: var(--warning);
+}
+.topbar-notif-badge {
+    position: absolute;
+    top: -4px;
+    left: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}

@@ -282,7 +282,8 @@
               th:data-people="@{/admin/access/people}"
               th:data-documents="@{/admin/access/documents}"
               th:data-scope-options="@{/admin/access/scope-options}"
-              th:data-categories-url="@{/admin/documents/categories}">
+              th:data-categories-url="@{/admin/documents/categories}"
+              th:data-otp-enabled="${otpWebhookEnabled}">
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
             <div class="pcb-dialog-header">
                 <h2 class="pcb-dialog-title" id="accessTitle"></h2>
@@ -381,6 +382,22 @@
                         </div>
                     </div>
                 </fieldset>
+
+                <div id="notifySmsField" hidden style="margin-top:0.85rem;padding:0.75rem;border:1px solid var(--border-default);border-radius:var(--radius-md);background:var(--bg-subtle);">
+                    <label class="pcb-switch-row" for="notifyBySms" style="margin-bottom:0.25rem;">
+                        <input type="checkbox" name="notifyBySms" value="true" id="notifyBySms" data-change="toggleSmsMessageField">
+                        <span style="font-weight:600;">اطلاع‌رسانی فعال‌سازی حساب از طریق پیامک (ارسال به وب‌هوک)</span>
+                    </label>
+                    <div id="smsMessageWrap" hidden style="margin-top:0.55rem;">
+                        <label class="pcb-label" for="reviewSmsMessage">متن پیامک سفارشی (اختیاری)</label>
+                        <textarea class="pcb-input" name="smsMessage" id="reviewSmsMessage" rows="3" maxlength="500"
+                                  th:placeholder="${defaultActivationSmsPreview}"></textarea>
+                        <span class="pcb-hint">در صورت خالی گذاشتن، متن پیش‌فرض بالا به‌همراه عنوان رسمی شرکت (از بخش تنظیمات) ارسال می‌شود.</span>
+                    </div>
+                    <span class="pcb-hint" th:unless="${otpWebhookEnabled}" style="color:var(--warning);display:block;margin-top:0.35rem;">
+                        وب‌هوک OTP در تنظیمات سامانه فعال نیست؛ برای ارسال پیامک ابتدا آن را در بخش تنظیمات فعال کنید.
+                    </span>
+                </div>
 
                 <div class="pcb-field" id="reviewNoteField" style="margin-top:0.9rem;">
                     <label class="pcb-label" for="reviewNote">یادداشت (اختیاری)</label>

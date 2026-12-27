@@ -388,6 +388,16 @@ function toggleMemberAccessMode() {
     if (!blocking) toggleLimit();
 }
 
+/** Shows or hides the optional custom SMS message textarea when the approval SMS checkbox toggles. */
+function toggleSmsMessageField() {
+    const box = document.getElementById('notifyBySms');
+    const wrap = document.getElementById('smsMessageWrap');
+    const area = document.getElementById('reviewSmsMessage');
+    const active = Boolean(box && !box.disabled && box.checked);
+    if (wrap) wrap.hidden = !active;
+    if (area) area.disabled = !active;
+}
+
 function openDialog({
     title,
     action,
@@ -416,7 +426,14 @@ function openDialog({
     show('newMemberFields', member);
     show('rolePickerFields', roleMode);
     show('deptPickerFields', deptMode);
+    show('notifySmsField', Boolean(reject));
     show('reviewNoteField', Boolean(reject));
+
+    if (reject) {
+        const smsBox = document.getElementById('notifyBySms');
+        if (smsBox) smsBox.checked = accessForm.dataset.otpEnabled === 'true';
+        toggleSmsMessageField();
+    }
 
     if (roleMode && roleId) {
         const roleSel = document.getElementById('memberRole');
@@ -623,6 +640,7 @@ function clearScopeSelection() {
 window.PcbUI.actions({
     toggleLimit,
     toggleMemberAccessMode,
+    toggleSmsMessageField,
     changeBot,
     addMember,
     addRoleLimit,

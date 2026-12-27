@@ -480,14 +480,14 @@ public class ChatbotAccessRepository {
     private static final String IN_CHATBOT = """
             (d.global_scope OR EXISTS (SELECT 1 FROM knowledge_document_chatbots a WHERE a.document_id = d.id AND a.chatbot_id = %s))""";
 
-    /** Documents of a chatbot whose file name contains every word (strictly scoped to this chatbot). */
+    /** Enabled (active) documents of a chatbot whose file name contains every word (strictly scoped to this chatbot). */
     public List<DocumentItem> findDocuments(long chatbotId, String search, int limit) {
         List<Object> values = new ArrayList<>(List.of(chatbotId));
         String where = containing(TextSearch.sql("d.original_filename"), search, values);
         values.add(limit);
         List<DocumentItem> docs = db.query(
-                "SELECT d.id, d.original_filename, d.global_scope FROM knowledge_documents d WHERE " + IN_CHATBOT.formatted("?")
-                        + where + " ORDER BY d.original_filename, d.id LIMIT ?",
+                "SELECT d.id, d.original_filename, d.global_scope FROM knowledge_documents d WHERE d.enabled = TRUE AND "
+                        + IN_CHATBOT.formatted("?") + where + " ORDER BY d.original_filename, d.id LIMIT ?",
                 (rs, i) -> new DocumentItem(rs.getLong(1), rs.getString(2), rs.getBoolean(3), List.of()), values.toArray());
         if (docs.isEmpty()) return docs;
         Map<Long, List<Long>> cats = categoriesByDocument(docs.stream().map(DocumentItem::id).toList());
@@ -496,14 +496,14 @@ public class ChatbotAccessRepository {
                 .toList();
     }
 
-    /** Only categories that actually have at least one document belonging to {@code chatbotId}, with doc counts. */
+    /** Only categories that actually have at least one enabled (active) document belonging to {@code chatbotId}, with doc counts. */
     public List<ScopedCategory> categoriesForChatbot(long chatbotId) {
         return db.query("""
                 SELECT c.id, c.name, count(DISTINCT d.id) AS doc_count
                 FROM document_categories c
                 JOIN document_category_links l ON l.category_id = c.id
                 JOIN knowledge_documents d ON d.id = l.document_id
-                WHERE """ + IN_CHATBOT.formatted("?") + """
+                WHERE d.enabled = TRUE AND """ + IN_CHATBOT.formatted("?") + """
                 GROUP BY c.id, c.name
                 ORDER BY c.name
                 """, (rs, i) -> new ScopedCategory(rs.getLong(1), rs.getString(2), rs.getInt(3)), chatbotId);

@@ -45,6 +45,12 @@ public class AccessRequestService {
     private final UserService userService;
     private final OtpAuthService otp;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AppSettingService appSettings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OtpWebhookClient webhookClient;
+
     @Value("${app.registration.enabled:false}")
     private boolean enabled;
 
@@ -159,6 +165,15 @@ public class AccessRequestService {
      */
     @Transactional
     public void approve(User actor, long requestId, DocumentLimit limit, String note) {
+        approveAndResolveMobile(actor, requestId, limit, note);
+    }
+
+    /**
+     * Approves a pending access request inside a DB transaction and returns the applicant's normalized mobile
+     * number (if available) so optional activation SMS delivery can run after the DB transaction commits.
+     */
+    @Transactional
+    public String approveAndResolveMobile(User actor, long requestId, DocumentLimit limit, String note) {
         Request request = pendingRequest(actor, requestId);
         accessService.requireLimit(request.chatbotId(), limit);
         User person = request.userId() != null
@@ -170,6 +185,57 @@ public class AccessRequestService {
         accessService.grant(actor, request.chatbotId(), person, limit);
         access.decide(requestId, "APPROVED", person.getId(), actor.getUsername(), limited(note));
         log.info("Access request approved: id={}, userId={}, actor={}", requestId, person.getId(), actor.getUsername());
+        return person.getMobile() != null && !person.getMobile().isBlank() ? person.getMobile() : request.mobile();
+    }
+
+    /**
+     * Builds the activation SMS message text: uses {@code customMessage} when provided, or the standard
+     * Persian activation template followed by the official company name on the next line when configured.
+     */
+    public static String buildActivationSmsMessage(String customMessage, String companyName) {
+        if (customMessage != null && !customMessage.isBlank()) {
+            String trimmed = customMessage.strip();
+            return trimmed.length() <= 500 ? trimmed : trimmed.substring(0, 500);
+        }
+        String base = "با سلام\nحساب کاربری شما فعال گردید. با شماره همراه خود میتوانید وارد شوید.";
+        String org = companyName == null ? "" : companyName.strip();
+        return org.isEmpty() ? base : base + "\n" + org;
+    }
+
+    /** Preview of the default activation SMS using the currently configured official company name. */
+    public String defaultActivationSmsPreview() {
+        String company = appSettings != null ? appSettings.brand().companyName() : "";
+        return buildActivationSmsMessage(null, company);
+    }
+
+    /**
+     * Sends an account-activation SMS notification through the configured OTP webhook.
+     * Intentionally non-transactional so no database connection is held during outbound HTTP I/O.
+     */
+    public OtpWebhookClient.DeliveryResult sendActivationSms(String mobile, String customMessage) {
+        if (mobile == null || mobile.isBlank()) {
+            return new OtpWebhookClient.DeliveryResult(false, 0, "شماره تلفن همراه برای این کاربر ثبت نشده است");
+        }
+        if (appSettings == null || webhookClient == null) {
+            return new OtpWebhookClient.DeliveryResult(false, 0, "سرویس وب‌هوک در دسترس نیست");
+        }
+        AppSettingService.OtpWebhookSettings cfg = appSettings.getOtpWebhookSettings();
+        if (!cfg.enabled() || cfg.url() == null || cfg.url().isBlank()) {
+            return new OtpWebhookClient.DeliveryResult(false, 0, "وب‌هوک OTP در تنظیمات سامانه فعال نیست");
+        }
+        String companyName = appSettings.brand().companyName();
+        String message = buildActivationSmsMessage(customMessage, companyName);
+        try {
+            return webhookClient.sendNotification(cfg, new OtpWebhookClient.NotificationPayload(
+                    UUID.randomUUID().toString(),
+                    mobile,
+                    message,
+                    companyName,
+                    "ACCOUNT_ACTIVATED"
+            ));
+        } catch (IllegalArgumentException ex) {
+            return new OtpWebhookClient.DeliveryResult(false, 0, ex.getMessage());
+        }
     }
 
     @Transactional

@@ -41,6 +41,8 @@ public class AccessAdminController {
     private com.hnp.privatechatbot.repository.RoleRepository roleRepository;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hnp.privatechatbot.repository.DepartmentRepository departmentRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.AppSettingService appSettings;
 
     @GetMapping
     public String page(@RequestParam(defaultValue = "requests") String view,
@@ -88,6 +90,9 @@ public class AccessAdminController {
         model.addAttribute("pending", requests.pending(all));
         model.addAttribute("registrationEnabled", requests.isEnabled());
         model.addAttribute("publicFormOpen", requests.isPublicFormOpen());
+        boolean otpWebhookEnabled = appSettings != null && appSettings.getOtpWebhookSettings().enabled();
+        model.addAttribute("otpWebhookEnabled", otpWebhookEnabled);
+        model.addAttribute("defaultActivationSmsPreview", requests.defaultActivationSmsPreview());
         return "admin/access";
     }
 
@@ -113,10 +118,31 @@ public class AccessAdminController {
     }
 
     @PostMapping("/requests/{id}/approve")
-    public String approve(@PathVariable long id, @ModelAttribute DocumentLimit limit, @RequestParam(defaultValue = "") String note,
+    public String approve(@PathVariable long id, @ModelAttribute DocumentLimit limit,
+                          @RequestParam(defaultValue = "") String note,
+                          @RequestParam(defaultValue = "false") boolean notifyBySms,
+                          @RequestParam(defaultValue = "") String smsMessage,
                           Authentication authentication, RedirectAttributes ra) {
-        return run(ra, "دسترسی فعال شد. شخص بدون حساب قبلی با شماره همراه و کد یک‌بارمصرف وارد می‌شود و حساب موجود با روش همیشگی خود.",
-                () -> requests.approve(actor(authentication), id, limit, note));
+        try {
+            String mobile = requests.approveAndResolveMobile(actor(authentication), id, limit, note);
+            String baseMsg = "دسترسی فعال شد. شخص بدون حساب قبلی با شماره همراه و کد یک‌بارمصرف وارد می‌شود و حساب موجود با روش همیشگی خود.";
+            if (notifyBySms) {
+                var smsResult = requests.sendActivationSms(mobile, smsMessage);
+                if (smsResult.accepted()) {
+                    ra.addFlashAttribute("success", baseMsg + " پیامک اطلاع‌رسانی نیز با موفقیت ارسال شد.");
+                } else {
+                    ra.addFlashAttribute("success", baseMsg);
+                    ra.addFlashAttribute("error", "ارسال پیامک اطلاع‌رسانی به وب‌هوک ناموفق بود: " + smsResult.reason());
+                }
+            } else {
+                ra.addFlashAttribute("success", baseMsg);
+            }
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return PAGE + "?view=requests";
     }
 
     @PostMapping("/requests/{id}/reject")

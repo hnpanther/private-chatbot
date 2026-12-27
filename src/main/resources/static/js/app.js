@@ -652,6 +652,19 @@
         // The admin menu scrolls sideways on phones, so bring the current page into view.
         document.querySelector('.admin-nav-item.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 
+        // Notify admins/managers once per browser session (or whenever count increases) about pending requests.
+        const notifBell = document.getElementById('pendingRequestsBell');
+        if (notifBell) {
+            const pendingCount = Number(notifBell.dataset.pendingRequests || 0);
+            const prevNotified = Number(sessionStorage.getItem('pcb_pending_req_notified') || 0);
+            if (pendingCount > 0 && pendingCount > prevNotified) {
+                toast('شما ' + pendingCount.toLocaleString('fa-IR') + ' درخواست عضویت منتظر بررسی دارید.', 'info');
+                sessionStorage.setItem('pcb_pending_req_notified', String(pendingCount));
+            }
+        } else {
+            sessionStorage.removeItem('pcb_pending_req_notified');
+        }
+
         // Dismissible alerts
         document.querySelectorAll('[data-dismiss-alert]').forEach((btn) => {
             btn.addEventListener('click', () => btn.closest('.pcb-alert')?.remove());

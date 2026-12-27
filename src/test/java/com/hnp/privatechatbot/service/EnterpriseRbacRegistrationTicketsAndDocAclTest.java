@@ -391,7 +391,12 @@ class EnterpriseRbacRegistrationTicketsAndDocAclTest {
         accessRepository.replaceDocumentCategories(docA1.getId(), List.of(catA));
         accessRepository.replaceDocumentCategories(docB1.getId(), List.of(catB));
 
-        // Scope options for Bot A MUST return ONLY Cat A (docCount=1) and alpha docs — never Cat B or beta-secret.pdf
+        // Disabled document MUST NOT appear in scope-options or documents search
+        KnowledgeDocument disabledDoc = saveDoc("alpha-disabled.pdf", botA, deptA);
+        disabledDoc.setEnabled(false);
+        documentRepository.saveAndFlush(disabledDoc);
+
+        // Scope options for Bot A MUST return ONLY Cat A (docCount=1) and active alpha docs — never Cat B, beta-secret.pdf, or disabled docs
         mvc().perform(get("/admin/access/scope-options").param("chatbotId", String.valueOf(botA.getId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.categories.length()").value(1))
@@ -399,8 +404,108 @@ class EnterpriseRbacRegistrationTicketsAndDocAclTest {
                 .andExpect(jsonPath("$.categories[0].docCount").value(1))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("alpha-manual.pdf")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("alpha-guide.pdf")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("alpha-disabled.pdf"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("دسته ب"))))
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("beta-secret.pdf"))));
+    }
+
+    @Test
+    void pendingRequestBellOfficialCompanyNameAndActivationSmsWebhookWorkEndToEnd() throws Exception {
+        // Start a local loopback HTTP webhook to capture activation SMS JSON payloads
+        java.util.List<String> capturedBodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        com.sun.net.httpserver.HttpServer webhook = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        webhook.createContext("/webhook/send", exchange -> {
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            capturedBodies.add(new String(body, java.nio.charset.StandardCharsets.UTF_8));
+            exchange.sendResponseHeaders(200, 2);
+            exchange.getResponseBody().write("OK".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            exchange.close();
+        });
+        webhook.start();
+        try {
+            int port = webhook.getAddress().getPort();
+            appSettingService.updateBrand("دستیار هوشمند", "پورتال داخلی", "شرکت تدارکات شرق", null, false, "admin");
+            assertThat(appSettingService.brand().companyName()).isEqualTo("شرکت تدارکات شرق");
+
+            appSettingService.updateOtpWebhookSettings(
+                    true, true, "http://127.0.0.1:" + port + "/webhook/send",
+                    "webhook-secret-123456", false, 5, "127.0.0.1", "admin");
+
+            Department dept1 = saveDept("واحد تدارکات نوتیف", "Notif1");
+            Department dept2 = saveDept("واحد نامرتبط نوتیف", "Notif2");
+            ChatBot bot1 = saveBot("چت‌بات تدارکات نوتیف", dept1, true, "دستیار تدارکات");
+
+            Role deptAdminRole = roleRepository.findByName("ROLE_DEPT_ADMIN").orElseThrow();
+            Role userRole = roleRepository.findByName("ROLE_USER").orElseThrow();
+            User mgr1 = createUser("notif_mgr1", "مدیر تدارکات", "nmgr1@corp.local", "09112347601",
+                    Set.of(deptAdminRole.getId()), Set.of(dept1.getId()));
+            User mgr2 = createUser("notif_mgr2", "مدیر واحد دیگر", "nmgr2@corp.local", "09112347602",
+                    Set.of(deptAdminRole.getId()), Set.of(dept2.getId()));
+            User plainUser = createUser("notif_plain", "کاربر عادی", "nplain@corp.local", "09112347603",
+                    Set.of(userRole.getId()), Set.of(dept1.getId()));
+
+            // Submit 2 registration requests for Bot 1
+            requestService.submit(bot1.getId(), "متقاضی اول", "app1@corp.local", "09112347633",
+                    "درخواست دسترسی جهت بررسی اسناد تدارکات", "127.0.0.1");
+            requestService.submit(bot1.getId(), "متقاضی دوم", "app2@corp.local", "09112347644",
+                    "درخواست دسترسی جهت استفاده از چت‌بات تدارکات", "127.0.0.1");
+
+            var asMgr1 = org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                    .user(userService.createUserDetailsFromUser(mgr1.getUsername()));
+            var asMgr2 = org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                    .user(userService.createUserDetailsFromUser(mgr2.getUsername()));
+            var asPlain = org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                    .user(userService.createUserDetailsFromUser(plainUser.getUsername()));
+
+            // Owning department manager sees the pending request notification bell on /chat (count = 2)
+            mvc().perform(get("/chat").with(asMgr1))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"pendingRequestsBell\"")))
+                    .andExpect(content().string(org.hamcrest.Matchers.containsString("data-pending-requests=\"2\"")));
+
+            // Unrelated manager and regular user do NOT see the pending bell
+            mvc().perform(get("/chat").with(asMgr2))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("id=\"pendingRequestsBell\""))));
+            mvc().perform(get("/chat").with(asPlain))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("id=\"pendingRequestsBell\""))));
+
+            var pending = requestService.requests(List.of(bot1), "PENDING", "", 0).rows();
+            assertThat(pending).hasSize(2);
+
+            // 1. Approve first request with notifyBySms=true and blank custom message -> sends default template + companyName
+            mvc().perform(post("/admin/access/requests/" + pending.get(0).id() + "/approve")
+                            .with(asMgr1).with(csrf())
+                            .param("allDocuments", "true")
+                            .param("notifyBySms", "true")
+                            .param("smsMessage", ""))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(flash().attributeExists("success"));
+
+            assertThat(capturedBodies).hasSize(1);
+            assertThat(capturedBodies.get(0))
+                    .contains("09112347633")
+                    .contains("ACCOUNT_ACTIVATED")
+                    .contains("با سلام\\nحساب کاربری شما فعال گردید. با شماره همراه خود میتوانید وارد شوید.\\nشرکت تدارکات شرق");
+
+            // 2. Approve second request with notifyBySms=true and a custom SMS message -> sends exact custom text
+            mvc().perform(post("/admin/access/requests/" + pending.get(1).id() + "/approve")
+                            .with(asMgr1).with(csrf())
+                            .param("allDocuments", "true")
+                            .param("notifyBySms", "true")
+                            .param("smsMessage", "خوش آمدید! حساب شما توسط مدیر تدارکات تایید شد."))
+                    .andExpect(status().is3xxRedirection())
+                    .andExpect(flash().attributeExists("success"));
+
+            assertThat(capturedBodies).hasSize(2);
+            assertThat(capturedBodies.get(1))
+                    .contains("09112347644")
+                    .contains("خوش آمدید! حساب شما توسط مدیر تدارکات تایید شد.");
+        } finally {
+            webhook.stop(0);
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
