@@ -605,6 +605,15 @@ public class ChatbotAccessRepository {
         return count != null && count > 0;
     }
 
+    /** True when {@code mobile} already has at least one approved access request. */
+    public boolean hasApprovedRequestForMobile(String mobile) {
+        if (mobile == null || mobile.isBlank()) return false;
+        Long count = db.queryForObject(
+                "SELECT count(*) FROM access_requests WHERE status = 'APPROVED' AND mobile = ?",
+                Long.class, mobile);
+        return count != null && count > 0;
+    }
+
     public long countPending() {
         return db.queryForObject("SELECT count(*) FROM access_requests WHERE status = 'PENDING'", Long.class);
     }

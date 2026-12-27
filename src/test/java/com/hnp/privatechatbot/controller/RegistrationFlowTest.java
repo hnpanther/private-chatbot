@@ -216,11 +216,17 @@ class RegistrationFlowTest {
     }
 
     @Test
-    void approvalAddsTheChatbotToAnExistingAccountWithoutChangingIt() {
+    void existingOrAlreadyApprovedMobileCannotUsePublicRegistrationWhileSignedInUserStillRequestsFurtherBots() {
         User known = account("known-" + tag, "ROLE_USER", null);
         known.setMobile(mobile);
         users.save(known);
-        requests.submit(bot.getId(), "نام دیگر", mobile, "", "10.0.0.1");
+
+        // Public self-registration MUST reject a mobile number already attached to an existing account
+        assertThatThrownBy(() -> requests.submit(bot.getId(), "نام دیگر", mobile, "", "10.0.0.1"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // Signed-in existing user CAN still request a further chatbot via /account/access without changing login/OTP mode
+        requests.submit(known, bot.getId(), "نیاز به دسترسی به چت‌بات مناقصات برای بررسی اسناد");
         var request = requests.requests(List.of(bot), "PENDING", "", 0).rows().getFirst();
         assertThat(request.accountName()).contains(known.getUsername());
 
@@ -234,6 +240,12 @@ class RegistrationFlowTest {
         assertThat(after.getEffectiveOtpMode()).isEqualTo(OtpMode.NONE);
         assertThat(after.getFullName()).isEqualTo(known.getFullName());
         assertThat(chat.getAccessibleChatBots(after)).extracting(ChatBot::getId).containsExactly(bot.getId());
+
+        // Even if the user's mobile is later cleared, a previously APPROVED request with that mobile blocks public re-registration
+        after.setMobile(null);
+        users.save(after);
+        assertThatThrownBy(() -> requests.submit(bot.getId(), "درخواست مجدد", mobile, "", "10.0.0.1"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -102,6 +102,11 @@ public class AccessRequestService {
         if (mobile == null) {
             throw new IllegalArgumentException("شماره تلفن همراه معتبر را وارد کنید.");
         }
+        // Block public self-registration if the mobile number already belongs to any user or an approved request.
+        if (!users.findByMobile(mobile).isEmpty() || access.hasApprovedRequestForMobile(mobile)) {
+            throw new IllegalArgumentException(
+                    "این شماره تلفن همراه قبلاً در سامانه ثبت شده است. لطفاً با حساب کاربری خود وارد شوید و در صورت نیاز به چت‌بات جدید، از بخش «درخواست دسترسی به چت‌بات» اقدام کنید.");
+        }
         String name = name(fullName);
         String email = validateRegistrationEmail(rawEmail, mobile, requireEmailAndNote);
         String cleanNote = requireEmailAndNote ? requiredNote(note) : limited(note);
@@ -176,9 +181,16 @@ public class AccessRequestService {
     public String approveAndResolveMobile(User actor, long requestId, DocumentLimit limit, String note) {
         Request request = pendingRequest(actor, requestId);
         accessService.requireLimit(request.chatbotId(), limit);
-        User person = request.userId() != null
-                ? users.findById(request.userId()).orElseThrow(() -> new IllegalArgumentException("این حساب دیگر وجود ندارد."))
-                : users.findByMobile(request.mobile()).stream().findFirst().orElseGet(() -> register(request));
+        User person;
+        if (request.userId() != null) {
+            person = users.findById(request.userId())
+                    .orElseThrow(() -> new IllegalArgumentException("این حساب دیگر وجود ندارد."));
+        } else {
+            if (!users.findByMobile(request.mobile()).isEmpty() || access.hasApprovedRequestForMobile(request.mobile())) {
+                throw new IllegalStateException("برای این شماره تلفن همراه قبلاً حساب کاربری یا درخواست تأییدشده در سامانه ثبت شده است.");
+            }
+            person = register(request);
+        }
         if (!person.isEnabled()) {
             throw new IllegalStateException("حساب این شخص غیرفعال است. ابتدا مدیر سامانه باید آن را فعال کند.");
         }
