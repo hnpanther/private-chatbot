@@ -58,7 +58,7 @@ class ContentSecurityPolicyTest {
     @ParameterizedTest
     @ValueSource(strings = {"/login", "/chat", "/account/password", "/admin", "/admin/users", "/admin/departments", "/admin/chatbots",
             "/admin/documents", "/admin/roles", "/admin/settings", "/admin/chats", "/admin/attachments",
-            "/admin/api-keys", "/admin/feedback", "/admin/documents/types", "/admin/reports", "/admin/reports/new", "/admin/reports/runs"})
+            "/admin/api-keys", "/admin/feedback", "/admin/documents/types", "/admin/documents/categories", "/admin/access", "/admin/reports", "/admin/reports/new", "/admin/reports/runs"})
     void everyPageIsServedWithTheEnforcedPolicyAndNoInlineCode(String path) throws Exception {
         var request = path.equals("/login") ? get(path) : get(path).with(user(admin()));
         String html = mvc.perform(request).andExpect(status().isOk())
@@ -67,6 +67,16 @@ class ContentSecurityPolicyTest {
                 .andExpect(header().doesNotExist("Content-Security-Policy-Report-Only"))
                 .andReturn().getResponse().getContentAsString();
         assertNoInlineCode(path, html);
+    }
+
+    /** Thymeleaf leaves out a data attribute with an empty value, so an unguarded call stops the whole action. */
+    @Test
+    void listsInDataAttributesMayBeMissing() throws Exception {
+        try (Stream<Path> scripts = Files.walk(RESOURCES.resolve("static/js"))) {
+            for (Path script : scripts.filter(p -> p.toString().endsWith(".js") && !p.toString().contains("vendor")).toList()) {
+                assertThat(Files.readString(script)).as(script.toString()).doesNotContainPattern("dataset\\.\\w+\\.split\\(");
+            }
+        }
     }
 
     @Test

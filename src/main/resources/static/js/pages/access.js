@@ -38,5 +38,5 @@ window.PcbUI.actions({
     review: (button) => open({title: button.dataset.name, action: button.dataset.approve, accept: 'تأیید و فعال‌کردن',
         reject: button.dataset.reject}),
     editLimit: (button) => open({title: button.dataset.name, action: button.dataset.url, accept: 'ذخیره',
-        all: button.dataset.all === 'true', categories: button.dataset.categories.split(',')})
+        all: button.dataset.all === 'true', categories: (button.dataset.categories || '').split(',')})
 });

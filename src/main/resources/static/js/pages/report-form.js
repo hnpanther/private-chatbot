@@ -7,7 +7,7 @@
     const sql = document.getElementById('reportSql');
     const cards = document.getElementById('parameterCards');
     const trialFields = document.getElementById('trialValues');
-    const serverParameters = form.dataset.serverParameters.split(',');
+    const serverParameters = (form.dataset.serverParameters || '').split(',');
     /** Settings by placeholder name. A name that disappears while typing keeps its settings. */
     const settings = new Map();
 

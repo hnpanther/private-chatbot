@@ -7,7 +7,7 @@ function editCatalog(button) {
     form.action = button.dataset.url;
     for (const field of form.elements) {
         // A document can have several types, so each type is a checkbox.
-        if (field.type === 'checkbox') field.checked = button.dataset.type.split(',').includes(field.value);
+        if (field.type === 'checkbox') field.checked = (button.dataset.type || '').split(',').includes(field.value);
         else if (field.name && Object.hasOwn(button.dataset, field.name)) field.value = button.dataset[field.name];
     }
     document.getElementById('catalogConfidence').textContent =
@@ -167,7 +167,8 @@ function openAssignDialog(btn) {
         cb.checked = botIds.includes(String(cb.value));
     });
 
-    const categories = btn.dataset.categories.split(',');
+    // Thymeleaf leaves out an attribute without a value, so a document without a category has none.
+    const categories = (btn.dataset.categories || '').split(',');
     document.querySelectorAll('.assign-category-check').forEach(cb => {
         cb.checked = categories.includes(cb.value);
     });
