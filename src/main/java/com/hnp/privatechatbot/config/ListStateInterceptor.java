@@ -23,8 +23,8 @@ public class ListStateInterceptor implements HandlerInterceptor, WebMvcConfigure
 
     private static final Set<String> LISTS = Set.of("redirect:/admin/users", "redirect:/admin/documents",
             "redirect:/admin/chatbots", "redirect:/admin/departments", "redirect:/admin/api-keys",
-            "redirect:/admin/roles", "redirect:/admin/reports");
-    private static final Set<String> FILTERS = Set.of("q", "page", "state", "botId");
+            "redirect:/admin/roles", "redirect:/admin/reports", "redirect:/admin/access");
+    private static final Set<String> FILTERS = Set.of("q", "page", "state", "botId", "view");
     private static final int MAX_LENGTH = 2000;
 
     @Override

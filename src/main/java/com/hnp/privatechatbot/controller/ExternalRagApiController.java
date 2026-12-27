@@ -85,7 +85,7 @@ public class ExternalRagApiController {
         } catch (Exception e) {
             log.error("External multipart ingestion failed: {}", e.getMessage(), e);
             return ResponseEntity.internalServerError().body(
-                    ExternalDocumentIngestResponse.builder().success(false).error(e.getMessage()).build());
+                    ExternalDocumentIngestResponse.builder().success(false).error("The document could not be stored. See the server log").build());
         }
     }
 
@@ -106,14 +106,15 @@ public class ExternalRagApiController {
         } catch (Exception e) {
             log.error("External JSON ingestion failed: {}", e.getMessage(), e);
             return ResponseEntity.internalServerError().body(
-                    ExternalDocumentIngestResponse.builder().success(false).error(e.getMessage()).build());
+                    ExternalDocumentIngestResponse.builder().success(false).error("The document could not be stored. See the server log").build());
         }
     }
 
-    /** Lists all ingested documents in the knowledge base. */
+    /** Lists the documents of the knowledge base, newest first, at most 500 for each page. */
     @GetMapping("/documents")
-    public ResponseEntity<List<ExternalDocumentIngestResponse>> listDocuments() {
-        return ResponseEntity.ok(ingestionService.listDocuments());
+    public ResponseEntity<List<ExternalDocumentIngestResponse>> listDocuments(
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "100") int size) {
+        return ResponseEntity.ok(ingestionService.listDocuments(page, size));
     }
 
     /** Retrieves details of a single ingested document by its {@code documentId}. */

@@ -66,6 +66,8 @@ public class ChatMessage {
     @Column(name = "rag_sources", columnDefinition = "TEXT")
     private String ragSources;
 
+    @lombok.ToString.Exclude
+    @lombok.EqualsAndHashCode.Exclude
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "session_id", nullable = false)
     private ChatSession session;

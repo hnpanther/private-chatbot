@@ -2,10 +2,10 @@ package com.hnp.privatechatbot.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hnp.privatechatbot.util.OtpCryptoUtil;
+import com.hnp.privatechatbot.util.OutboundAddress;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.net.InetAddress;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -14,12 +14,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * Offline HTTP client dispatching signed OTP delivery requests to an organization-owned webhook
@@ -65,26 +63,15 @@ public class OtpWebhookClient {
         if (rawUrl == null || rawUrl.isBlank()) {
             throw new IllegalArgumentException("آدرس وب‌هوک OTP وارد نشده است");
         }
-        URI uri;
-        try {
-            uri = URI.create(rawUrl.trim());
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("آدرس وب‌هوک OTP معتبر نیست");
-        }
-        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-        if (host.isBlank() || (!"https".equals(scheme) && !"http".equals(scheme))) {
-            throw new IllegalArgumentException("آدرس وب‌هوک باید با http:// یا https:// شروع شود");
-        }
-        if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isBlank()) {
-            throw new IllegalArgumentException("آدرس وب‌هوک نباید شامل نام کاربری یا رمز عبور باشد");
-        }
-        if (isLinkLocalOrUnspecifiedHost(host)) {
-            throw new IllegalArgumentException("میزبان وب‌هوک مجاز نیست: " + host);
-        }
-        Set<String> allowlist = parseHosts(allowedHostsCsv);
+        URI uri = OutboundAddress.parse(rawUrl, "آدرس وب‌هوک OTP");
+        String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        Set<String> allowlist = OutboundAddress.hosts(allowedHostsCsv);
         if (!allowlist.isEmpty() && !allowlist.contains(host)) {
             throw new IllegalArgumentException("میزبان وب‌هوک در فهرست میزبان‌های مجاز نیست: " + host);
+        }
+        if (allowlist.isEmpty() && OutboundAddress.isLoopback(host)) {
+            throw new IllegalArgumentException("برای وب‌هوک روی همین سرور، میزبان باید در فهرست میزبان‌های داخلی مجاز ثبت شود");
         }
         if ("http".equals(scheme) && !allowlist.contains(host)) {
             throw new IllegalArgumentException("برای استفاده از HTTP بدون TLS، میزبان باید در فهرست میزبان‌های داخلی مجاز ثبت شود");
@@ -158,29 +145,5 @@ public class OtpWebhookClient {
                     payload.requestId(), payload.purpose(), ex.getClass().getSimpleName());
             return new DeliveryResult(false, 0, ex.getClass().getSimpleName());
         }
-    }
-
-    /** Blocks cloud metadata / link-local (169.254.0.0/16, fe80::/10) and unspecified (0.0.0.0, ::) targets. */
-    private static boolean isLinkLocalOrUnspecifiedHost(String host) {
-        String clean = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
-        if ("0.0.0.0".equals(clean) || "::".equals(clean) || clean.startsWith("169.254.")) {
-            return true;
-        }
-        try {
-            InetAddress addr = InetAddress.getByName(clean);
-            return addr.isLinkLocalAddress() || addr.isAnyLocalAddress() || addr.isMulticastAddress();
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    private static Set<String> parseHosts(String csv) {
-        if (csv == null || csv.isBlank()) {
-            return Set.of();
-        }
-        return Arrays.stream(csv.split("[,\\s]+"))
-                .map(s -> s.trim().toLowerCase(Locale.ROOT))
-                .filter(s -> !s.isBlank())
-                .collect(Collectors.toSet());
     }
 }

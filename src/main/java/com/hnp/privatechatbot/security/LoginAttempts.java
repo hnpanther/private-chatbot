@@ -9,10 +9,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Tracks consecutive failed sign-in attempts per username and enforces temporary lockouts.
@@ -29,8 +29,17 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 public class LoginAttempts {
 
-    /** Upper bound on tracked usernames before expired records are swept to prevent memory floods. */
-    private static final int REMEMBERED = 10_000;
+    /** Most usernames with failures below the limit. The oldest one is dropped first. */
+    static final int REMEMBERED = 10_000;
+
+    /**
+     * Most locked usernames. Filling it takes as many password checks as this number times the failure limit, so a
+     * flood cannot release a locked account within the lock time.
+     */
+    static final int LOCKED = 20_000;
+
+    /** Longest username that can exist. A longer one never signs in, so it is not remembered. */
+    static final int LONGEST_NAME = 100;
 
     /** Maximum recent distinct client IP addresses retained per username. */
     static final int ADDRESSES = 5;
@@ -58,7 +67,9 @@ public class LoginAttempts {
         }
     }
 
-    private final Map<String, Entry> states = new ConcurrentHashMap<>();
+    /** Both maps are ordered by the last failure, so expired entries are always at the front. Guarded by {@code this}. */
+    private final Map<String, Entry> open = new LinkedHashMap<>();
+    private final Map<String, Entry> locked = new LinkedHashMap<>();
     private final Clock clock;
     private final int maxFailures;
     private final Duration lock;
@@ -70,8 +81,8 @@ public class LoginAttempts {
     }
 
     /** Returns true if the given username is currently locked out. */
-    public boolean isLocked(String username) {
-        Entry state = states.get(key(username));
+    public synchronized boolean isLocked(String username) {
+        Entry state = find(key(username));
         return state != null && state.lockedAt(Instant.now(clock));
     }
 
@@ -80,33 +91,39 @@ public class LoginAttempts {
      *
      * @return true if this failure caused the username to transition into the locked state
      */
-    public boolean failed(String username, String address) {
+    public synchronized boolean failed(String username, String address) {
+        String name = key(username);
+        if (name.length() > LONGEST_NAME) {
+            return false;
+        }
         Instant now = Instant.now(clock);
-        Entry state = states.compute(key(username), (name, previous) -> {
-            boolean afresh = previous == null || previous.lastFailure().plus(lock).isBefore(now);
-            int failures = afresh ? 1 : previous.failures() + 1;
-            return new Entry(
-                    name,
-                    typed(username),
-                    failures,
-                    now,
-                    failures >= maxFailures ? now.plus(lock) : null,
-                    afresh ? 0 : previous.refusedWhileLocked(),
-                    withAddress(afresh ? List.of() : previous.addresses(), address));
-        });
-        if (state.failures() == maxFailures) {
+        forgetExpired(open, now);
+        forgetExpired(locked, now);
+        Entry previous = find(name);
+        boolean afresh = previous == null || previous.lastFailure().plus(lock).isBefore(now);
+        int failures = afresh ? 1 : previous.failures() + 1;
+        Entry state = new Entry(
+                name,
+                typed(username),
+                failures,
+                now,
+                failures >= maxFailures ? now.plus(lock) : null,
+                afresh ? 0 : previous.refusedWhileLocked(),
+                withAddress(afresh ? List.of() : previous.addresses(), address));
+        open.remove(name);
+        locked.remove(name);
+        boolean isLocked = state.lockedUntil() != null;
+        remember(isLocked ? locked : open, isLocked ? LOCKED : REMEMBERED, state);
+        if (failures == maxFailures) {
             log.warn("Sign-in locked for {} minutes after {} failed attempts: username=[{}] address=[{}]",
-                    lock.toMinutes(), maxFailures, key(username), address);
+                    lock.toMinutes(), maxFailures, name, address);
         }
-        if (states.size() > REMEMBERED) {
-            forgetExpired(now);
-        }
-        return state.failures() == maxFailures;
+        return failures == maxFailures;
     }
 
     /** Records an attempt made while the username was already locked (does not extend lock duration). */
-    public void refused(String username, String address) {
-        states.computeIfPresent(key(username), (name, previous) -> new Entry(
+    public synchronized void refused(String username, String address) {
+        locked.computeIfPresent(key(username), (name, previous) -> new Entry(
                 name,
                 previous.username(),
                 previous.failures(),
@@ -117,29 +134,31 @@ public class LoginAttempts {
     }
 
     /** Clears all recorded failures for the username after a successful sign-in. */
-    public void succeeded(String username) {
-        states.remove(key(username));
+    public synchronized void succeeded(String username) {
+        remove(key(username));
     }
 
     /** Administratively unlocks a username early, clearing its failure counter. */
-    public boolean unlock(String username) {
-        Entry removed = states.remove(key(username));
+    public synchronized boolean unlock(String username) {
+        Entry removed = remove(key(username));
         return removed != null && isCurrent(removed, Instant.now(clock));
     }
 
     /** Returns the active failure/lockout entry for a username, or null if none is active. */
-    public Entry entryFor(String username) {
-        Entry state = states.get(key(username));
+    public synchronized Entry entryFor(String username) {
+        Entry state = find(key(username));
         return state != null && isCurrent(state, Instant.now(clock)) ? state : null;
     }
 
     /** Lists all currently active failure or lockout entries, ordered by most recent failure first. */
-    public List<Entry> current() {
+    public synchronized List<Entry> current() {
         Instant now = Instant.now(clock);
         List<Entry> current = new ArrayList<>();
-        for (Entry state : states.values()) {
-            if (isCurrent(state, now)) {
-                current.add(state);
+        for (Map<String, Entry> states : List.of(locked, open)) {
+            for (Entry state : states.values()) {
+                if (isCurrent(state, now)) {
+                    current.add(state);
+                }
             }
         }
         current.sort(Comparator.comparing(Entry::lastFailure).reversed()
@@ -159,10 +178,29 @@ public class LoginAttempts {
         return state.lockedAt(now) || !state.lastFailure().plus(lock).isBefore(now);
     }
 
-    private void forgetExpired(Instant now) {
-        states.entrySet().removeIf(entry ->
-                entry.getValue().lastFailure().plus(lock).isBefore(now)
-                        && (entry.getValue().lockedUntil() == null || entry.getValue().lockedUntil().isBefore(now)));
+    private Entry find(String name) {
+        Entry state = locked.get(name);
+        return state != null ? state : open.get(name);
+    }
+
+    private Entry remove(String name) {
+        Entry state = locked.remove(name);
+        return state != null ? state : open.remove(name);
+    }
+
+    private static void remember(Map<String, Entry> states, int limit, Entry state) {
+        states.put(state.key(), state);
+        if (states.size() > limit) {
+            states.remove(states.keySet().iterator().next());
+        }
+    }
+
+    /** Stops at the first entry that is still needed, so one failure never scans the whole map. */
+    private void forgetExpired(Map<String, Entry> states, Instant now) {
+        var oldest = states.values().iterator();
+        while (oldest.hasNext() && !isCurrent(oldest.next(), now)) {
+            oldest.remove();
+        }
     }
 
     private static List<String> withAddress(List<String> addresses, String address) {

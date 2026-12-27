@@ -96,7 +96,7 @@ function syncPasswordRequirement(fromOtp) {
         pwdLabel.textContent = optional ? 'رمز عبور داخلی (اختیاری)' : 'رمز عبور *';
         pwdInput.placeholder = isAdOnly
             ? 'بررسی رمز توسط Active Directory انجام می‌شود'
-            : (isOtpOnly ? 'در حالت ورود با شماره همراه، رمز اختیاری است' : 'حداقل ۶ کاراکتر');
+            : (isOtpOnly ? 'در حالت ورود با شماره همراه، رمز اختیاری است' : 'حداقل ۸ کاراکتر');
         pwdHint.style.display = optional ? '' : 'none';
         pwdHint.textContent = isAdOnly
             ? 'در حالت «فقط Active Directory» نیازی به تعیین رمز داخلی نیست.'

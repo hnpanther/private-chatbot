@@ -15,6 +15,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class PrivateChatbotApplication {
 
     public static void main(String[] args) {
+        // Dates are stored without a zone, so the process must use the same one as the Clock bean on every machine.
+        String zone = System.getenv("APP_TIME_ZONE");
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(
+                java.time.ZoneId.of(zone == null || zone.isBlank() ? "Asia/Tehran" : zone.strip())));
         SpringApplication.run(PrivateChatbotApplication.class, args);
     }
 }

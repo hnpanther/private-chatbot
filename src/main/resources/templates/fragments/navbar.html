@@ -93,6 +93,10 @@
                         <i class="bi bi-grid-1x2"></i>
                         <span>پنل مدیریت</span>
                     </a>
+                    <a th:if="${accessRequestsEnabled}" class="pcb-dropdown-item" th:href="@{/account/access}">
+                        <i class="bi bi-person-plus"></i>
+                        <span>درخواست دسترسی به چت‌بات</span>
+                    </a>
                     <a th:if="${canChangePassword}" class="pcb-dropdown-item" th:href="@{/account/password}">
                         <i class="bi bi-key"></i>
                         <span>تغییر رمز عبور</span>
@@ -162,6 +166,14 @@
         <span>چت‌بات‌ها و مدل‌ها</span>
     </a>
 
+    <a th:href="@{/admin/access}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','BOT_MANAGER')"
+       th:classappend="${activeTab == 'access'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-person-check"></i>
+        <span>درخواست‌ها و اعضا</span>
+    </a>
+
     <a th:href="@{/admin/users}"
        sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_USERS')"
        th:classappend="${activeTab == 'users'} ? 'active' : ''"
@@ -171,7 +183,7 @@
     </a>
 
     <a th:href="@{/admin/roles}"
-       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_USERS')"
+       sec:authorize="hasAuthority('ROLE_ADMIN')"
        th:classappend="${activeTab == 'roles'} ? 'active' : ''"
        class="admin-nav-item">
         <i class="bi bi-shield-lock"></i>

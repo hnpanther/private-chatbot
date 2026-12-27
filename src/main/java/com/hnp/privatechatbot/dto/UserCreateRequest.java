@@ -15,7 +15,7 @@ import java.util.Set;
  *
  * <p>Password rules:
  * <ul>
- *   <li>On creation of a local/any user ({@code loginType} 0 or 1): required, minimum 6 characters.</li>
+ *   <li>On creation of a local/any user ({@code loginType} 0 or 1): required, 8 characters to 72 bytes.</li>
  *   <li>On creation of an Active Directory-only user ({@code loginType} 2): optional (if left blank,
  *       a random unguessable BCrypt hash is stored so the database column remains non-null).</li>
  *   <li>On update: blank means "retain current stored password".</li>
@@ -33,8 +33,10 @@ public class UserCreateRequest {
     private String password;
 
     @NotBlank
+    @Size(max = 200)
     private String fullName;
 
+    @Size(max = 200)
     private String email;
 
     /** Optional normalized mobile number for OTP delivery. */
@@ -66,14 +68,14 @@ public class UserCreateRequest {
      * Active Directory-only accounts ({@code loginType == 2}) or mobile-OTP-only accounts
      * ({@code otpMode == ONLY}) may omit a local password.
      */
-    @AssertTrue(message = "Password must be at least 6 characters for local authentication")
+    @AssertTrue(message = "Password must be at least 8 characters for local authentication")
     public boolean isPasswordValidForLoginType() {
         int type = loginType != null ? loginType : User.LOGIN_TYPE_ANY;
         if ((type == User.LOGIN_TYPE_AD_ONLY || otpMode == OtpMode.ONLY)
                 && (password == null || password.isBlank())) {
             return true;
         }
-        return password != null && password.trim().length() >= 6;
+        return password != null && password.trim().length() >= com.hnp.privatechatbot.service.UserService.MIN_PASSWORD_LENGTH;
     }
 
     /** Prevents assigning passwordless OTP-only mode to an Active Directory-only account. */

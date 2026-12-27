@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- Request for access without an account. The manager of the chosen chatbot decides. -->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>درخواست دسترسی</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+<main class="message-page">
+    <section class="message-card">
+        <h1>درخواست دسترسی به چت‌بات</h1>
+
+        <div th:if="${successMsg}" class="pcb-alert pcb-alert-success" role="status">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${successMsg}"></span></div>
+        </div>
+        <div th:if="${errorMsg}" class="pcb-alert pcb-alert-danger" role="alert">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${errorMsg}"></span></div>
+        </div>
+
+        <p th:if="${chatbots.isEmpty()}">در حال حاضر هیچ چت‌باتی درخواست دسترسی نمی‌پذیرد.</p>
+        <form th:unless="${chatbots.isEmpty()}" th:action="@{/register}" method="post">
+            <div class="pcb-field">
+                <label class="pcb-label" for="fullName">نام و نام خانوادگی</label>
+                <input class="pcb-input" id="fullName" name="fullName" minlength="3" maxlength="150" autocomplete="name" required th:value="${fullName}">
+            </div>
+            <div class="pcb-field">
+                <label class="pcb-label" for="mobile">شماره تلفن همراه</label>
+                <input type="tel" class="pcb-input mono" dir="ltr" id="mobile" name="mobile" inputmode="tel" maxlength="20"
+                       placeholder="09123456789" autocomplete="tel" required th:value="${mobile}">
+                <span class="pcb-hint">پس از تأیید، با کدی که به همین شماره فرستاده می‌شود وارد می‌شوید.</span>
+            </div>
+            <div class="pcb-field">
+                <label class="pcb-label" for="chatbotId">چت‌بات مورد نیاز</label>
+                <select class="pcb-select" id="chatbotId" name="chatbotId" required>
+                    <option value="">انتخاب کنید...</option>
+                    <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}"></option>
+                </select>
+            </div>
+            <div class="pcb-field">
+                <label class="pcb-label" for="note">توضیح برای مدیر (اختیاری)</label>
+                <textarea class="pcb-input" id="note" name="note" rows="3" maxlength="500" placeholder="واحد سازمانی و دلیل نیاز" th:text="${note}"></textarea>
+            </div>
+            <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-send"></i><span>ثبت درخواست</span></button>
+            <a class="pcb-btn" th:href="@{/login}">بازگشت به ورود</a>
+        </form>
+        <a th:if="${chatbots.isEmpty()}" class="pcb-btn" th:href="@{/login}">بازگشت به ورود</a>
+    </section>
+</main>
+<script th:src="@{/js/app.js}"></script>
+</body>
+</html>

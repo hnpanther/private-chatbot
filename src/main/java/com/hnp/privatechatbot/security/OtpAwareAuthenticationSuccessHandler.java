@@ -54,7 +54,10 @@ public class OtpAwareAuthenticationSuccessHandler extends SavedRequestAwareAuthe
         try {
             user = userService.findByUsername(authentication.getName());
         } catch (Exception ex) {
-            super.onAuthenticationSuccess(request, response, authentication);
+            // Whether this account needs a code is unknown, so nobody is signed in.
+            log.error("Sign-in refused, because the account could not be read: user={}", authentication.getName(), ex);
+            forget(request);
+            response.sendRedirect(request.getContextPath() + "/login?otpError=unavailable");
             return;
         }
 
@@ -65,9 +68,7 @@ public class OtpAwareAuthenticationSuccessHandler extends SavedRequestAwareAuthe
         }
 
         // Clear all authorities immediately so no protected endpoint opens before OTP verification.
-        SecurityContextHolder.clearContext();
-        HttpSession session = request.getSession(true);
-        session.removeAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        HttpSession session = forget(request);
 
         OtpAuthService.StartResult started = otpAuthService.startSecondStep(
                 user, session.getId(), request.getRemoteAddr());
@@ -84,5 +85,13 @@ public class OtpAwareAuthenticationSuccessHandler extends SavedRequestAwareAuthe
         session.setAttribute(SESSION_OTP_MASKED_DEST, started.maskedDestination());
         session.setAttribute(SESSION_OTP_PURPOSE, "SECOND_STEP");
         response.sendRedirect(request.getContextPath() + "/login/otp");
+    }
+
+    /** Takes back the sign-in that the password filter has already stored in the session. */
+    private static HttpSession forget(HttpServletRequest request) {
+        SecurityContextHolder.clearContext();
+        HttpSession session = request.getSession(true);
+        session.removeAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        return session;
     }
 }

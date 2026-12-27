@@ -19,12 +19,14 @@ import java.time.LocalDate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -48,6 +50,8 @@ public class PublicChatService {
 
     /** Allowed slug syntax for public URLs ({@code /public/chat/{slug}}). */
     public static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$");
+    /** Most anonymous sessions kept in memory. The least recently used one is dropped first. */
+    private static final int MAX_SESSIONS = 20_000;
     private static final long SESSION_TTL_MS = Duration.ofHours(2).toMillis();
 
     private final ChatBotRepository chatBotRepository;
@@ -63,7 +67,13 @@ public class PublicChatService {
     private final SlidingWindow ipWindows = new SlidingWindow(Duration.ofHours(1), 50_000);
 
     /** Ephemeral anonymous session state (messages + non-resettable session token counter). */
-    private final Map<String, AnonymousSession> anonymousSessions = new ConcurrentHashMap<>();
+    private final Map<String, AnonymousSession> anonymousSessions = Collections.synchronizedMap(
+            new LinkedHashMap<>(16, .75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, AnonymousSession> eldest) {
+                    return size() > MAX_SESSIONS;
+                }
+            });
 
     /** Validated context handed to synchronous or streaming execution once all gates pass. */
     public record PreparedPublicTurn(
@@ -107,6 +117,7 @@ public class PublicChatService {
     public final class PublicSlot implements AutoCloseable {
         private final ChatCapacity.Reservation sharedReservation;
         private boolean closed;
+        private AnonymousSession session;
 
         private PublicSlot(ChatCapacity.Reservation sharedReservation) {
             this.sharedReservation = sharedReservation;
@@ -118,6 +129,9 @@ public class PublicChatService {
                 if (!closed) {
                     closed = true;
                     publicInFlight.decrementAndGet();
+                    if (session != null) {
+                        session.answering.set(false);
+                    }
                     if (sharedReservation != null) {
                         sharedReservation.close();
                     }
@@ -192,7 +206,14 @@ public class PublicChatService {
      * {@code SCOPED}-only RAG retrieval. Caller MUST close {@link PreparedPublicTurn#slot()}.
      */
     public PreparedPublicTurn prepareTurn(String slug, String httpSessionId, String clientIp, String rawMessage) {
-        evictExpiredSessions();
+        return prepareTurn(slug, () -> httpSessionId, clientIp, rawMessage);
+    }
+
+    /**
+     * @param httpSessionId called only after the request passed the limit of its address, because it may create a
+     *                      server session and a refused request must not use memory
+     */
+    public PreparedPublicTurn prepareTurn(String slug, Supplier<String> httpSessionId, String clientIp, String rawMessage) {
         AppSettingService.PublicChatSettings settings = appSettingService.getPublicChatSettings();
         ChatBot bot = resolveActivePublicBot(slug);
 
@@ -205,7 +226,14 @@ public class PublicChatService {
             throw new PublicChatException(400, "طول پیام بیش از حد مجاز (" + maxChars + " کاراکتر) است.");
         }
 
-        // 1. Check daily caps (per-bot and combined global public cap) BEFORE acquiring slots or counting IP
+        // 1. The limit of the address comes first, so a refused request costs no query and no memory
+        if (!tryConsumeIpQuota(clientIp, settings.ipRequestsPerHour())) {
+            log.warn("Public chat IP rate limit exceeded: chatbotId={}, ip={}, limit={}/hr",
+                    bot.getId(), sanitizeIp(clientIp), settings.ipRequestsPerHour());
+            throw new PublicChatException(429, "تعداد درخواست‌های شما در یک ساعت گذشته بیش از حد مجاز بوده است. لطفاً کمی بعد دوباره تلاش کنید.");
+        }
+
+        // 2. Check daily caps (per-bot and combined global public cap) before acquiring slots
         LocalDate today = LocalDate.now();
         long botDailyLimit = effectiveBotDailyTokenLimit(bot, settings);
         if (botDailyLimit > 0) {
@@ -227,9 +255,9 @@ public class PublicChatService {
             }
         }
 
-        // 2. Check anonymous session token cap
+        // 3. Check anonymous session token cap
         long sessionLimit = effectiveSessionTokenLimit(bot, settings);
-        String key = sessionKey(httpSessionId, bot.getId());
+        String key = sessionKey(httpSessionId.get(), bot.getId());
         AnonymousSession session = anonymousSessions.computeIfAbsent(key, k -> new AnonymousSession());
         List<ChatMessage> historySnapshot;
         long sessionTokensUsed;
@@ -244,13 +272,6 @@ public class PublicChatService {
             throw new PublicChatException(429, "سقف مصرف توکن این نشست به پایان رسیده است.");
         }
 
-        // 3. Enforce per-IP hourly rate limit
-        if (!tryConsumeIpQuota(clientIp, settings.ipRequestsPerHour())) {
-            log.warn("Public chat IP rate limit exceeded: chatbotId={}, ip={}, limit={}/hr",
-                    bot.getId(), sanitizeIp(clientIp), settings.ipRequestsPerHour());
-            throw new PublicChatException(429, "تعداد درخواست‌های شما در یک ساعت گذشته بیش از حد مجاز بوده است. لطفاً کمی بعد دوباره تلاش کنید.");
-        }
-
         // 4. Acquire dedicated public concurrency slot + shared inference slot
         PublicSlot slot = tryAcquirePublicSlot(settings.maxConcurrentRequests());
         if (slot == null) {
@@ -259,12 +280,22 @@ public class PublicChatService {
             throw new PublicChatException(429, "ظرفیت پاسخ‌گویی چت‌بات عمومی در حال حاضر پر است. لحظاتی بعد دوباره تلاش کنید.");
         }
 
+        // One answer at a time, so parallel questions cannot pass the token limit of the session together.
+        if (!session.answering.compareAndSet(false, true)) {
+            slot.close();
+            throw new PublicChatException(429, "پاسخ قبلی هنوز در حال آماده شدن است. پس از پایان آن دوباره تلاش کنید.");
+        }
+        slot.session = session;
+
         try {
             LlmService.RagRetrievalResult rag = DocumentsOnlyPolicy.smallTalk(bot, message);
             if (rag == null) {
                 rag = DocumentsOnlyPolicy.enforce(bot, llmService.retrieveRag(bot, historySnapshot, message), false);
             }
             List<RagCitationDto> publicCitations = sanitizePublicCitations(bot, rag);
+            if (!bot.isPublicShowSources() && rag != null) {
+                rag = rag.withoutSources();
+            }
             long promptTokens = estimateTokens(historySnapshot, message, rag);
             if (sessionLimit > 0 && (sessionTokensUsed + promptTokens) > sessionLimit + 200) {
                 slot.close();
@@ -282,6 +313,11 @@ public class PublicChatService {
 
     /** Executes a synchronous public turn and records token usage. */
     public SyncReply sendSync(String slug, String httpSessionId, String clientIp, String rawMessage) {
+        return sendSync(slug, () -> httpSessionId, clientIp, rawMessage);
+    }
+
+    /** As above, with the session created only for an accepted request. */
+    public SyncReply sendSync(String slug, Supplier<String> httpSessionId, String clientIp, String rawMessage) {
         PreparedPublicTurn turn = prepareTurn(slug, httpSessionId, clientIp, rawMessage);
         try (PublicSlot ignored = turn.slot()) {
             String answer = llmService.publicChat(
@@ -458,11 +494,14 @@ public class PublicChatService {
 
     private void evictExpiredSessions() {
         long cutoff = System.currentTimeMillis() - SESSION_TTL_MS;
-        anonymousSessions.entrySet().removeIf(e -> e.getValue().lastTouchedMs < cutoff);
+        synchronized (anonymousSessions) {
+            anonymousSessions.values().removeIf(session -> session.lastTouchedMs < cutoff);
+        }
     }
 
     private static final class AnonymousSession {
         final Deque<ChatMessage> history = new ArrayDeque<>();
+        final java.util.concurrent.atomic.AtomicBoolean answering = new java.util.concurrent.atomic.AtomicBoolean();
         long tokensUsed = 0L;
         volatile long lastTouchedMs = System.currentTimeMillis();
     }

@@ -57,6 +57,12 @@ public class ChatAttachmentService {
     private final ChatAttachmentExtractionService extraction;
     private AttachmentCorpus corpus;
 
+    /** Both are absent in unit tests without a database. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.transaction.support.TransactionTemplate transaction;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.repository.UserRepository users;
+
     /** Direct cap for attachment text. The context window can make the real budget smaller. */
     @org.springframework.beans.factory.annotation.Value("${app.chat.attachment.prompt-chars:200000}")
     private int promptChars = 200_000;
@@ -112,8 +118,9 @@ public class ChatAttachmentService {
      * Accepts one file into the caller's draft after type, size and quota checks.
      * The same bytes may be attached again in another conversation. A duplicate is rejected
      * only when this composer or this conversation already holds that file.
+     * The file is stored and inspected without a database transaction, and the limits are checked again while the
+     * account is locked, so parallel uploads cannot exceed them together.
      */
-    @Transactional
     public ChatAttachment upload(User user, Long chatbotId, Long sessionId, String draftKey, MultipartFile file)
             throws StorageUnavailableException {
         ChatAttachmentPolicyService.Policy policy = requireUpload(user);
@@ -131,28 +138,9 @@ public class ChatAttachmentService {
         if (declared == null || !policy.formats().contains(declared)) {
             throw new IllegalArgumentException("این فرمت برای گروه شما مجاز نیست");
         }
-        long used = attachmentRepository.sumBytes(user, ACTIVE);
-        if (used + declaredSize > policy.maxStoragePerUser()) {
-            throw new IllegalArgumentException("سهمیه فضای فایل‌های خصوصی شما پر شده است");
-        }
-        long drafts = attachmentRepository
-                .findByOwnerAndChatBotAndDraftKeyAndSessionIsNullAndStateInOrderByCreatedAtAsc(
-                        user, bot, draft, ACTIVE)
-                .size();
-        if (drafts >= policy.maxFilesPerMessage()) {
-            throw new IllegalArgumentException("تعداد فایل‌های همین پیام از حد مجاز گذشته است");
-        }
+        requireRoom(user, bot, draft, declaredSize, policy);
 
-        DocumentStorageService.StoredFile stored;
-        try {
-            stored = storage.storeChatAttachment(name, file.getInputStream());
-        } catch (IOException ex) {
-            if (ex instanceof StorageUnavailableException unavailable) {
-                throw unavailable;
-            }
-            log.warn("Private upload could not be stored for user={}", user.getUsername());
-            throw new IllegalArgumentException("ذخیرهٔ فایل ممکن نشد");
-        }
+        DocumentStorageService.StoredFile stored = store(user, name, file);
         try {
             if (stored.sizeBytes() > policy.maxBytes()) {
                 throw new IllegalArgumentException("حجم فایل از سقف مجاز گروه شما بیشتر است");
@@ -184,7 +172,14 @@ public class ChatAttachmentService {
             row.setState(AttachmentState.QUEUED);
             row.setCreatedAt(LocalDateTime.now());
             row.setUpdatedAt(LocalDateTime.now());
-            ChatAttachment saved = attachmentRepository.save(row);
+            ChatAttachment saved = inTransaction(() -> {
+                if (users != null) users.lockById(user.getId());
+                requireRoom(user, bot, draft, stored.sizeBytes(), policy);
+                if (duplicateInThisConversation(user, bot, sessionId, draft, stored.sha256Hex())) {
+                    throw new IllegalArgumentException("این فایل در همین گفتگو قبلاً پیوست شده است");
+                }
+                return attachmentRepository.save(row);
+            });
             extraction.enqueue();
             return saved;
         } catch (RuntimeException | IOException ex) {
@@ -198,6 +193,33 @@ public class ChatAttachmentService {
             log.warn("Private upload rejected after storage for user={}: {}", user.getUsername(), ex.getMessage());
             throw new IllegalArgumentException("فایل پذیرفته نشد");
         }
+    }
+
+    private DocumentStorageService.StoredFile store(User user, String name, MultipartFile file) throws StorageUnavailableException {
+        try {
+            return storage.storeChatAttachment(name, file.getInputStream());
+        } catch (IOException ex) {
+            if (ex instanceof StorageUnavailableException unavailable) {
+                throw unavailable;
+            }
+            log.warn("Private upload could not be stored for user={}", user.getUsername());
+            throw new IllegalArgumentException("ذخیرهٔ فایل ممکن نشد");
+        }
+    }
+
+    private void requireRoom(User user, ChatBot bot, String draft, long bytes, ChatAttachmentPolicyService.Policy policy) {
+        if (attachmentRepository.sumBytes(user, ACTIVE) + bytes > policy.maxStoragePerUser()) {
+            throw new IllegalArgumentException("سهمیه فضای فایل‌های خصوصی شما پر شده است");
+        }
+        long drafts = attachmentRepository
+                .findByOwnerAndChatBotAndDraftKeyAndSessionIsNullAndStateInOrderByCreatedAtAsc(user, bot, draft, ACTIVE).size();
+        if (drafts >= policy.maxFilesPerMessage()) {
+            throw new IllegalArgumentException("تعداد فایل‌های همین پیام از حد مجاز گذشته است");
+        }
+    }
+
+    private <T> T inTransaction(java.util.function.Supplier<T> work) {
+        return transaction == null ? work.get() : transaction.execute(status -> work.get());
     }
 
     /** Session ids of this bot that should show a paperclip in the conversation list. */
@@ -225,7 +247,6 @@ public class ChatAttachmentService {
     }
 
     /** Opens the stored bytes only for the owner and only when the matching download permission is granted. */
-    @Transactional(readOnly = true)
     public Download openDownload(User user, String id) throws StorageUnavailableException {
         ChatAttachment row = ownedActive(user, id);
         if (row.getFormat() != null && row.getFormat().isImage()) {
@@ -248,7 +269,6 @@ public class ChatAttachmentService {
     /**
      * Local thumbnail for the owner. The pixels are re-encoded, so the response has no camera metadata.
      */
-    @Transactional(readOnly = true)
     public Download openThumbnail(User user, String id) throws StorageUnavailableException {
         if (!policies.resolve(user).canViewThumbnail()) {
             throw new SecurityException("دیدن تصویر کوچک برای گروه شما فعال نیست");
@@ -372,7 +392,7 @@ public class ChatAttachmentService {
         row.setState(AttachmentState.DELETING);
         row.setUpdatedAt(LocalDateTime.now());
         attachmentRepository.save(row);
-        storage.deleteQuietly(row.getStorageKey());
+        storage.deleteAfterCommit(row.getStorageKey());
         attachmentRepository.delete(row);
     }
 
@@ -417,7 +437,7 @@ public class ChatAttachmentService {
         row.setState(AttachmentState.DELETING);
         row.setUpdatedAt(LocalDateTime.now());
         attachmentRepository.save(row);
-        storage.deleteQuietly(row.getStorageKey());
+        storage.deleteAfterCommit(row.getStorageKey());
         attachmentRepository.delete(row);
     }
 
@@ -771,7 +791,7 @@ public class ChatAttachmentService {
             return;
         }
         for (ChatAttachment row : attachmentRepository.findBySession(session)) {
-            storage.deleteQuietly(row.getStorageKey());
+            storage.deleteAfterCommit(row.getStorageKey());
             attachmentRepository.delete(row);
         }
     }
@@ -818,7 +838,7 @@ public class ChatAttachmentService {
             if (row.getCreatedAt().isBefore(cutoff)) {
                 row.setState(AttachmentState.EXPIRED);
                 row.setUpdatedAt(LocalDateTime.now());
-                storage.deleteQuietly(row.getStorageKey());
+                storage.deleteAfterCommit(row.getStorageKey());
                 attachmentRepository.save(row);
             }
         }

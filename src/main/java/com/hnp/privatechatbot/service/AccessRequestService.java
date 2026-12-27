@@ -1,0 +1,206 @@
+package com.hnp.privatechatbot.service;
+
+import com.hnp.privatechatbot.dto.PageView;
+import com.hnp.privatechatbot.dto.UserCreateRequest;
+import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.OtpMode;
+import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.ChatBotRepository;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Request;
+import com.hnp.privatechatbot.repository.RoleRepository;
+import com.hnp.privatechatbot.repository.UserRepository;
+import com.hnp.privatechatbot.util.OtpCryptoUtil;
+import com.hnp.privatechatbot.util.SlidingWindow;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Self-registration: a person asks for access to a chatbot, a manager of that chatbot decides, and an approved person
+ * signs in with a one-time code. The first code proves that the mobile number belongs to them.
+ *
+ * <p>{@code app.registration.enabled} switches everything off on the server. The public form also needs sign-in with
+ * a mobile number, because a new account has no other way to sign in.
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class AccessRequestService {
+
+    private final ChatbotAccessRepository access;
+    private final ChatbotAccessService accessService;
+    private final ChatBotRepository chatBots;
+    private final UserRepository users;
+    private final RoleRepository roles;
+    private final UserService userService;
+    private final OtpAuthService otp;
+
+    @Value("${app.registration.enabled:false}")
+    private boolean enabled;
+
+    @Value("${app.registration.requests-per-hour:10}")
+    private int requestsPerHour = 10;
+
+    @Value("${app.registration.max-pending:500}")
+    private int maxPending = 500;
+
+    private final SlidingWindow perAddress = new SlidingWindow(Duration.ofHours(1), 50_000);
+
+    /** Requests of signed-in users, who already have a way to sign in. */
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    /** The public form. */
+    public boolean isPublicFormOpen() {
+        return enabled && otp.isMobileLoginEnabled();
+    }
+
+    /** Active chatbots that an administrator opened for requests. */
+    @Transactional(readOnly = true)
+    public List<ChatBot> openChatBots() {
+        return chatBots.findAll().stream().filter(bot -> bot.isActive() && bot.isRegistrationOpen())
+                .sorted(Comparator.comparing(ChatBot::getName)).toList();
+    }
+
+    /**
+     * Stores a request of a person without a session. The answer never depends on the number, so the form cannot tell
+     * whether an account or an earlier request exists.
+     */
+    @Transactional
+    public void submit(long chatbotId, String fullName, String rawMobile, String note, String address) {
+        String mobile = OtpCryptoUtil.normalizeMobile(rawMobile);
+        if (mobile == null) {
+            throw new IllegalArgumentException("شماره تلفن همراه را وارد کنید.");
+        }
+        String name = name(fullName);
+        ChatBot bot = openChatBot(chatbotId);
+        if (!perAddress.allow(address, requestsPerHour)) {
+            throw new IllegalArgumentException("تعداد درخواست‌ها بیش از حد مجاز است. بعداً دوباره تلاش کنید.");
+        }
+        store(bot, null, name, mobile, note);
+    }
+
+    /** A signed-in person asks for a further chatbot. */
+    @Transactional
+    public void submit(User user, long chatbotId, String note) {
+        ChatBot bot = openChatBot(chatbotId);
+        if (access.memberChatbots(user.getId()).contains(chatbotId)) {
+            throw new IllegalArgumentException("شما به این چت‌بات دسترسی دارید.");
+        }
+        if (!perAddress.allow("user/" + user.getId(), requestsPerHour)) {
+            throw new IllegalArgumentException("تعداد درخواست‌ها بیش از حد مجاز است. بعداً دوباره تلاش کنید.");
+        }
+        store(bot, user.getId(), user.getFullName() == null ? user.getUsername() : user.getFullName(), user.getMobile(), note);
+    }
+
+    private void store(ChatBot bot, Long userId, String name, String mobile, String note) {
+        if (access.countPending() >= maxPending) {
+            log.warn("Access request refused: {} requests are waiting for a review", maxPending);
+            throw new IllegalArgumentException("در حال حاضر درخواست تازه پذیرفته نمی‌شود. بعداً دوباره تلاش کنید.");
+        }
+        boolean created = access.createRequest(bot.getId(), userId, name, mobile, limited(note));
+        log.info("Access request {}: chatbotId={}, mobile={}", created ? "stored" : "repeated", bot.getId(), OtpCryptoUtil.maskMobile(mobile));
+    }
+
+    private ChatBot openChatBot(long id) {
+        return chatBots.findById(id).filter(bot -> bot.isActive() && bot.isRegistrationOpen())
+                .orElseThrow(() -> new IllegalArgumentException("این چت‌بات درخواست دسترسی نمی‌پذیرد."));
+    }
+
+    public List<Request> requestsOf(User user) {
+        return access.requestsOf(user.getId());
+    }
+
+    // ── Review ────────────────────────────────────────────────────────────────
+
+    /** One page of requests for the chatbots in {@code scope}. */
+    @Transactional(readOnly = true)
+    public PageView<Request> requests(Collection<ChatBot> scope, String status, String q, int page) {
+        List<Long> ids = scope.stream().map(ChatBot::getId).toList();
+        return PageView.load(q, page, p -> new PageImpl<>(access.requests(ids, status, q, p.getPageSize(), p.getOffset()), p,
+                access.countRequests(ids, status, q)));
+    }
+
+    @Transactional(readOnly = true)
+    public long pending(Collection<ChatBot> scope) {
+        return access.countRequests(scope.stream().map(ChatBot::getId).toList(), "PENDING", "");
+    }
+
+    /**
+     * Gives access. A known mobile number adds the chatbot to that account, whose sign-in method, groups and state are
+     * not changed. A new number gets an account that can only sign in with a one-time code.
+     */
+    @Transactional
+    public void approve(User actor, long requestId, boolean allDocuments, Collection<Long> categoryIds, String note) {
+        Request request = pendingRequest(actor, requestId);
+        accessService.requireLimit(allDocuments, categoryIds);
+        User person = request.userId() != null
+                ? users.findById(request.userId()).orElseThrow(() -> new IllegalArgumentException("این حساب دیگر وجود ندارد."))
+                : users.findByMobile(request.mobile()).stream().findFirst().orElseGet(() -> register(request));
+        if (!person.isEnabled()) {
+            throw new IllegalStateException("حساب این شخص غیرفعال است. ابتدا مدیر سامانه باید آن را فعال کند.");
+        }
+        accessService.grant(actor, request.chatbotId(), person, allDocuments, categoryIds);
+        access.decide(requestId, "APPROVED", person.getId(), actor.getUsername(), limited(note));
+        log.info("Access request approved: id={}, userId={}, actor={}", requestId, person.getId(), actor.getUsername());
+    }
+
+    @Transactional
+    public void reject(User actor, long requestId, String note) {
+        Request request = pendingRequest(actor, requestId);
+        access.decide(requestId, "REJECTED", request.userId(), actor.getUsername(), limited(note));
+        log.info("Access request rejected: id={}, actor={}", requestId, actor.getUsername());
+    }
+
+    private Request pendingRequest(User actor, long id) {
+        Request request = access.lockRequest(id).orElseThrow(() -> new IllegalArgumentException("این درخواست پیدا نشد."));
+        accessService.requireReviewer(actor, request.chatbotId());
+        if (!"PENDING".equals(request.status())) {
+            throw new IllegalStateException("این درخواست قبلاً بررسی شده است.");
+        }
+        return request;
+    }
+
+    private User register(Request request) {
+        UserCreateRequest account = new UserCreateRequest();
+        // The number is unique among accounts, but somebody may have chosen it as a username.
+        account.setUsername(users.existsByUsernameIgnoreCase(request.mobile())
+                ? request.mobile() + "-" + request.id() : request.mobile());
+        account.setFullName(request.fullName());
+        account.setMobile(request.mobile());
+        account.setLoginType(User.LOGIN_TYPE_LOCAL_ONLY);
+        account.setOtpMode(OtpMode.ONLY);
+        // Never shown to anybody. The account signs in with a one-time code only.
+        account.setPassword(UUID.randomUUID().toString());
+        account.setRoleIds(Set.of(roles.findByName("ROLE_USER").orElseThrow().getId()));
+        return userService.createUser(account);
+    }
+
+    private static String name(String fullName) {
+        String name = fullName == null ? "" : fullName.strip().replaceAll("\\s+", " ");
+        if (name.length() < 3 || name.length() > 150) {
+            throw new IllegalArgumentException("نام و نام خانوادگی را وارد کنید.");
+        }
+        return name;
+    }
+
+    private static String limited(String note) {
+        String text = note == null ? "" : note.strip();
+        return text.isEmpty() ? null : text.substring(0, Math.min(500, text.length()));
+    }
+
+    @Scheduled(fixedDelay = 1, initialDelay = 1, timeUnit = TimeUnit.HOURS)
+    void removeIdleAddresses() {
+        perAddress.purge();
+    }
+}

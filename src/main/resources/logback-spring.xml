@@ -6,6 +6,7 @@
         Falls back to 'ProdLogs' in the working directory if not set.
     -->
     <springProperty scope="context" name="LOG_PATH" source="app.log.path" defaultValue="ProdLogs"/>
+    <springProperty scope="context" name="APP_LEVEL" source="app.log.level" defaultValue="INFO"/>
 
     <property name="LOG_PATTERN"
               value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{40} - %msg%n"/>
@@ -35,8 +36,8 @@
         </encoder>
     </appender>
 
-    <!-- ── Application packages: DEBUG so service/controller traces show ─ -->
-    <logger name="com.hnp.privatechatbot" level="DEBUG" additivity="false">
+    <!-- ── Application packages: APP_LOG_LEVEL, INFO unless set ──────── -->
+    <logger name="com.hnp.privatechatbot" level="${APP_LEVEL}" additivity="false">
         <appender-ref ref="CONSOLE"/>
         <appender-ref ref="FILE"/>
     </logger>

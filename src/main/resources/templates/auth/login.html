@@ -135,6 +135,9 @@
             </button>
         </form>
 
+        <p th:if="${registrationOpen}" class="signin-intro" style="margin:1.2rem 0 0;text-align:center;">
+            حساب ندارید؟ <a th:href="@{/register}">درخواست دسترسی به چت‌بات</a>
+        </p>
         </section>
     </main>
 </div>

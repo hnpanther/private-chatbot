@@ -24,11 +24,22 @@ public class BrandModelAdvice {
     public void brand(Model model, HttpServletRequest request) {
         // The settings are in the database, which may be the reason for the error. The page has its own defaults.
         if (request.getDispatcherType() == DispatcherType.ERROR) return;
+        // Answers for scripts have no page, so they need no settings.
+        if (request.getRequestURI().startsWith(request.getContextPath() + "/api/")) return;
         AppSettingService.Brand brand = settings.brand();
         model.addAttribute("brandTitle", brand.title());
         model.addAttribute("brandSubtitle", brand.subtitle());
         model.addAttribute("brandLogo", brand.logo());
     }
+
+    /** Shows the menu entry for requests. The page checks the same setting again. */
+    @ModelAttribute("accessRequestsEnabled")
+    public boolean accessRequestsEnabled() {
+        return registrationEnabled;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${app.registration.enabled:false}")
+    private boolean registrationEnabled;
 
     /** An account that signs in only through Active Directory has no local password to change. */
     @ModelAttribute("canChangePassword")

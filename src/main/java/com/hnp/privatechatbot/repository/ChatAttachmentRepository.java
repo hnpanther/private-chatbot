@@ -114,6 +114,10 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
     @Query("select a.id from ChatAttachment a where a.createdAt < :cutoff order by a.createdAt asc")
     List<String> findIdsCreatedBefore(@Param("cutoff") java.time.LocalDateTime cutoff);
 
+    /** Uploads that were never sent with a message, older than the lifetime of a draft. */
+    @Query("select a.id from ChatAttachment a where a.session is null and a.createdAt < :cutoff order by a.createdAt asc")
+    List<String> findAbandonedDrafts(@Param("cutoff") java.time.LocalDateTime cutoff);
+
     /** Bytes still stored for every user, including drafts that were never sent. */
     @Query("select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a")
     long sumAllBytes();

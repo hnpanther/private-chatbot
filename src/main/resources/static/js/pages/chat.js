@@ -332,7 +332,7 @@ async function startStreamRequest(messageText, isRegenerate) {
 
     try {
         const turnHasFile = !isRegenerate && (window.PcbAttachments?.claimIds().length > 0);
-    const url = `/api/chat/stream${isRegenerate ? '?regenerate=true' : ''}`;
+        const url = `/api/chat/stream${isRegenerate ? '?regenerate=true' : ''}`;
         const res = await fetch(url, {
             method: 'POST',
             headers: {
@@ -374,8 +374,9 @@ async function startStreamRequest(messageText, isRegenerate) {
 
         document.getElementById('emptyConversationPlaceholder')?.remove();
         lastUserPromptText = messageText;
-        if (isRegenerate) previous?.remove();
-        previous?.querySelector('.regenerate-btn')?.remove();
+        // The server keeps the earlier reply until a new one exists, so the page does the same.
+        if (isRegenerate && previous) previous.hidden = true;
+        else previous?.querySelector('.regenerate-btn')?.remove();
         const reader = res.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
@@ -391,6 +392,7 @@ async function startStreamRequest(messageText, isRegenerate) {
                 buffer = buffer.substring(boundary + 2);
                 handleSseFrame(rawEvent, assistantUi, turnHasFile, (delta) => {
                     fullText += delta;
+                    if (delta && isRegenerate) previous?.remove();
                     scheduleMarkdownRender(true);
                 }, (errText) => {
                     fullText += `\n\n❌ **خطا:** ${errText}`;
@@ -415,13 +417,16 @@ async function startStreamRequest(messageText, isRegenerate) {
         setStreamingUiState(false);
         assistantUi.bubble.classList.remove('streaming');
         window.RichReply.render(assistantUi.bubble, fullText || 'پاسخی دریافت نشد.', assistantUi.blocks, false);
+        // No new reply arrived. Show the earlier one again, above the message about the failure.
+        const restored = isRegenerate && previous?.isConnected;
+        if (restored) previous.hidden = false;
 
         if (fullText && assistantUi.copyBtn) {
             assistantUi.copyBtn.style.display = '';
             assistantUi.copyBtn.setAttribute('data-raw-msg', fullText);
             assistantUi.copyBtn.addEventListener('click', () => window.PcbUI.copyMessageBubble(assistantUi.copyBtn));
         }
-        if (currentSessionId && canUseAdvTools) {
+        if (currentSessionId && canUseAdvTools && !restored) {
             assistantUi.regenBtn.style.display = '';
         }
         scrollToBottom(false);

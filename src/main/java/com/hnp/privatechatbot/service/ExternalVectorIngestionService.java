@@ -57,6 +57,22 @@ public class ExternalVectorIngestionService {
     @Autowired
     private org.springframework.context.ApplicationEventPublisher events;
 
+    @Autowired(required = false)
+    private com.hnp.privatechatbot.repository.DocumentJobRepository jobs;
+
+    @Autowired(required = false)
+    private ObjectProvider<org.springframework.ai.embedding.EmbeddingModel> embeddingModels;
+
+    /** Absent in unit tests without a database. */
+    @Autowired(required = false)
+    private org.springframework.transaction.support.TransactionTemplate transaction;
+
+    /** Limits of one request. Larger documents belong in the ordinary upload, which works in the background. */
+    static final int MAX_CHUNKS = 5_000;
+    static final int MAX_CHUNK_CHARS = 20_000;
+    private static final int MAX_PAGE_SIZE = 500;
+    private static final int EMBEDDING_BATCH = 32;
+
     private final KnowledgeDocumentRepository documentRepository;
     private final ChatBotRepository chatBotRepository;
     private final DocumentStorageService storageService;
@@ -91,9 +107,9 @@ public class ExternalVectorIngestionService {
 
     /**
      * Ingests an optional binary file + optional pre-chunked / pre-embedded payload and returns
-     * the assigned {@code documentId} for future tracking and deletion.
+     * the assigned {@code documentId} for future tracking and deletion. The file and the missing embeddings are
+     * finished before the database transaction starts, so no connection waits for a storage or model server.
      */
-    @Transactional
     public ExternalDocumentIngestResponse ingest(MultipartFile multipartFile,
                                                  ExternalDocumentIngestRequest request,
                                                  String actorPrincipal) throws IOException {
@@ -106,6 +122,10 @@ public class ExternalVectorIngestionService {
         if (!hasMultipartFile && !hasBase64File && !hasChunks) {
             throw new IllegalArgumentException(
                     "Either an uploaded 'file' (or 'fileBase64') or non-empty 'chunks' must be provided");
+        }
+
+        if (hasChunks) {
+            validateChunks(req.getChunks());
         }
 
         // Resolve target chatbots and scope
@@ -130,6 +150,76 @@ public class ExternalVectorIngestionService {
             storedFile = storageService.store(desiredName, new ByteArrayInputStream(decoded));
         }
 
+        DocumentStorageService.StoredFile file = storedFile;
+        try {
+            Map<Integer, List<Double>> embeddings = hasChunks ? embedMissing(req.getChunks()) : Map.of();
+            return transaction == null
+                    ? register(req, file, assignedBots, extraTags, globalScope, multipartFile, embeddings, actorPrincipal)
+                    : transaction.execute(status -> register(
+                            req, file, assignedBots, extraTags, globalScope, multipartFile, embeddings, actorPrincipal));
+        } catch (RuntimeException ex) {
+            if (file != null) {
+                storageService.deleteQuietly(file.storedRelativePath());
+            }
+            throw ex;
+        }
+    }
+
+    /** Refuses the complete request before anything is stored. */
+    private void validateChunks(List<ExternalDocumentIngestRequest.ChunkPayload> chunks) {
+        if (chunks.size() > MAX_CHUNKS) {
+            throw new IllegalArgumentException("At most " + MAX_CHUNKS + " chunks are accepted for one document");
+        }
+        for (int i = 0; i < chunks.size(); i++) {
+            var chunk = chunks.get(i);
+            if (chunk == null || chunk.getContent() == null || chunk.getContent().isBlank()) {
+                throw new IllegalArgumentException("Chunk at index " + i + " has empty 'content'");
+            }
+            if (chunk.getContent().length() > MAX_CHUNK_CHARS) {
+                throw new IllegalArgumentException("Chunk at index " + i + " is longer than " + MAX_CHUNK_CHARS + " characters");
+            }
+            if (chunk.getEmbedding() != null && !chunk.getEmbedding().isEmpty()) {
+                jdbcChunkStore.validateEmbedding(chunk.getEmbedding(), i);
+            }
+        }
+    }
+
+    /** Embeds the chunks that came without a vector. Empty when this server has no embedding model. */
+    private Map<Integer, List<Double>> embedMissing(List<ExternalDocumentIngestRequest.ChunkPayload> chunks) {
+        var model = embeddingModels == null ? null : embeddingModels.getIfAvailable();
+        if (model == null) {
+            return Map.of();
+        }
+        List<Integer> missing = new ArrayList<>();
+        for (int i = 0; i < chunks.size(); i++) {
+            if (chunks.get(i).getEmbedding() == null || chunks.get(i).getEmbedding().isEmpty()) missing.add(i);
+        }
+        Map<Integer, List<Double>> result = new HashMap<>();
+        for (int from = 0; from < missing.size(); from += EMBEDDING_BATCH) {
+            List<Integer> batch = missing.subList(from, Math.min(missing.size(), from + EMBEDDING_BATCH));
+            List<float[]> vectors = model.embed(batch.stream()
+                    .map(i -> PersianTextNormalizer.normalize(chunks.get(i).getContent())).toList());
+            if (vectors.size() != batch.size()) {
+                throw new IllegalStateException("Incomplete embedding batch");
+            }
+            for (int k = 0; k < batch.size(); k++) {
+                List<Double> values = new ArrayList<>(vectors.get(k).length);
+                for (float value : vectors.get(k)) values.add((double) value);
+                jdbcChunkStore.validateEmbedding(values, batch.get(k));
+                result.put(batch.get(k), values);
+            }
+        }
+        return result;
+    }
+
+    /** Writes the document row and its passages in one transaction. */
+    private ExternalDocumentIngestResponse register(ExternalDocumentIngestRequest req,
+                                                    DocumentStorageService.StoredFile storedFile,
+                                                    Set<ChatBot> assignedBots, Set<String> extraTags, boolean globalScope,
+                                                    MultipartFile multipartFile, Map<Integer, List<Double>> embeddings,
+                                                    String actorPrincipal) {
+        boolean hasMultipartFile = multipartFile != null && !multipartFile.isEmpty();
+        boolean hasChunks = req.getChunks() != null && !req.getChunks().isEmpty();
         String effectiveFilename;
         if (storedFile != null) {
             effectiveFilename = storedFile.originalFilename();
@@ -183,10 +273,6 @@ public class ExternalVectorIngestionService {
 
         for (int i = 0; i < req.getChunks().size(); i++) {
             ExternalDocumentIngestRequest.ChunkPayload chunk = req.getChunks().get(i);
-            if (chunk == null || chunk.getContent() == null || chunk.getContent().isBlank()) {
-                throw new IllegalArgumentException("Chunk at index " + i + " has empty 'content'");
-            }
-
             String normalizedText = PersianTextNormalizer.normalize(chunk.getContent());
             totalChars += normalizedText.length();
 
@@ -198,6 +284,7 @@ public class ExternalVectorIngestionService {
             Map<String, Object> meta = new LinkedHashMap<>();
             if (chunk.getMetadata() != null) {
                 meta.putAll(chunk.getMetadata());
+                meta.keySet().removeIf(key -> key == null || RESERVED_METADATA.contains(key.strip().toLowerCase(java.util.Locale.ROOT)));
             }
             meta.putAll(baseScopeMeta);
             meta.put("document_id", savedDoc.getId());
@@ -212,33 +299,25 @@ public class ExternalVectorIngestionService {
             }
 
             if (i < 8) cover.add(new Document(uuid, normalizedText, meta));
-            if (chunk.getEmbedding() != null && !chunk.getEmbedding().isEmpty()) {
-                jdbcChunkStore.validateEmbedding(chunk.getEmbedding(), i);
-                preEmbeddedRows.add(new PgVectorJdbcChunkStore.VectorRow(
-                        uuid, normalizedText, meta, chunk.getEmbedding()));
+            List<Double> vector = chunk.getEmbedding() != null && !chunk.getEmbedding().isEmpty()
+                    ? chunk.getEmbedding() : embeddings.get(i);
+            if (vector != null) {
+                preEmbeddedRows.add(new PgVectorJdbcChunkStore.VectorRow(uuid, normalizedText, meta, vector));
             } else {
                 unembeddedSpringDocs.add(new Document(uuid, normalizedText, meta));
             }
             chunkIds.add(uuid);
         }
 
-        try {
-            if (!preEmbeddedRows.isEmpty()) {
-                jdbcChunkStore.upsertPreEmbeddedRows(preEmbeddedRows);
+        if (!preEmbeddedRows.isEmpty()) {
+            jdbcChunkStore.upsertPreEmbeddedRows(preEmbeddedRows);
+        }
+        if (!unembeddedSpringDocs.isEmpty()) {
+            if (vectorStore == null) {
+                throw new IllegalStateException(
+                        "Server VectorStore is unavailable to embed chunks without pre-computed 'embedding' arrays");
             }
-            if (!unembeddedSpringDocs.isEmpty()) {
-                if (vectorStore == null) {
-                    throw new IllegalStateException(
-                            "Server VectorStore is unavailable to embed chunks without pre-computed 'embedding' arrays");
-                }
-                vectorStore.add(unembeddedSpringDocs);
-            }
-        } catch (RuntimeException ex) {
-            // Clean up stored disk file if vector insertion failed before transaction rollback
-            if (storedFile != null) {
-                storageService.deleteQuietly(storedFile.storedRelativePath());
-            }
-            throw ex;
+            vectorStore.add(unembeddedSpringDocs);
         }
 
         savedDoc.setStatus(KnowledgeDocument.Status.INDEXED);
@@ -260,10 +339,12 @@ public class ExternalVectorIngestionService {
         return toResponse(finalized, storedFile != null, extraTags, chunkIds);
     }
 
-    /** Lists all documents for external API inspection. */
+    /** Lists documents for external API inspection, newest first. */
     @Transactional(readOnly = true)
-    public List<ExternalDocumentIngestResponse> listDocuments() {
-        return documentRepository.findAllByOrderByCreatedAtDesc().stream()
+    public List<ExternalDocumentIngestResponse> listDocuments(int page, int size) {
+        return documentRepository.findAll(org.springframework.data.domain.PageRequest.of(Math.max(0, page),
+                        Math.clamp(size, 1, MAX_PAGE_SIZE), org.springframework.data.domain.Sort.by(
+                                org.springframework.data.domain.Sort.Direction.DESC, "createdAt", "id"))).stream()
                 .map(d -> toResponse(d, isPhysicalFile(d.getStoredPath()), Collections.emptySet(), parseChunkIds(d)))
                 .toList();
     }
@@ -282,27 +363,27 @@ public class ExternalVectorIngestionService {
      */
     @Transactional
     public int deleteDocumentById(Long documentId) {
+        if (jobs != null) {
+            try {
+                // The same order as a running index job, which would otherwise publish passages after the deletion.
+                jobs.lockDocument(documentId);
+            } catch (com.hnp.privatechatbot.repository.DocumentJobRepository.Revoked missing) {
+                throw new NoSuchElementException("Document not found with id=" + documentId);
+            }
+        }
         KnowledgeDocument doc = documentRepository.findById(documentId)
                 .orElseThrow(() -> new NoSuchElementException("Document not found with id=" + documentId));
 
         List<String> chunkIds = parseChunkIds(doc);
-        if (!chunkIds.isEmpty()) {
-            try {
-                jdbcChunkStore.deleteByIds(chunkIds);
-            } catch (Exception e) {
-                log.debug("JDBC vector_store delete skipped/failed for doc id={}: {}", documentId, e.getMessage());
-            }
-            if (vectorStore != null) {
-                try {
-                    vectorStore.delete(chunkIds);
-                } catch (Exception e) {
-                    log.debug("VectorStore.delete skipped/failed for doc id={}: {}", documentId, e.getMessage());
-                }
-            }
+        // A failure rolls everything back. Otherwise passages without a document would stay searchable.
+        if (!chunkIds.isEmpty() && vectorStore != null) {
+            vectorStore.delete(chunkIds);
+        } else {
+            jdbcChunkStore.deleteByIds(chunkIds);
         }
 
         if (isPhysicalFile(doc.getStoredPath())) {
-            storageService.deleteQuietly(doc.getStoredPath());
+            storageService.deleteAfterCommit(doc.getStoredPath());
         }
 
         documentRepository.delete(doc);
@@ -311,6 +392,11 @@ public class ExternalVectorIngestionService {
                 documentId, doc.getOriginalFilename(), chunkIds.size());
         return chunkIds.size();
     }
+
+    /** Keys that decide where a passage is used or what a citation shows. Only this application writes them. */
+    static final Set<String> RESERVED_METADATA = Set.of("document_scope", "assigned_chatbot_ids", "chatbot_id", "document_id",
+            "source", "chunk_index", "validity", "revision", "page", "page_end", "unit_label", "section_path",
+            "context_header", "sheet_header");
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 

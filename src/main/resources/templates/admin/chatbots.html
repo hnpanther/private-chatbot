@@ -85,6 +85,10 @@
                             </td>
                             <td>
                                 <span class="pcb-badge pcb-badge-success" th:text="${b.department.fullHierarchyName}"></span>
+                                <th:block th:if="${botDepartments != null and botDepartments[b.id] != null}">
+                                    <span th:each="d : ${departments}" th:if="${botDepartments[b.id].contains(d.id)}"
+                                          class="pcb-badge pcb-badge-neutral" title="کاربران این واحد هم دسترسی دارند" th:text="${d.fullHierarchyName}"></span>
+                                </th:block>
                             </td>
                             <td>
                                 <span th:if="${b.llmProvider == null or b.llmProvider.name() == 'GLOBAL'}"
@@ -167,6 +171,9 @@
                                             th:data-publicdailylimit="${b.publicDailyTokenLimit ?: ''}"
                                             th:data-publicmaxchars="${b.publicMaxMessageChars ?: ''}"
                                             th:data-active="${b.active}"
+                                            th:data-registration="${b.registrationOpen}"
+                                            th:data-further="${botDepartments == null or botDepartments[b.id] == null ? '' : #strings.listJoin(botDepartments[b.id], ',')}"
+                                            th:data-managers="${botManagers == null or botManagers[b.id] == null ? '' : #strings.listJoin(botManagers[b.id], ',')}"
                                             th:data-restricted="${restrictedSettingsBotIds != null and restrictedSettingsBotIds.contains(b.id)}"
                                             data-click="editBot">
                                         <i class="bi bi-pencil-square"></i>
@@ -400,6 +407,36 @@
                         <input type="hidden" name="_active" value="on">
                         <span style="font-size:0.85rem;">چت‌بات فعال و قابل استفاده برای کاربران واحد باشد</span>
                     </label>
+                </div>
+
+                <!-- Further departments, managers and requests for access (full administrator only) -->
+                <div th:if="${canEditChatBots}" id="botAccessGroup" style="margin-top:0.9rem;padding:0.9rem 0.95rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);">
+                    <div style="font-size:0.8rem;font-weight:700;color:var(--text-primary);margin-bottom:0.45rem;">
+                        <i class="bi bi-people" style="color:var(--brand);"></i>
+                        <span>دسترسی و مدیران این چت‌بات</span>
+                    </div>
+                    <input type="hidden" name="withAccess" value="true">
+                    <div class="pcb-field">
+                        <span class="pcb-label">واحدهای سازمانی دیگری که کاربرانشان به این چت‌بات دسترسی دارند</span>
+                        <div class="chatbot-check-grid">
+                            <label th:each="d : ${departments}" class="chatbot-check-card">
+                                <input type="checkbox" name="furtherDepartmentIds" th:value="${d.id}" class="bot-further-check">
+                                <span th:text="${d.fullHierarchyName}"></span>
+                            </label>
+                        </div>
+                        <span class="pcb-hint">کاربران واحدهای بالادستِ هر واحد انتخاب‌شده هم دسترسی می‌گیرند. مدیریت چت‌بات با مدیر «واحد سازمانی» اصلی می‌ماند.</span>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="botManagers">مدیران چت‌بات (نام کاربری یا شماره همراه، هر خط یک نفر)</label>
+                        <textarea class="pcb-input" dir="ltr" rows="3" name="managerNames" id="botManagers"></textarea>
+                        <span class="pcb-hint">مدیر چت‌بات درخواست‌های دسترسی، اعضا و اسناد همین چت‌بات را مدیریت می‌کند. تنظیمات مدل و گفتگوهای کاربران را نمی‌بیند.</span>
+                    </div>
+                    <label class="pcb-switch-row" for="botRegistrationOpen">
+                        <input type="checkbox" name="registrationOpen" value="true" id="botRegistrationOpen">
+                        <input type="hidden" name="_registrationOpen" value="on">
+                        <span style="font-size:0.84rem;">افراد بتوانند برای این چت‌بات درخواست دسترسی بفرستند</span>
+                    </label>
+                    <span th:unless="${registrationEnabled}" class="pcb-hint">ثبت‌نام در این سامانه خاموش است. برای روشن‌کردن آن <code dir="ltr">REGISTRATION_ENABLED=true</code> لازم است.</span>
                 </div>
 
                 <!-- Isolated Public Access Configuration (ROLE_ADMIN only, and only when app.public-chat.enabled=true) -->

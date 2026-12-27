@@ -66,7 +66,8 @@ public class PublicChatController {
         } catch (PublicChatService.PublicChatException ex) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, ex.getMessage());
         }
-        HttpSession session = request.getSession(true);
+        // Opening the page creates no session. The first accepted message does.
+        HttpSession session = request.getSession(false);
         AppSettingService.PublicChatSettings settings = appSettingService.getPublicChatSettings();
         int maxMessageChars = (bot.getPublicMaxMessageChars() != null && bot.getPublicMaxMessageChars() >= 100)
                 ? Math.min(bot.getPublicMaxMessageChars(), 20_000)
@@ -75,7 +76,7 @@ public class PublicChatController {
         model.addAttribute("bot", bot);
         model.addAttribute("slug", bot.getPublicSlug());
         model.addAttribute("maxMessageChars", maxMessageChars);
-        model.addAttribute("usage", publicChatService.currentSessionUsage(bot, session.getId()));
+        model.addAttribute("usage", publicChatService.currentSessionUsage(bot, session == null ? null : session.getId()));
         return "public/chat";
     }
 
@@ -86,10 +87,9 @@ public class PublicChatController {
                                                                  @RequestBody(required = false) Map<String, String> body,
                                                                  HttpServletRequest request) {
         String message = body != null ? body.get("message") : null;
-        HttpSession session = request.getSession(true);
         try {
             PublicChatService.SyncReply reply = publicChatService.sendSync(
-                    slug, session.getId(), request.getRemoteAddr(), message);
+                    slug, () -> request.getSession(true).getId(), request.getRemoteAddr(), message);
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("success", true);
             resp.put("answer", reply.answer());
@@ -113,10 +113,9 @@ public class PublicChatController {
                                                  @RequestBody(required = false) Map<String, String> body,
                                                  HttpServletRequest request) {
         String message = body != null ? body.get("message") : null;
-        HttpSession session = request.getSession(true);
         PublicChatService.PreparedPublicTurn turn;
         try {
-            turn = publicChatService.prepareTurn(slug, session.getId(), request.getRemoteAddr(), message);
+            turn = publicChatService.prepareTurn(slug, () -> request.getSession(true).getId(), request.getRemoteAddr(), message);
         } catch (PublicChatService.PublicChatException ex) {
             return ResponseEntity.status(ex.status())
                     .contentType(MediaType.APPLICATION_JSON)

@@ -69,6 +69,9 @@ import java.util.concurrent.Executors;
 public class ChatApiController {
 
     private static final int TOKEN_PREFETCH = 8;
+    /** Text for unexpected failures. The cause can name internal addresses, so only the log contains it. */
+    private static final String FAILED = "پاسخ‌گویی با خطا روبه‌رو شد. کمی بعد دوباره تلاش کنید.";
+
     private final ChatCapacity capacity;
     private final ChatService chatService;
     private final UserService userService;
@@ -158,7 +161,7 @@ public class ChatApiController {
         } catch (Exception e) {
             log.error("Error processing chat message: user={}, chatbotId={}, error={}",
                     principal.getUsername(), request.getChatbotId(), e.getMessage(), e);
-            return ResponseEntity.internalServerError().body(ChatResponse.error(e.getMessage()));
+            return ResponseEntity.internalServerError().body(ChatResponse.error(FAILED));
         }
     }
 
@@ -290,6 +293,7 @@ public class ChatApiController {
                     (part, total) -> !left.get() && sendSseEvent(emitter, "status", Map.of("part", part, "total", total)));
         } catch (WholeDocumentReader.Cancelled ex) {
             log.debug("Client left while a document was read: sessionId={}", turn.sessionId());
+            chatService.recordUnansweredReading(turn, user, ex.readChars());
             return;
         } catch (IllegalArgumentException ex) {
             sendSseEvent(emitter, "error", Map.of("errorMessage", ex.getMessage()));
@@ -366,8 +370,10 @@ public class ChatApiController {
         var blocks = parser.finish();
         ChatMessage saved = null;
         if (!answer.isEmpty()) {
-            saved = chatService.finalizeStreamingTurn(turn.sessionId(), user, answer.toString(), citations,
+            saved = chatService.finalizeStreamingTurn(turn, user, answer.toString(), citations,
                     ChatService.estimatePromptTokens(turn.history(), modelMessage, rag), blocks);
+        } else if (rag != null) {
+            chatService.recordUnansweredReading(turn, user, rag.readChars());
         }
         if (!connected) {
             return;
@@ -411,7 +417,7 @@ public class ChatApiController {
         } catch (Exception e) {
             log.error("Error creating session: user={}, chatbotId={}, error={}",
                     principal.getUsername(), chatbotId, e.getMessage(), e);
-            return ResponseEntity.internalServerError().body(ChatResponse.error(e.getMessage()));
+            return ResponseEntity.internalServerError().body(ChatResponse.error(FAILED));
         }
     }
 
@@ -632,6 +638,13 @@ public class ChatApiController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .contentType(new MediaType("text", "markdown", StandardCharsets.UTF_8))
                 .body(markdown.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A refused tool answers 403 in every route of this controller. */
+    @ExceptionHandler(SecurityException.class)
+    ResponseEntity<Map<String, Object>> denied(SecurityException e) {
+        return ResponseEntity.status(403).contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("success", false, "errorMessage", String.valueOf(e.getMessage())));
     }
 
     /** Deletes a chat session and all its messages. */

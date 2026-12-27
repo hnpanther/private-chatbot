@@ -5,38 +5,79 @@
 
 ---
 
+## Review of 2026-12-27
+
+Every finding was compared with the code. The table shows the corrected severity and the result. The sections from 1 on keep the original audit text, so their severity, line numbers and proposed fixes describe commit `7361265`.
+
 ## Summary Table
 
 | ID | Category | Severity | Title | Status |
 |---|---|---|---|---|
-| `SEC-01` | Security / SSRF | **CRITICAL** | Unvalidated `ChatBot.llmBaseUrl` SSRF & global `AI_API_KEY` exfiltration | Open |
-| `SEC-02` | Security / Data Isolation | **CRITICAL** | External RAG API metadata injection + missing fail-closed `application.properties` kill switch | Open |
-| `SEC-03` | Security / DoS | **CRITICAL** | Unauthenticated OOM & O(N^2) CPU DoS in `PublicChatService.anonymousSessions` and `LoginAttempts.states` | Open |
-| `DUR-01` | Data Loss | **CRITICAL** | Irreversible file deletion inside `@Transactional` before DB commit (exacerbated by swallowed PG SQL errors) | Open |
-| `PERF-01` | Performance / DB | **CRITICAL** | Missing secondary indexes on core relational tables (`chat_messages`, `chat_sessions`, `knowledge_documents`, `chatbots`, `chat_attachments`, `otp_challenges`) | Open |
-| `SEC-04` | Security / RBAC | **HIGH** | Vertical privilege escalation to `ROLE_ADMIN` for non-admin holders of `PERM_ADMIN_MANAGE_USERS` | Open |
-| `SEC-05` | Security / RBAC | **HIGH** | Department admins can downgrade and delete organization-wide `GLOBAL` knowledge documents | Open |
-| `SEC-06` | Data Leakage | **HIGH** | Hidden-source leakage in public chatbots when `publicShowSources=false` | Open |
-| `SEC-07` | Security / Auth | **HIGH** | Fail-open OTP second-step bypass on transient user lookup exception | Open |
-| `DUR-02` | Data Loss | **HIGH** | Permanent loss of prior reply on failed `regenerate=true` & unrecorded multi-call LLM token usage | Open |
-| `DUR-03` | Concurrency / Integrity | **HIGH** | TOCTOU races bypassing token quotas, public budgets, attachment caps, and OTP attempt limits | Open |
-| `PERF-02` | Performance / DB | **HIGH** | HikariCP connection pool exhaustion during 50 MB file/S3 streaming and 300s remote embeddings | Open |
-| `PERF-03` | Performance / Queries | **HIGH** | Uncached per-request DB queries (`BrandModelAdvice` on REST, 27 `app_settings` queries per public turn, duplicate EAGER user graph load) | Open |
-| `PERF-04` | Production Config | **HIGH** | Non-production defaults (`spring.thymeleaf.cache=false`, `spring.profiles.active=local`, hardcoded `DEBUG` logback, single-thread scheduler) | Open |
-| `PERF-05` | Performance / I/O | **HIGH** | Unindexed regex full-table scan in `RagTextRepository.EXACT` & 45s Tomcat thread blocking on single-thread `TikaWorkQueue` | Open |
-| `VAL-01` | Input Validation | **HIGH** | Unbounded payload sizes on authenticated chat (`ChatRequest`) and external ingestion API (`fileBase64`, chunk counts/sizes) | Open |
-| `VAL-02` | Input Validation | **HIGH** | Missing `@Valid`, direct JPA entity binding (mass assignment), weak edit passwords, and negative quota coercion to unlimited | Open |
-| `INT-01` | Data Integrity / JPA | **HIGH** | Lombok `@Data` on 16 JPA entities, pervasive `FetchType.EAGER`, contradictory cascades, and `RecordUsage` gaps | Open |
-| `ARCH-01` | Architecture | **HIGH** | Oversized God classes (`LlmService`, `KnowledgeDocumentService`, `ChatAttachmentService`, `ChatService`) | Open |
-| `ARCH-02` | Architecture / Scale | **HIGH** | Multi-instance / horizontal scaling blockers (JVM-local caches, sessions, lockouts, rate limits, local-only `logo.png`/`otp.key`) | Open |
-| `SEC-08` | Security / RBAC | **MEDIUM** | Deactivated chatbots usable via API & missing server-side checks for `CHAT_USE` and `CHAT_ADVANCED_TOOLS` | Open |
-| `SEC-09` | Security / Secrets | **MEDIUM** | Hardcoded default `app.llm.key-encryption-key` in `application.properties` & permissive `otp.key` file mode | Open |
-| `SEC-10` | Security / SSRF & Proxy | **MEDIUM** | `OtpWebhookClient` DNS rebinding/fail-open checks, `ApiKeyAuthenticationFilter` global scope, and intranet `X-Forwarded-For` trust | Open |
-| `VAL-03` | Input Validation | **MEDIUM** | `PgVectorJdbcChunkStore` float32 overflow & zero-vector cosine `NaN`, username case race, `ChatFileInspector` ZIP/PDF gaps | Open |
-| `INT-02` | Data Integrity / Time | **MEDIUM** | Configured `Asia/Tehran` `Clock` bean ignored in ~60 call sites & orphaned draft/external files | Open |
-| `PERF-06` | Performance / Leaks | **MEDIUM** | Unclosed OkHttp / JDK `HttpClient` on `LlmService.evictCache()`, N+1 listings, `json` vs `jsonb` metadata, poison-pill job retry | Open |
-| `ARCH-03` | Architecture / Ops | **MEDIUM** | Duplicated logic, 15 ad-hoc `ObjectMapper`s, missing Actuator health/metrics, and raw `500` exception messages / `GET` retry endpoint | Open |
-| `SEC-11` | Data Leakage | **LOW** | Cover title leak edge case in `WholeDocumentReader` intermediate notes when `CHAT_VIEW_CITATIONS` is absent | Open |
+| `SEC-01` | Security / SSRF | **HIGH** | Unvalidated `ChatBot.llmBaseUrl` SSRF & global `AI_API_KEY` exfiltration | Fixed |
+| `SEC-02` | Security / Data Isolation | **HIGH** | External RAG API metadata injection + missing fail-closed `application.properties` kill switch | Fixed |
+| `SEC-03` | Security / DoS | **HIGH** | Unauthenticated OOM & O(N^2) CPU DoS in `PublicChatService.anonymousSessions` and `LoginAttempts.states` | Fixed |
+| `DUR-01` | Data Loss | **HIGH** | Irreversible file deletion inside `@Transactional` before DB commit (exacerbated by swallowed PG SQL errors) | Fixed |
+| `PERF-01` | Performance / DB | **MEDIUM** | Missing secondary indexes on core relational tables (`chat_messages`, `chat_sessions`, `knowledge_documents`, `chatbots`, `chat_attachments`, `otp_challenges`) | Fixed |
+| `SEC-04` | Security / RBAC | **HIGH** | Vertical privilege escalation to `ROLE_ADMIN` for non-admin holders of `PERM_ADMIN_MANAGE_USERS` | Fixed |
+| `SEC-05` | Security / RBAC | **HIGH** | Department admins can downgrade and delete organization-wide `GLOBAL` knowledge documents | Fixed |
+| `SEC-06` | Data Leakage | **MEDIUM** | Hidden-source leakage in public chatbots when `publicShowSources=false` | Fixed |
+| `SEC-07` | Security / Auth | **MEDIUM** | Fail-open OTP second-step bypass on transient user lookup exception | Fixed |
+| `DUR-02` | Data Loss | **HIGH** | Permanent loss of prior reply on failed `regenerate=true` & unrecorded multi-call LLM token usage | Fixed |
+| `DUR-03` | Concurrency / Integrity | **MEDIUM** | TOCTOU races bypassing token quotas, public budgets, attachment caps, and OTP attempt limits | Partly fixed |
+| `PERF-02` | Performance / DB | **MEDIUM** | HikariCP connection pool exhaustion during 50 MB file/S3 streaming and 300s remote embeddings | Fixed |
+| `PERF-03` | Performance / Queries | **LOW** | Uncached per-request DB queries (`BrandModelAdvice` on REST, 27 `app_settings` queries per public turn, duplicate EAGER user graph load) | Fixed in part |
+| `PERF-04` | Production Config | **MEDIUM** | Non-production defaults (`spring.thymeleaf.cache=false`, `spring.profiles.active=local`, hardcoded `DEBUG` logback, single-thread scheduler) | Fixed |
+| `PERF-05` | Performance / I/O | **HIGH** | Unindexed regex full-table scan in `RagTextRepository.EXACT` & 45s Tomcat thread blocking on single-thread `TikaWorkQueue` | Search fixed |
+| `VAL-01` | Input Validation | **MEDIUM** | Unbounded payload sizes on authenticated chat (`ChatRequest`) and external ingestion API (`fileBase64`, chunk counts/sizes) | Fixed |
+| `VAL-02` | Input Validation | **MEDIUM** | Missing `@Valid`, direct JPA entity binding (mass assignment), weak edit passwords, and negative quota coercion to unlimited | Fixed |
+| `INT-01` | Data Integrity / JPA | **MEDIUM** | Lombok `@Data` on 16 JPA entities, pervasive `FetchType.EAGER`, contradictory cascades, and `RecordUsage` gaps | Fixed in part |
+| `ARCH-01` | Architecture | **LOW** | Oversized God classes (`LlmService`, `KnowledgeDocumentService`, `ChatAttachmentService`, `ChatService`) | Open |
+| `ARCH-02` | Architecture / Scale | **LOW** | Multi-instance / horizontal scaling blockers (JVM-local caches, sessions, lockouts, rate limits, local-only `logo.png`/`otp.key`) | Open, documented |
+| `SEC-08` | Security / RBAC | **MEDIUM** | Deactivated chatbots usable via API & missing server-side checks for `CHAT_USE` and `CHAT_ADVANCED_TOOLS` | Fixed |
+| `SEC-09` | Security / Secrets | **MEDIUM** | Hardcoded default `app.llm.key-encryption-key` in `application.properties` & permissive `otp.key` file mode | Fixed in part |
+| `SEC-10` | Security / SSRF & Proxy | **LOW** | `OtpWebhookClient` DNS rebinding/fail-open checks, `ApiKeyAuthenticationFilter` global scope, and intranet `X-Forwarded-For` trust | Fixed |
+| `VAL-03` | Input Validation | **LOW** | `PgVectorJdbcChunkStore` float32 overflow & zero-vector cosine `NaN`, username case race, `ChatFileInspector` ZIP/PDF gaps | Fixed |
+| `INT-02` | Data Integrity / Time | **LOW** | Configured `Asia/Tehran` `Clock` bean ignored in ~60 call sites & orphaned draft/external files | Fixed |
+| `PERF-06` | Performance / Leaks | **MEDIUM** | Unclosed OkHttp / JDK `HttpClient` on `LlmService.evictCache()`, N+1 listings, `json` vs `jsonb` metadata, poison-pill job retry | Fixed in part |
+| `ARCH-03` | Architecture / Ops | **LOW** | Duplicated logic, 15 ad-hoc `ObjectMapper`s, missing Actuator health/metrics, and raw `500` exception messages / `GET` retry endpoint | Partly open |
+| `SEC-11` | Data Leakage | **LOW** | Cover title leak edge case in `WholeDocumentReader` intermediate notes when `CHAT_VIEW_CITATIONS` is absent | Fixed |
+
+---
+
+## Results
+
+| ID | Result |
+|---|---|
+| `SEC-01` | `OutboundAddress` checks scheme, credentials and special addresses. The global key goes only to the global address. Optional `LLM_ALLOWED_HOSTS`. Only full administrators can set the address, so not critical |
+| `SEC-02` | `EXTERNAL_RAG_API_ENABLED=false` by default, reserved metadata keys removed. Needed a valid API key |
+| `SEC-03` | Fixed maximum of sessions, addresses and sign-in records. The limit is checked before a session is created |
+| `DUR-01` | Files are deleted after the commit. A crash between the two leaves an unused file on the disk, never a record without its file |
+| `PERF-01` | Migration V12. V11 was already used |
+| `SEC-04` | Checks with the acting user in `UserService`. Groups only for full administrators |
+| `SEC-05` | Documents open to every chatbot are changed only by full administrators |
+| `SEC-06` | `withoutSources()` also for public chatbots |
+| `SEC-07` | The sign-in is refused when the account cannot be read |
+| `DUR-02` | The earlier reply stays until the new one is stored, also on the page. All model calls of a turn are counted |
+| `DUR-03` | OTP attempts and attachment limits are atomic. Quotas are still checked before an answer, so parallel answers can exceed them slightly. `LLM_MAX_CONCURRENT_PER_USER` bounds this |
+| `PERF-02` | External ingestion and private uploads store files and call the embedding server without a transaction |
+| `PERF-03` | API calls skip the brand query. Settings are still read by their unique key, which is fast and applies a change at once. The account is still read for each request on purpose, because a disabled account must lose access at once |
+| `PERF-04` | Template cache, log level, scheduler threads and connection timeout. The `local` profile only loads an optional file that is not in the JAR, so it stays |
+| `PERF-05` | Measured: 25 s for 30,000 passages, and keyword search was dropped after 5 s. V14 stores the search text and numbers, which takes milliseconds. A scope filter alone would not have helped. The wait of up to 45 s for a chat file and the single Tika worker remain |
+| `VAL-01` | Limits for messages, attachments, passages and Base64 files |
+| `VAL-02` | Validated forms, allowed fields only, password rules on edit, negative limits refused |
+| `INT-01` | Relations excluded from `equals` and `toString`, cascade removed, `RecordUsage` completed. Eager loading stays: a change to lazy loading touches every page and showed no measured problem |
+| `ARCH-01` | Large classes are a maintenance cost, not a production risk. See ROADMAP 18.12 |
+| `ARCH-02` | Applies only to several instances. `deploy/README.md` states that one instance is supported |
+| `SEC-08` | Active chatbot and `CHAT_USE` are checked for every message |
+| `SEC-09` | The built-in value stays by decision of the owner, with a warning in the log and a step in the guide. `otp.key` is readable only by the service account |
+| `SEC-10` | The webhook uses the same address rules, and this server itself only when it is listed as allowed. The name is not pinned between check and call, because only a full administrator sets it. The key filter follows the switch of the API, and the proxy setting is documented |
+| `VAL-03` | Vectors with infinite values or only zeros are refused, real ZIP sizes and PDF encryption are checked |
+| `INT-02` | The process runs in `APP_TIME_ZONE`. Abandoned drafts are removed after 24 hours. There is no scan for unused files in the storage |
+| `PERF-06` | Clients are rebuilt only after a change, list queries reduced, and a file that crashes the process three times is stopped. `json` stays: filters use indexed expressions and a conversion rewrites the table without a measured gain |
+| `ARCH-03` | No exception text in answers. The `GET` retry link stays, because reports in saved answers link to it and it is checked for the owner. Health and metrics are open |
+| `SEC-11` | The notes of long documents are prepared without titles |
+
+Default passwords and published ports stay as they are by decision of the owner. The steps are in [`deploy/README.md`](deploy/README.md#4-default-passwords-and-open-ports).
 
 ---
 
@@ -332,21 +373,6 @@
 
 ---
 
-## 6. Phased Remediation Roadmap
+## 6. Remaining work
 
-### Phase 1 — Immediate Production Go-Live Blockers
-- [ ] **`SEC-01`**: Validate `ChatBot.llmBaseUrl` (SSRF protection) and remove `globalApiKey` fallback on custom URLs.
-- [ ] **`SEC-02`**: Add fail-closed `app.external-rag.enabled=${EXTERNAL_RAG_API_ENABLED:false}` switch + strip all reserved metadata keys in `ExternalVectorIngestionService`.
-- [ ] **`SEC-03`**: Move IP rate limiting ahead of session creation in `PublicChatService` and enforce hard bounded caps on `anonymousSessions` and `LoginAttempts`.
-- [ ] **`SEC-04` / `SEC-05` / `SEC-06` / `SEC-07`**: Close `PERM_ADMIN_MANAGE_USERS` escalation, protect `GLOBAL` docs from `ROLE_DEPT_ADMIN`, apply `rag.withoutSources()` in `PublicChatService`, and make `OtpAwareAuthenticationSuccessHandler` fail closed.
-- [ ] **`DUR-01` / `DUR-02`**: Move all physical file deletions to `afterCommit()` and keep prior assistant reply intact until streaming `regenerate` succeeds.
-- [ ] **`PERF-01` / `PERF-04`**: Add Flyway `V11` secondary indexes; enable Thymeleaf caching, remove `spring.profiles.active=local` default, configure scheduler pool & async/configurable logging.
-
-### Phase 2 — Short-Term Stability, Validation & Scale
-- [ ] **`PERF-02` / `PERF-03` / `PERF-05`**: Remove file/S3/embedding I/O from `@Transactional`; cache `AppSettingService`; scope `BrandModelAdvice` to MVC controllers; eliminate duplicate `User` loads; decouple private attachment extraction from slow OCR queue and push scope filters into `RagTextRepository`.
-- [ ] **`DUR-03` / `SEC-08` / `SEC-09` / `SEC-10`**: Add pessimistic locking on `OtpAuthService.verify()`, enforce `chatBot.isActive()` / `CHAT_USE` / `CHAT_ADVANCED_TOOLS`, remove hardcoded model-key secret default, scope `ApiKeyAuthenticationFilter` to `/api/v1/external/**`, and harden `OtpWebhookClient`.
-- [ ] **`VAL-01` / `VAL-02` / `VAL-03` / `INT-01` / `INT-02`**: Add `@Valid` DTOs and message/payload limits, replace `@Data` on JPA entities + switch to `LAZY`, harden `PgVectorJdbcChunkStore` and `ChatFileInspector`, inject `Clock` consistently, and schedule draft attachment cleanup.
-
-### Phase 3 — Mid-Term Architecture, Observability & High Availability
-- [ ] **`PERF-06` / `ARCH-01` / `ARCH-03`**: Close evicted LLM HTTP clients, convert `vector_store.metadata` to `jsonb` + GIN index, fix poison-pill job retry bound, decompose `LlmService` & `KnowledgeDocumentService`, inject shared `ObjectMapper`, and add internal Actuator health/metrics.
-- [ ] **`ARCH-02`**: Externalize sessions, lockouts, rate limits, brand logo, and cache invalidation for multi-replica HA deployments.
+The open points are listed in [ROADMAP.md](ROADMAP.md), section 18.12.

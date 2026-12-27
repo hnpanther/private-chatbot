@@ -164,7 +164,20 @@ class FeedbackControllerTest {
     @Test
     void ratingSurvivesRegenerationButNotConversationDeletion() throws Exception {
         rate(owner, reply.getId(), "{\"helpful\":false}", 200);
-        chatService.prepareStreamingTurn(owner, bot.getId(), session.getId(), "سپرده چقدر است؟", true);
+        owner.setRoles(new HashSet<>(Set.of(roles.findByName("ROLE_DEPT_ADMIN").orElseThrow())));
+        users.save(owner);
+        var turn = chatService.prepareStreamingTurn(owner, bot.getId(), session.getId(), "سپرده چقدر است؟", true);
+        // The earlier reply stays until a new one exists, and it is not part of the history sent to the model.
+        assertThat(messages.existsById(reply.getId())).isTrue();
+        assertThat(turn.history()).noneMatch(m -> reply.getId().equals(m.getId()));
+        assertThat(turn.replacedMessageId()).isEqualTo(reply.getId());
+        int before = messages.findById(reply.getId()).orElseThrow().getInputTokens() == null ? 0
+                : messages.findById(reply.getId()).orElseThrow().getInputTokens();
+        chatService.recordUnansweredReading(turn, owner, 300);
+        assertThat(messages.findById(reply.getId()).orElseThrow().getInputTokens()).isEqualTo(before + 100);
+        long used = messages.sumUserConsumedTokensSince(owner, java.time.LocalDateTime.now().minusHours(1));
+        chatService.finalizeStreamingTurn(turn, owner, "پاسخ تازه", List.of(), 10, List.of());
+        assertThat(messages.sumUserConsumedTokensSince(owner, java.time.LocalDateTime.now().minusHours(1))).isGreaterThan(used);
 
         assertThat(messages.existsById(reply.getId())).isFalse();
         MessageFeedback row = feedback.findAll().getFirst();

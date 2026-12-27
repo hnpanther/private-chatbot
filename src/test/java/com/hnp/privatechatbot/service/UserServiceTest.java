@@ -181,13 +181,13 @@ class UserServiceTest {
     @Test
     void updateUser_withNewPassword_encodesAndSaves() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(existingUser));
-        when(passwordEncoder.encode("newpass")).thenReturn("$2a$new");
+        when(passwordEncoder.encode("newpass1")).thenReturn("$2a$new");
         when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        UserCreateRequest req = buildUpdateRequest("Alice Updated", "newpass");
+        UserCreateRequest req = buildUpdateRequest("Alice Updated", "newpass1");
         userService.updateUser(1L, req);
 
-        verify(passwordEncoder).encode("newpass");
+        verify(passwordEncoder).encode("newpass1");
         verify(userRepository).save(argThat(u -> "$2a$new".equals(u.getPassword())));
     }
 

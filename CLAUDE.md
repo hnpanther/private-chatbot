@@ -66,6 +66,22 @@ Authentication mirrors the `file-management` enterprise security architecture:
 - **CSRF:** Enforced on all browser forms and all authenticated `/api/chat/**` routes. Only `/api/v1/external/**` (API-key authenticated) and `/api/public/chat/**` (unauthenticated public bots) are exempt in `SecurityConfig`.
 - **Headers & Cookies:** `SecurityConfig` sets `Content-Security-Policy`, `Permissions-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `X-Frame-Options: DENY`. `application.properties` enforces `HttpOnly`, `SameSite=Lax`, cookie-only session tracking, configurable `SESSION_COOKIE_SECURE`, and suppresses error stack traces/messages.
 
+### Access to a Chatbot (Flyway V13)
+`ChatbotAccessService` is the only place that decides who may use, manage or review a chatbot. Access comes from the department tree, from `chatbot_departments` (use only, never management) or from `chatbot_members`. `chatbot_managers` gives `BOT_MANAGER` and RAG rights for that chatbot, projected by `ChatbotDelegationService`, without a permission of its own.
+- `allowedDocuments(user, bot)` returns `null` for unlimited access, or the document ids of the permitted categories. Pass it to every retrieval path: `LlmService.retrieveRag`, `ScopedVectorSearch.search` and `CatalogRetrieval.Scope`. An empty set means no document. A new query that feeds an answer must apply it.
+- A document without a category, and a passage without `document_id`, is never shown to a limited member.
+- `AccessRequestService` answers identically for repeated and new numbers. `app.registration.enabled` is checked in every method, and the public form also needs mobile sign-in by OTP. Approval creates the account with `OtpMode.ONLY` or uses the existing account without changing it.
+- `ChatbotAccessRepository` uses JDBC. `RecordUsage` checks its tables.
+
+### Security Rules From the Review of 2026-12-27
+- `OutboundAddress` validates the address of every chatbot model server and webhook. The global key is sent only to the global address.
+- `UserService` methods for account changes take the acting user. Only a full administrator changes administrators, groups and accounts with more rights than the actor.
+- Files are deleted with `AfterCommit`, never inside the transaction.
+- `ExternalVectorIngestionService.RESERVED_METADATA` lists the keys an API client cannot set. Add every new metadata key that decides access.
+- A document open to every chatbot is changed only by a full administrator.
+- `regenerate` keeps the earlier reply until a new one is stored.
+- Entity relations are excluded from `toString` and `equals`. `ChatBot` and `Department` forms bind only the fields allowed by `AdminController.bindOnlyOwnFields`.
+
 ### Account Changes During a Session
 Every request reads the account again (`CurrentAccessFilter`). A disabled or deleted account, a new password and a changed sign-in method end the session with the next request, and changed groups apply without a new sign-in. An answer that is already being written is still finished. Keep the ASYNC branch of the filter: a stream is authorized again when it ends, and must see the permissions of its start.
 
@@ -163,7 +179,7 @@ CatalogQuery routes Persian inventory, count, number, comparison and document-sp
 **Document types (Flyway V6):** `document_types` holds the types an administrator manages, and `document_type_links` allows several per document. `document_metadata.document_type` stays the main type, which groups the files of one logical document. `CatalogExtractor.TYPES` lists only the types that extraction recognizes, so read names from `DocumentTypeService`. `CatalogQuery` recognizes added types by name, and a miss continues with ordinary retrieval.
 
 ### RAG Query Enrichment
-Independent requests search only the current question. For follow-up cues, include up to three earlier user messages, stopping at the latest independent question. Visualizations of supplied sample data skip retrieval unless a source is requested. Apply `RAG_SIMILARITY_THRESHOLD` (default 0.60) only to semantic candidates. Interleave authorized PostgreSQL full-text and semantic matches by rank and deduplicate by chunk ID. Identifier lookups in the current turn use exact matching only. Keep the text expression in `RagTextRepository` aligned with the GIN index created by Flyway V4.
+Independent requests search only the current question. For follow-up cues, include up to three earlier user messages, stopping at the latest independent question. Visualizations of supplied sample data skip retrieval unless a source is requested. Apply `RAG_SIMILARITY_THRESHOLD` (default 0.60) only to semantic candidates. Interleave authorized PostgreSQL full-text and semantic matches by rank and deduplicate by chunk ID. Identifier lookups in the current turn use exact matching only. `vector_store.search_text` and `numbers` are generated columns (Flyway V14). Never fold the content inside a query again: it costs about 1 ms per passage and exceeded the 5 s limit. A changed folding rule needs a migration and the same change in `RagLookup.fold`.
 
 Store retrieval methods with each citation. Only `ROLE_ADMIN` may receive method metadata. Use `ChatService.visibleCitations` when returning chat citations and enforce the administrator role separately on audit pages.
 
@@ -292,6 +308,17 @@ src/test/java/com/hnp/privatechatbot/
 | `DB_USERNAME`          | `postgres`                                       | DB username |
 | `DB_PASSWORD`          | `postgres`                                       | DB password |
 | `DB_POOL_SIZE` | `24` | Database connections per instance. Keep it above the limit of simultaneous model requests (16) |
+| `DB_CONNECTION_TIMEOUT_MS` | `10000` | Longest wait for a free database connection |
+| `LLM_MAX_CONCURRENT_PER_USER` | `4` | Answers that one account may run at the same time |
+| `LLM_ALLOWED_HOSTS` | *(empty)* | Hosts that a chatbot may use as its own model server, separated by commas. Empty allows every host |
+| `EXTERNAL_RAG_API_ENABLED` | `false` | Opens `/api/v1/external`. When `false` it answers 404 and no API key can be created |
+| `REGISTRATION_ENABLED` | `false` | Opens `/register` and `/account/access`. When `false` both answer 404 |
+| `REGISTRATION_REQUESTS_PER_HOUR` | `10` | Access requests from one IP address in an hour |
+| `REGISTRATION_MAX_PENDING` | `500` | No new access request is accepted while this many wait |
+| `APP_TIME_ZONE` | `Asia/Tehran` | Zone of all stored and displayed times. Set it as an environment variable |
+| `APP_LOG_LEVEL` | `INFO` | Log level of the application packages |
+| `THYMELEAF_CACHE` | `true` | `false` reloads templates on every request, for development |
+| `SCHEDULER_POOL_SIZE` | `4` | Threads for scheduled jobs |
 | `AI_BASE_URL`          | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** SDK appends `/chat/completions` automatically. |
 | `AI_API_KEY`           | `changeme`                                       | Global chat API key. Use `apikey <key>` only if required by the OpenAI-compatible API. |
 | `AI_CHAT_MODEL`        | *(none — must set)*                              | Chat model name as returned by the provider |
@@ -417,6 +444,8 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /api/chat/sessions/search   | Search session titles & message contents |
 | GET    | /api/chat/session/{id}/export | Download conversation as UTF-8 Markdown |
 | DELETE | /api/chat/session/{id}      | Delete session + messages (ownership-checked) |
+| GET, POST | /register | Ask for access without an account. 404 unless registration and mobile sign-in are on |
+| GET, POST | /account/access | Ask for a further chatbot as a signed-in user |
 | GET, POST | /account/password | Change the own local password (page, CSRF protected) |
 | PUT    | /api/chat/message/{id}/feedback | Rate an own assistant reply (`CHAT_FEEDBACK`): `helpful`, optional `reason` and `comment` |
 | DELETE | /api/chat/message/{id}/feedback | Withdraw the rating |
@@ -437,6 +466,13 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | POST   | /admin/documents/enabled        | Enable or disable the selected documents without deleting them |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG assignments |
 | POST   | /admin/documents/{id}/job       | Pause, resume or change an authorized job priority |
+| GET    | /admin/documents/categories     | Document categories. Adding is open to document managers |
+| POST   | /admin/documents/categories/save | Add a category. Renaming one needs `ROLE_ADMIN` |
+| POST   | /admin/documents/categories/{id}/delete | Delete an unused category (`ROLE_ADMIN` only) |
+| POST   | /admin/documents/category       | Add a category to the selected documents or remove it |
+| GET    | /admin/access                   | Access requests and members (`ROLE_ADMIN` or a chatbot manager) |
+| POST   | /admin/access/requests/{id}/approve, /reject | Decide a request |
+| POST   | /admin/access/members/add, /admin/access/members/{id}/limit, /admin/access/members/{id}/remove | Manage members |
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |
@@ -476,6 +512,8 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 
 ## Docker PostgreSQL 18.7 + pgVector & App Deployment
 
+`deploy/README.md` is the production guide: required settings, key commands, default passwords, registration and update notes. Update it with every new setting an operator must know.
+
 Deployment manifests live under `deploy/docker/`:
 - `deploy/docker/db/` — `docker-compose.yml`, `.env.example`, and `init-pgvector.sql` for PostgreSQL 18.7 + pgVector (`pgvector/pgvector:0.8.7-pg18-trixie`, volume mounted at `/var/lib/postgresql`).
 - `deploy/docker/app/` — Multi-stage Java 25 `Dockerfile` (`--target prebuilt` and full source build, Spring Boot `jarmode=tools` layered extraction, non-root JRE runtime), `docker-compose.yml`, `compose.behind-nginx.yml` (internal-only lockdown behind Nginx), and `.env.example` (uses external Tika).
@@ -491,7 +529,7 @@ Deployment manifests live under `deploy/docker/`:
 Active log: `ProdLogs/app.log`
 Daily archives: `ProdLogs/ArchiveLog/app.YYYY-MM-DD.log.gz`
 Retention: 90 days / 2 GB.
-App package (`com.hnp`) at DEBUG (includes full stacktraces on errors); root at INFO.
+App package (`com.hnp`) at `APP_LOG_LEVEL` (default `INFO`); root at INFO.
 `ProdLogs/` is in `.gitignore`.
 
 ## Known Issues / Gotchas

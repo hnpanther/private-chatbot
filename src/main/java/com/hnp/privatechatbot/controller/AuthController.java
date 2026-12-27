@@ -49,6 +49,10 @@ public class AuthController {
         this.userService = userService;
     }
 
+    /** Absent in tests that build this controller by hand. */
+    @Autowired(required = false)
+    private com.hnp.privatechatbot.service.AccessRequestService accessRequests;
+
     /** Renders the login view or redirects authenticated sessions straight to the chat workspace. */
     @GetMapping("/login")
     public String loginPage(@RequestParam(required = false) String error,
@@ -82,6 +86,7 @@ public class AuthController {
         }
         boolean mobileLoginEnabled = otpAuthService != null && otpAuthService.isMobileLoginEnabled();
         model.addAttribute("mobileLoginEnabled", mobileLoginEnabled);
+        model.addAttribute("registrationOpen", accessRequests != null && accessRequests.isPublicFormOpen());
         model.addAttribute("loginMode", "mobile".equalsIgnoreCase(mode) && mobileLoginEnabled ? "mobile" : "password");
         return "auth/login";
     }

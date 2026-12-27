@@ -48,6 +48,11 @@ public class ChatBot {
     @Column(nullable = false)
     private boolean active = true;
 
+    /** People may ask for access to this chatbot. Its managers decide (Flyway V13). */
+    @Column(name = "registration_open", nullable = false, columnDefinition = "boolean default false")
+    private boolean registrationOpen = false;
+
+    /** Owner that manages the chatbot. Further departments with access are in {@code chatbot_departments}. */
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "department_id", nullable = false)
     private Department department;

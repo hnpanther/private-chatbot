@@ -28,7 +28,7 @@ function openUploadDialog() {
             globalToggle.checked = false;
             toggleBotChecklist('uploadGlobalScope', 'uploadBotsWrap');
         }
-        document.querySelectorAll('.upload-bot-check').forEach(cb => cb.checked = false);
+        document.querySelectorAll('.upload-bot-check, .upload-category-check').forEach(cb => cb.checked = false);
     }
     window.PcbUI.openDialog('uploadDocModal');
 }
@@ -165,6 +165,11 @@ function openAssignDialog(btn) {
 
     document.querySelectorAll('.assign-bot-check').forEach(cb => {
         cb.checked = botIds.includes(String(cb.value));
+    });
+
+    const categories = btn.dataset.categories.split(',');
+    document.querySelectorAll('.assign-category-check').forEach(cb => {
+        cb.checked = categories.includes(cb.value);
     });
 
     window.PcbUI.openDialog('assignDocModal');

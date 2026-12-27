@@ -105,6 +105,9 @@ public class SecurityConfig {
     private final ApiKeyService apiKeyService;
     private final OtpAuthService otpAuthService;
 
+    @org.springframework.beans.factory.annotation.Value("${app.external-rag.enabled:false}")
+    private boolean externalRagEnabled;
+
     public SecurityConfig(UserService userService,
                           PasswordEncoder passwordEncoder,
                           ActiveDirectoryCustomAuthenticationProvider activeDirectoryCustomAuthenticationProvider,
@@ -148,13 +151,13 @@ public class SecurityConfig {
         RequestMatcher diagramFrame = PathPatternRequestMatcher.pathPattern(DIAGRAM_FRAME);
         http
             .authenticationManager(authenticationManager)
-            .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService, externalRagEnabled), UsernamePasswordAuthenticationFilter.class)
             // Disabled accounts and changed permissions take effect with the next request.
             .addFilterBefore(new CurrentAccessFilter(userService), ApiKeyAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
-                .requestMatchers("/login", "/login/otp", "/login/otp/**", "/error", "/brand/logo").permitAll()
+                .requestMatchers("/login", "/login/otp", "/login/otp/**", "/register", "/error", "/brand/logo").permitAll()
                 // Isolated public chatbots (rate-limited, token-capped, strictly SCOPED RAG only)
                 .requestMatchers("/public/chat/**", "/api/public/chat/**").permitAll()
 
@@ -165,8 +168,10 @@ public class SecurityConfig {
                         "PERM_ADMIN_MANAGE_API_KEYS")
 
                 // Granular Admin Panel permissions (compatible with built-in FixedRoles and cloned custom groups)
-                .requestMatchers("/admin/users/**", "/admin/roles/**").hasAnyAuthority(
+                .requestMatchers("/admin/users/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_USERS")
+                // A group can carry every permission, so editing groups would make a user manager a full administrator.
+                .requestMatchers("/admin/roles/**").hasRole("ADMIN")
                 .requestMatchers("/admin/departments/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_DEPARTMENTS")
                 .requestMatchers("/admin/api-keys/**").hasAnyAuthority(
@@ -190,6 +195,9 @@ public class SecurityConfig {
                 .requestMatchers("/admin/documents/**").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_DOCUMENTS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG)
+                // Requests, members and categories. The services check each chatbot again.
+                .requestMatchers("/admin/access/**").hasAnyAuthority("ROLE_ADMIN",
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGER)
                 .requestMatchers("/admin", "/admin/").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN",
                         "PERM_DEPT_MANAGE_CHATBOTS", "PERM_DEPT_MANAGE_DOCUMENTS",

@@ -24,12 +24,16 @@ public class AttachmentRetentionService {
     private final ChatAttachmentService attachments;
     private final AppSettingService settings;
 
+    @org.springframework.beans.factory.annotation.Value("${app.chat.attachment.draft-ttl-hours:24}")
+    private int draftTtlHours = 24;
+
     /** The first run waits two minutes, so a restart never competes with application startup. */
     @Scheduled(initialDelay = 120_000,
             fixedDelayString = "${app.chat.attachment.retention-check-ms:3600000}")
     public void runScheduled() {
         try {
             purgeExpired();
+            purgeAbandonedDrafts();
         } catch (RuntimeException ex) {
             log.warn("Attachment retention run failed and will be repeated on the next schedule", ex);
         }
@@ -46,18 +50,33 @@ public class AttachmentRetentionService {
             return 0;
         }
         List<String> expired = attachmentRepository.findIdsCreatedBefore(LocalDateTime.now().minusDays(days));
+        int deleted = delete(expired, "retention-policy");
+        if (!expired.isEmpty()) {
+            log.info("Attachment retention finished: days={}, expired={}, deleted={}", days, expired.size(), deleted);
+        }
+        return deleted;
+    }
+
+    /** Removes files that a user attached but never sent. Such a file can no longer be used after this time. */
+    public int purgeAbandonedDrafts() {
+        List<String> drafts = attachmentRepository.findAbandonedDrafts(LocalDateTime.now().minusHours(Math.max(1, draftTtlHours)));
+        int deleted = delete(drafts, "abandoned-draft");
+        if (!drafts.isEmpty()) {
+            log.info("Abandoned drafts removed: found={}, deleted={}", drafts.size(), deleted);
+        }
+        return deleted;
+    }
+
+    private int delete(List<String> expired, String reason) {
         int deleted = 0;
         for (String id : expired) {
             try {
-                attachments.deleteByAdmin(id, "retention-policy");
+                attachments.deleteByAdmin(id, reason);
                 deleted++;
             } catch (RuntimeException ex) {
                 // The owner, an administrator or another application instance may have removed it already.
                 log.warn("Expired attachment could not be deleted: id={}, reason={}", id, ex.getMessage());
             }
-        }
-        if (!expired.isEmpty()) {
-            log.info("Attachment retention finished: days={}, expired={}, deleted={}", days, expired.size(), deleted);
         }
         return deleted;
     }

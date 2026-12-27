@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<!-- A signed-in user asks for access to a further chatbot and sees the decisions. -->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>درخواست دسترسی</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<main class="message-page">
+    <section class="message-card" style="width:min(100%, 640px);">
+        <h1>درخواست دسترسی به چت‌بات</h1>
+
+        <div th:if="${successMsg}" class="pcb-alert pcb-alert-success" role="status">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${successMsg}"></span></div>
+        </div>
+        <div th:if="${errorMsg}" class="pcb-alert pcb-alert-danger" role="alert">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${errorMsg}"></span></div>
+        </div>
+
+        <p th:if="${chatbots.isEmpty()}">چت‌بات دیگری برای درخواست وجود ندارد.</p>
+        <form th:unless="${chatbots.isEmpty()}" th:action="@{/account/access}" method="post">
+            <div class="pcb-field">
+                <label class="pcb-label" for="chatbotId">چت‌بات مورد نیاز</label>
+                <select class="pcb-select" id="chatbotId" name="chatbotId" required>
+                    <option value="">انتخاب کنید...</option>
+                    <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}"></option>
+                </select>
+            </div>
+            <div class="pcb-field">
+                <label class="pcb-label" for="note">توضیح برای مدیر (اختیاری)</label>
+                <textarea class="pcb-input" id="note" name="note" rows="3" maxlength="500" placeholder="واحد سازمانی و دلیل نیاز" th:text="${note}"></textarea>
+            </div>
+            <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-send"></i><span>ثبت درخواست</span></button>
+        </form>
+
+        <th:block th:unless="${requests.isEmpty()}">
+            <h2 style="font-size:1rem;font-weight:700;margin:1.6rem 0 0.6rem;">درخواست‌های من</h2>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead><tr><th>چت‌بات</th><th>تاریخ</th><th>وضعیت</th></tr></thead>
+                    <tbody>
+                        <tr th:each="r : ${requests}">
+                            <td th:text="${r.chatbot}"></td>
+                            <td th:text="${@shamsi.format(r.createdAt)}"></td>
+                            <td>
+                                <span class="pcb-badge" th:classappend="${r.status == 'APPROVED' ? 'pcb-badge-success' : r.status == 'REJECTED' ? 'pcb-badge-danger' : 'pcb-badge-warning'}"
+                                      th:text="${r.status == 'APPROVED' ? 'تأییدشده' : r.status == 'REJECTED' ? 'ردشده' : 'منتظر بررسی'}"></span>
+                                <div th:if="${r.reviewNote != null}" class="pcb-hint" dir="auto" th:text="${r.reviewNote}"></div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </th:block>
+        <a class="pcb-btn" style="margin-top:1rem;" th:href="@{/chat}">بازگشت به گفتگو</a>
+    </section>
+</main>
+<script th:src="@{/js/app.js}"></script>
+</body>
+</html>

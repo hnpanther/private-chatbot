@@ -18,18 +18,21 @@ import java.util.function.UnaryOperator;
 @Repository
 public class RagTextRepository {
     private static final ObjectMapper JSON = new ObjectMapper();
+    /** The index finds passages with the same number, and the expression checks the exact form. */
     private static final String EXACT = """
             SELECT id, content, metadata FROM vector_store
-            WHERE translate(content, '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789') ~ ?
+            WHERE translate(content, '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789') ~ ? AND (%s)
             ORDER BY id
             """;
-    // Match the GIN expression in V4. Rank body matches ahead of filename-only hits.
+    private static final String ONE_NUMBER = "numbers @> ARRAY[?]::text[]";
+    /** A mobile number in one, two or three groups, with or without its prefix: 09121234567, 0912 123 4567, 0912-1234567. */
+    private static final String MOBILE = "numbers && ARRAY[?,?,?,?]::text[] OR numbers @> ARRAY[?]::text[] OR (numbers @> ARRAY[?]::text[] "
+            + "AND (numbers @> ARRAY[?]::text[] OR numbers && ARRAY[?,?,?,?]::text[]))";
+    // Columns of V14. Weight D is the file name. It only decides between passages without a match in the text.
     private static final String TEXT = """
             SELECT id, content, metadata FROM vector_store, to_tsquery('simple', ?) AS terms
-            WHERE to_tsvector('simple', translate(coalesce(content, '') || ' ' || coalesce(metadata->>'source', ''),
-                    'كيى۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩‌_', 'کیی01234567890123456789  ')) @@ terms
-            ORDER BY ts_rank(to_tsvector('simple', translate(content,
-                    'كيى۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩‌_', 'کیی01234567890123456789  ')), terms) DESC, id
+            WHERE search_text @@ terms
+            ORDER BY ts_rank('{0,0,0,1}', search_text, terms) DESC, id
             """;
     private final JdbcTemplate jdbc;
 
@@ -51,14 +54,33 @@ public class RagTextRepository {
         }, Long.toString(documentId), page);
     }
 
-    /** Stream candidates so out-of-scope documents cannot exhaust the authorized result limit. */
+    /**
+     * Stream candidates so out-of-scope documents cannot exhaust the authorized result limit.
+     *
+     * @param words search words, or with an identifier its number, or the three groups of a mobile number
+     */
     @Transactional(readOnly = true)
     public List<Document> search(String identifier, List<String> words, int limit,
                                  UnaryOperator<Document> authorizedPassage) {
-        if (identifier == null && words.isEmpty()) return List.of();
-        return execute(identifier == null ? TEXT : EXACT,
-                identifier == null ? String.join(" | ", words) : identifier, List.of(), limit, authorizedPassage);
+        if (words.isEmpty()) return List.of();
+        if (identifier == null) return execute(TEXT, List.of(String.join(" | ", words)), limit, authorizedPassage);
+        List<String> values = new ArrayList<>(List.of(identifier));
+        if (words.size() == 1) {
+            values.addAll(words);
+        } else {
+            String operator = words.get(0);
+            String middle = words.get(1);
+            String last = words.get(2);
+            for (String prefix : PREFIXES) values.add(prefix + operator + middle + last);
+            values.add(middle + last);
+            values.add(last);
+            values.add(middle);
+            for (String prefix : PREFIXES) values.add(prefix + operator + middle);
+        }
+        return execute(EXACT.formatted(words.size() == 1 ? ONE_NUMBER : MOBILE), values, limit, authorizedPassage);
     }
+
+    private static final List<String> PREFIXES = List.of("", "0", "98", "0098");
 
     /** Filter authorized file IDs in SQL before computing the keyword result budget. */
     @Transactional(readOnly = true)
@@ -66,7 +88,9 @@ public class RagTextRepository {
         if (ids.isEmpty() || words.isEmpty()) return List.of();
         String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
         String sql = TEXT.replace("ORDER BY", "AND metadata->>'document_id' IN (" + placeholders + ") ORDER BY");
-        return execute(sql, String.join(" | ", words), ids, limit, UnaryOperator.identity());
+        List<String> values = new ArrayList<>(List.of(String.join(" | ", words)));
+        ids.forEach(id -> values.add(id.toString()));
+        return execute(sql, values, limit, UnaryOperator.identity());
     }
 
     /**
@@ -143,14 +167,13 @@ public class RagTextRepository {
     }
 
     /** Bind text and identifiers separately from SQL and close the cursor at the result budget. */
-    private List<Document> execute(String sql, String query, List<Long> ids, int limit,
+    private List<Document> execute(String sql, List<String> values, int limit,
                                    UnaryOperator<Document> authorizedPassage) {
         return jdbc.query(connection -> {
             var statement = connection.prepareStatement(sql);
             statement.setFetchSize(64);
             statement.setQueryTimeout(5);
-            statement.setString(1, query);
-            for (int i = 0; i < ids.size(); i++) statement.setString(2 + i, ids.get(i).toString());
+            for (int i = 0; i < values.size(); i++) statement.setString(1 + i, values.get(i));
             return statement;
         }, rs -> {
             List<Document> passages = new ArrayList<>();

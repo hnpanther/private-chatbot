@@ -1,0 +1,116 @@
+package com.hnp.privatechatbot.controller;
+
+import com.hnp.privatechatbot.entity.ChatBot;
+import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.service.AccessRequestService;
+import com.hnp.privatechatbot.service.ChatbotAccessService;
+import com.hnp.privatechatbot.service.UserService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Requests for access and members of chatbots. The full administrator sees every chatbot, and a chatbot manager only
+ * the own ones. The services check the chatbot of every single action again.
+ */
+@Controller
+@RequestMapping("/admin/access")
+@RequiredArgsConstructor
+@Slf4j
+public class AccessAdminController {
+
+    private static final String PAGE = "redirect:/admin/access";
+    private static final Set<String> STATES = Set.of("PENDING", "APPROVED", "REJECTED");
+
+    private final ChatbotAccessService access;
+    private final AccessRequestService requests;
+    private final UserService users;
+
+    @GetMapping
+    public String page(@RequestParam(defaultValue = "requests") String view,
+                       @RequestParam(defaultValue = "PENDING") String state,
+                       @RequestParam(required = false) Long botId,
+                       @RequestParam(defaultValue = "") String q,
+                       @RequestParam(defaultValue = "0") int page,
+                       Authentication authentication, Model model) {
+        List<ChatBot> all = access.reviewableChatBots(actor(authentication));
+        List<ChatBot> shown = botId == null ? all : all.stream().filter(bot -> bot.getId().equals(botId)).toList();
+        boolean members = "members".equals(view);
+        String status = STATES.contains(state) ? state : "PENDING";
+        if (members) {
+            var rows = access.members(shown, q, page);
+            model.addAttribute("rows", rows);
+            model.addAttribute("memberCategories", access.categoriesByMember(rows.rows()));
+        } else {
+            model.addAttribute("rows", requests.requests(shown, status, q, page));
+        }
+        model.addAttribute("view", members ? "members" : "requests");
+        model.addAttribute("state", status);
+        model.addAttribute("botId", botId);
+        model.addAttribute("chatbots", all);
+        model.addAttribute("categories", access.categories());
+        model.addAttribute("pending", requests.pending(all));
+        model.addAttribute("registrationEnabled", requests.isEnabled());
+        model.addAttribute("publicFormOpen", requests.isPublicFormOpen());
+        return "admin/access";
+    }
+
+    @PostMapping("/requests/{id}/approve")
+    public String approve(@PathVariable long id, @RequestParam boolean allDocuments,
+                          @RequestParam(defaultValue = "") List<Long> categoryIds, @RequestParam(defaultValue = "") String note,
+                          Authentication authentication, RedirectAttributes ra) {
+        return run(ra, "دسترسی فعال شد. شخص بدون حساب قبلی با شماره همراه و کد یک‌بارمصرف وارد می‌شود و حساب موجود با روش همیشگی خود.",
+                () -> requests.approve(actor(authentication), id, allDocuments, categoryIds, note));
+    }
+
+    @PostMapping("/requests/{id}/reject")
+    public String reject(@PathVariable long id, @RequestParam(defaultValue = "") String note,
+                         Authentication authentication, RedirectAttributes ra) {
+        return run(ra, "درخواست رد شد.", () -> requests.reject(actor(authentication), id, note));
+    }
+
+    @PostMapping("/members/add")
+    public String addMember(@RequestParam long chatbotId, @RequestParam String account, @RequestParam boolean allDocuments,
+                            @RequestParam(defaultValue = "") List<Long> categoryIds,
+                            Authentication authentication, RedirectAttributes ra) {
+        return run(ra, "دسترسی کاربر ثبت شد.",
+                () -> access.grantByName(actor(authentication), chatbotId, account, allDocuments, categoryIds));
+    }
+
+    @PostMapping("/members/{id}/limit")
+    public String changeLimit(@PathVariable long id, @RequestParam boolean allDocuments,
+                              @RequestParam(defaultValue = "") List<Long> categoryIds,
+                              Authentication authentication, RedirectAttributes ra) {
+        return run(ra, "محدودهٔ اسناد تغییر کرد و از سؤال بعدی اعمال می‌شود.",
+                () -> access.changeLimit(actor(authentication), id, allDocuments, categoryIds));
+    }
+
+    @PostMapping("/members/{id}/remove")
+    public String remove(@PathVariable long id, Authentication authentication, RedirectAttributes ra) {
+        return run(ra, "دسترسی مستقیم کاربر به چت‌بات برداشته شد.", () -> access.remove(actor(authentication), id));
+    }
+
+    private String run(RedirectAttributes ra, String done, Runnable action) {
+        try {
+            action.run();
+            ra.addFlashAttribute("success", done);
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return PAGE;
+    }
+
+    private User actor(Authentication authentication) {
+        return users.findByUsername(authentication.getName());
+    }
+}

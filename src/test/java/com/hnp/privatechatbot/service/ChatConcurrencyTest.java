@@ -35,6 +35,7 @@ class ChatConcurrencyTest {
     @Autowired ChatBotRepository bots;
     @Autowired DepartmentRepository departments;
     @Autowired UserRepository users;
+    @Autowired com.hnp.privatechatbot.repository.RoleRepository roles;
     @Autowired ChatMessageRepository messages;
     @MockitoBean LlmService llm;
 
@@ -70,6 +71,7 @@ class ChatConcurrencyTest {
                 user.setUsername("caller" + i);
                 user.setFullName("Caller " + i);
                 user.setPassword("unused");
+        user.setRoles(new java.util.HashSet<>(Set.of(roles.findByName("ROLE_USER").orElseThrow())));
                 user.setDepartments(Set.of(saved));
                 User caller = users.save(user);
                 results.add(workers.submit(() -> chatService.sendMessage(caller, botId, null, caller.getUsername())));
@@ -96,6 +98,7 @@ class ChatConcurrencyTest {
         user.setUsername("report-reader");
         user.setFullName("Report Reader");
         user.setPassword("unused");
+        user.setRoles(new java.util.HashSet<>(Set.of(roles.findByName("ROLE_USER").orElseThrow())));
         user.setDepartments(Set.of(department));
         user = users.save(user);
         String markdown = """

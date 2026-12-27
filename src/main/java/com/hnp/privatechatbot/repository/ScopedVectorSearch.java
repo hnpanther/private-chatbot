@@ -138,6 +138,23 @@ public class ScopedVectorSearch {
                                  double similarityThreshold,
                                  int topK,
                                  boolean history) {
+        return search(bot, query, filterTags, similarityThreshold, topK, history, null);
+    }
+
+    /**
+     * {@code allowed} limits the hits to these documents, or is null without a limit. The limit is part of the SQL, so
+     * passages of other documents cannot use up the result.
+     */
+    public List<Document> search(ChatBot bot,
+                                 String query,
+                                 Set<String> filterTags,
+                                 double similarityThreshold,
+                                 int topK,
+                                 boolean history,
+                                 Set<Long> allowed) {
+        if (allowed != null && allowed.isEmpty()) {
+            return List.of();
+        }
         EmbeddingModel model = resolveEmbeddingModel();
         if (model == null || query == null || query.isBlank() || topK <= 0) {
             return List.of();
@@ -155,7 +172,10 @@ public class ScopedVectorSearch {
 
         boolean publicBot = bot != null && bot.isPublicAccess();
         String scoped = publicBot ? PUBLIC_SCOPED_SIMILARITY_SQL : SCOPED_SIMILARITY_SQL;
-        String sql = history ? scoped.replace(VALID_ONLY, WITH_SUPERSEDED) : scoped;
+        String validity = history ? WITH_SUPERSEDED : VALID_ONLY;
+        // Numbers only, so the list can be a constant of the statement.
+        String sql = scoped.replace(VALID_ONLY, allowed == null ? validity : validity + " AND metadata->>'document_id' IN ("
+                + allowed.stream().map(id -> "'" + id + "'").collect(java.util.stream.Collectors.joining(",")) + ")");
 
         return jdbc.query(connection -> {
             var ps = connection.prepareStatement(sql);

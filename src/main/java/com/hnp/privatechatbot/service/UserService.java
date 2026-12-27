@@ -159,10 +159,17 @@ public class UserService implements UserDetailsService {
     }
 
     /**
-     * Creates a new user from admin form data.
+     * Creates a new user from admin form data. {@code actorName} can give only groups within the own rights.
      * For Active Directory-only users ({@code loginType == 2}) without a supplied password,
      * generates a random 256-bit placeholder secret before BCrypt hashing.
      */
+    @Transactional
+    public User createUser(UserCreateRequest req, String actorName) {
+        requireMayGrant(findByUsername(actorName), rolesOf(req.getRoleIds()));
+        return createUser(req);
+    }
+
+    /** Creates an account without checking who asked. For trusted code of this application only. */
     @Transactional
     public User createUser(UserCreateRequest req) {
         int loginType = normalizeLoginType(req.getLoginType());
@@ -185,6 +192,8 @@ public class UserService implements UserDetailsService {
                 throw new IllegalArgumentException("Password is required for local authentication accounts");
             }
             rawPassword = generateRandomPlaceholderSecret();
+        } else {
+            requireUsablePassword(rawPassword);
         }
 
         User user = new User();
@@ -199,10 +208,7 @@ public class UserService implements UserDetailsService {
         user.setMonthlyTokenLimit(normalizeTokenLimit(req.getMonthlyTokenLimit()));
 
         if (req.getRoleIds() != null && !req.getRoleIds().isEmpty()) {
-            Set<Role> roles = req.getRoleIds().stream()
-                    .map(id -> roleRepository.findById(id).orElseThrow())
-                    .collect(Collectors.toSet());
-            user.setRoles(roles);
+            user.setRoles(rolesOf(req.getRoleIds()));
             log.debug("Assigned roles {} to new user {}", req.getRoleIds(), req.getUsername());
         }
 
@@ -221,7 +227,24 @@ public class UserService implements UserDetailsService {
     }
 
     /**
-     * Updates display name, email, loginType, optional password, roles, and departments of an existing user.
+     * Updates an account for {@code actorName}. An account with more rights than the actor cannot be changed, because
+     * a new password would hand over those rights, and only groups within the own rights can be added or removed.
+     */
+    @Transactional
+    public User updateUser(Long userId, UserCreateRequest req, String actorName) {
+        User actor = findByUsername(actorName);
+        User target = requireMayManage(actor, userId);
+        Set<Role> wanted = rolesOf(req.getRoleIds());
+        Set<Role> changed = new java.util.HashSet<>(wanted);
+        changed.addAll(target.getRoles());
+        changed.removeIf(role -> holds(wanted, role) && holds(target.getRoles(), role));
+        requireMayGrant(actor, changed);
+        return updateUser(userId, req);
+    }
+
+    /**
+     * Updates display name, email, loginType, optional password, roles, and departments of an existing user without
+     * checking who asked. For trusted code of this application only.
      */
     @Transactional
     public User updateUser(Long userId, UserCreateRequest req) {
@@ -258,15 +281,14 @@ public class UserService implements UserDetailsService {
         }
 
         if (req.getPassword() != null && !req.getPassword().isBlank()) {
+            requireUsablePassword(req.getPassword());
             user.setPassword(passwordEncoder.encode(req.getPassword()));
             log.info("Password changed for user id={}", userId);
         }
 
         // Always replace roles and departments so unchecking all boxes clears them.
         Set<Long> roleIds = req.getRoleIds() != null ? req.getRoleIds() : Set.of();
-        user.setRoles(roleIds.stream()
-                .map(id -> roleRepository.findById(id).orElseThrow())
-                .collect(Collectors.toSet()));
+        user.setRoles(rolesOf(roleIds));
         log.debug("Roles updated for user id={}: {}", userId, roleIds);
 
         Set<Long> deptIds = req.getDepartmentIds() != null ? req.getDepartmentIds() : Set.of();
@@ -299,12 +321,7 @@ public class UserService implements UserDetailsService {
             log.warn("Password change refused, wrong current password: username={}", user.getUsername());
             throw new BadCredentialsException("Wrong current password");
         }
-        if (replacement.isBlank() || replacement.length() < MIN_PASSWORD_LENGTH) {
-            throw new IllegalArgumentException("رمز جدید باید حداقل " + MIN_PASSWORD_LENGTH + " نویسه باشد.");
-        }
-        if (replacement.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
-            throw new IllegalArgumentException("رمز جدید بیش از اندازه بلند است.");
-        }
+        requireUsablePassword(replacement);
         if (replacement.equals(current) || replacement.equalsIgnoreCase(user.getUsername())) {
             throw new IllegalArgumentException("رمز جدید نباید با رمز فعلی یا نام کاربری یکی باشد.");
         }
@@ -314,20 +331,17 @@ public class UserService implements UserDetailsService {
         return principalOf(user);
     }
 
-    /** Updates only the allowed authentication mechanism ({@code loginType}) of an existing user. */
+    /** Enables or disables an account for {@code actorName}, who needs at least the rights of that account. */
     @Transactional
-    public void changeLoginType(Long userId, int loginType) {
-        int normalized = normalizeLoginType(loginType);
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
-        int previous = user.getLoginType();
-        user.setLoginType(normalized);
-        userRepository.save(user);
-        log.info("Changed loginType for user id={} ({}) from {} to {}",
-                userId, user.getUsername(), previous, normalized);
+    public void toggleUserEnabled(Long userId, String actorName) {
+        User target = requireMayManage(findByUsername(actorName), userId);
+        if (target.getUsername().equalsIgnoreCase(actorName)) {
+            throw new IllegalStateException("حساب کاربری خودتان را نمی‌توانید غیرفعال کنید.");
+        }
+        toggleUserEnabled(userId);
     }
 
-    /** Toggles the enabled/disabled state of a user account. */
+    /** Toggles the enabled/disabled state of a user account without checking who asked. */
     @Transactional
     public void toggleUserEnabled(Long userId) {
         log.info("Toggling enabled state for user id={}", userId);
@@ -352,9 +366,7 @@ public class UserService implements UserDetailsService {
         if (user.getUsername().equalsIgnoreCase(actorName)) {
             throw new IllegalStateException("حساب کاربری خودتان را نمی‌توانید حذف کنید.");
         }
-        if (user.hasRole("ROLE_ADMIN") && !findByUsername(actorName).hasRole("ROLE_ADMIN")) {
-            throw new IllegalStateException("حذف مدیر کل فقط برای مدیر کل مجاز است.");
-        }
+        requireMayManage(findByUsername(actorName), userId);
         if (recordUsage != null) {
             recordUsage.requireUnusedUser(userId, user.getUsername());
         }
@@ -380,6 +392,54 @@ public class UserService implements UserDetailsService {
     }
 
     // ── Private Helpers ──────────────────────────────────────────────────────
+
+    /** The one password rule for every place where a person chooses a local password. */
+    private static void requireUsablePassword(String password) {
+        if (password.isBlank() || password.length() < MIN_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("رمز جدید باید حداقل " + MIN_PASSWORD_LENGTH + " نویسه باشد.");
+        }
+        if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new IllegalArgumentException("رمز جدید بیش از اندازه بلند است.");
+        }
+    }
+
+    private Set<Role> rolesOf(Set<Long> ids) {
+        return ids == null ? new java.util.HashSet<>() : ids.stream()
+                .map(id -> roleRepository.findById(id).orElseThrow())
+                .collect(Collectors.toSet());
+    }
+
+    private static boolean holds(Set<Role> roles, Role wanted) {
+        return roles.stream().anyMatch(role -> role.getId().equals(wanted.getId()));
+    }
+
+    /** Every group of the account must be one that the actor could give. */
+    private User requireMayManage(User actor, Long userId) {
+        User target = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("کاربر پیدا نشد."));
+        if (target.getRoles().stream().anyMatch(role -> !mayGrant(actor, role))
+                || !actor.hasRole("ROLE_ADMIN") && chatbotDelegationService != null && chatbotDelegationService.managesChatBots(target)
+                        && !java.util.Objects.equals(actor.getId(), target.getId())) {
+            throw new IllegalStateException("این حساب دسترسی‌هایی دارد که شما ندارید و فقط مدیر کل می‌تواند آن را تغییر دهد.");
+        }
+        return target;
+    }
+
+    private void requireMayGrant(User actor, Set<Role> roles) {
+        for (Role role : roles) {
+            if (!mayGrant(actor, role)) {
+                throw new IllegalStateException("گروه «" + role.getLabel() + "» دسترسی‌هایی دارد که شما ندارید و فقط مدیر کل می‌تواند آن را بدهد یا بگیرد.");
+            }
+        }
+    }
+
+    /** The basic group is always allowed, because accounts could not be created without it. */
+    private boolean mayGrant(User actor, Role role) {
+        if (actor.hasRole("ROLE_ADMIN") || "ROLE_USER".equals(role.getName()) || holds(actor.getRoles(), role)) return true;
+        return !"ROLE_ADMIN".equals(role.getName())
+                && actor.getEffectivePermissions().containsAll(role.getEffectivePermissions())
+                && (chatbotDelegationService == null || !chatbotDelegationService.hasGrants(role.getId()));
+    }
 
     private Optional<User> lookupByUsername(String username) {
         if (username == null || username.isBlank()) {
@@ -427,7 +487,10 @@ public class UserService implements UserDetailsService {
         if (raw == null || raw == 0L) {
             return null;
         }
-        return raw < 0L ? -1L : raw;
+        if (raw < -1L) {
+            throw new IllegalArgumentException("سقف توکن باید عدد مثبت باشد. برای نامحدود فقط مقدار -1 پذیرفته می‌شود.");
+        }
+        return raw;
     }
 
     private String generateRandomPlaceholderSecret() {

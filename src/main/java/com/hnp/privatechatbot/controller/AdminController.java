@@ -19,6 +19,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
+import org.springframework.web.bind.WebDataBinder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
@@ -96,7 +97,7 @@ public class AdminController {
     /** Creates a new user account after validating required fields. */
     @PostMapping("/users/create")
     public String createUser(@Valid @ModelAttribute UserCreateRequest req,
-                             BindingResult br, RedirectAttributes ra) {
+                             BindingResult br, Authentication authentication, RedirectAttributes ra) {
         log.info("POST /admin/users/create: username={}", req.getUsername());
         if (br.hasErrors()) {
             log.debug("Validation errors creating user: {}", br.getAllErrors());
@@ -104,7 +105,7 @@ public class AdminController {
             return "redirect:/admin/users";
         }
         try {
-            userService.createUser(req);
+            userService.createUser(req, authentication.getName());
             ra.addFlashAttribute("success", "کاربر با موفقیت ایجاد شد");
         } catch (Exception e) {
             log.warn("Error creating user: username={}, error={}", req.getUsername(), e.getMessage());
@@ -117,10 +118,10 @@ public class AdminController {
     @PostMapping("/users/{id}/update")
     public String updateUser(@PathVariable Long id,
                              @ModelAttribute UserCreateRequest req,
-                             RedirectAttributes ra) {
+                             Authentication authentication, RedirectAttributes ra) {
         log.info("POST /admin/users/{}/update: fullName={}", id, req.getFullName());
         try {
-            userService.updateUser(id, req);
+            userService.updateUser(id, req, authentication.getName());
             ra.addFlashAttribute("success", "کاربر با موفقیت ویرایش شد");
         } catch (Exception e) {
             log.warn("Error updating user id={}: {}", id, e.getMessage());
@@ -131,10 +132,10 @@ public class AdminController {
 
     /** Flips a user account between enabled and disabled states. */
     @PostMapping("/users/{id}/toggle")
-    public String toggleUser(@PathVariable Long id, RedirectAttributes ra) {
+    public String toggleUser(@PathVariable Long id, Authentication authentication, RedirectAttributes ra) {
         log.info("POST /admin/users/{}/toggle", id);
         try {
-            userService.toggleUserEnabled(id);
+            userService.toggleUserEnabled(id, authentication.getName());
             ra.addFlashAttribute("success", "وضعیت کاربر با موفقیت تغییر کرد");
         } catch (Exception e) {
             log.warn("Error toggling user id={}: {}", id, e.getMessage());
@@ -219,6 +220,20 @@ public class AdminController {
         return "redirect:/admin/departments";
     }
 
+    /** Absent in tests that build this controller by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.ChatbotAccessService accessService;
+
+    @org.springframework.beans.factory.annotation.Value("${app.registration.enabled:false}")
+    private boolean registrationEnabled;
+
+    /** These values come from their own parameters. A form must not write into related records. */
+    @InitBinder({"chatBot", "department"})
+    void bindOnlyOwnFields(WebDataBinder binder) {
+        binder.setDisallowedFields("createdAt", "department", "department.*", "parent", "parent.*", "chatBots", "chatBots*",
+                "extraDepartments", "extraDepartments*", "managers", "managers*");
+    }
+
     // ── ChatBots (ROLE_ADMIN + scoped ROLE_DEPT_ADMIN) ────────────────────────
 
     /** Renders the chatbots management view scoped to the administrator's permitted departments. */
@@ -277,6 +292,11 @@ public class AdminController {
         model.addAttribute("publicChatFeatureAllowed",
                 appSettingService != null && appSettingService.isPublicChatFeatureAllowed());
         model.addAttribute("canEditChatBots", fullAdmin);
+        if (fullAdmin && accessService != null) {
+            model.addAttribute("botDepartments", accessService.departmentsByChatbot());
+            model.addAttribute("botManagers", accessService.managersByChatbot());
+            model.addAttribute("registrationEnabled", registrationEnabled);
+        }
         model.addAttribute("restrictedSettingsBotIds", restrictedSettingsBotIds);
         model.addAttribute("newBot", new ChatBot());
         return "admin/chatbots";
@@ -286,6 +306,9 @@ public class AdminController {
     @PostMapping("/chatbots/save")
     public String saveChatBot(@ModelAttribute ChatBot chatBot,
                               @RequestParam(required = false) Long departmentId,
+                              @RequestParam(defaultValue = "false") boolean withAccess,
+                              @RequestParam(defaultValue = "") List<Long> furtherDepartmentIds,
+                              @RequestParam(defaultValue = "") String managerNames,
                               Authentication authentication,
                               RedirectAttributes ra) {
         log.info("POST /admin/chatbots/save: id={}, name={}, departmentId={}, provider={}",
@@ -348,7 +371,11 @@ public class AdminController {
                 log.debug("Retaining existing API key for chatbot id={}", chatBot.getId());
             }
 
-            adminService.saveChatBot(chatBot);
+            ChatBot saved = adminService.saveChatBot(chatBot);
+            if (withAccess && accessService != null) {
+                // The names are checked after the chatbot is stored, so a typing error does not discard the other settings.
+                accessService.saveSettings(saved, furtherDepartmentIds, List.of(managerNames.split("[\\r\\n,،;]+")));
+            }
             ra.addFlashAttribute("success", "تنظیمات چت‌بات با موفقیت ذخیره شد");
         } catch (AccessDeniedException e) {
             throw e;

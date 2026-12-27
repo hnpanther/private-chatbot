@@ -53,4 +53,9 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
             return enabled == null ? text : cb.and(text, cb.equal(user.get("enabled"), enabled));
         }, pageable);
     }
+
+    /** Lets one transaction at a time change what is counted for an account. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT u FROM User u WHERE u.id = :id")
+    java.util.Optional<User> lockById(@org.springframework.data.repository.query.Param("id") Long id);
 }

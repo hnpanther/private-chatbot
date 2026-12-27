@@ -42,8 +42,16 @@ public class WholeDocumentReader {
 
     /** The user closed or stopped the request while the document was read. */
     public static final class Cancelled extends RuntimeException {
-        Cancelled() {
+        private final int readChars;
+
+        Cancelled(int readChars) {
             super("Reading cancelled", null, false, false);
+            this.readChars = readChars;
+        }
+
+        /** Characters already sent to the model, which count for the quota. */
+        public int readChars() {
+            return readChars;
         }
     }
 
@@ -135,8 +143,8 @@ public class WholeDocumentReader {
                 unread.add(location);
                 continue;
             }
-            if (!progress.reading(i + 1, planned)) throw new Cancelled();
-            String body = hidden ? parts.get(i).stream().map(Part::text).collect(java.util.stream.Collectors.joining("\n\n"))
+            if (!progress.reading(i + 1, planned)) throw new Cancelled(readChars);
+            String body = hidden ? parts.get(i).stream().map(part -> withoutName(part.text(), source)).collect(java.util.stream.Collectors.joining("\n\n"))
                     : parts.get(i).stream().map(part -> "[" + part.location() + "]\n" + part.text())
                     .collect(java.util.stream.Collectors.joining("\n\n"));
             try {
@@ -201,6 +209,13 @@ public class WholeDocumentReader {
     private static Part section(String source, Document chunk) {
         return new Part(CatalogExtractor.location(chunk),
                 CatalogExtractor.repairHeader(source, CatalogExtractor.stripContextHeader(chunk).strip()));
+    }
+
+    /** The file name can also be written on a cover, with or without its extension. */
+    private static String withoutName(String text, String source) {
+        String title = source.replaceFirst("\\.[a-zA-Z0-9]+$", "").strip();
+        String result = source.isBlank() ? text : text.replace(source, "Document");
+        return title.length() < 4 ? result : result.replace(title, "Document");
     }
 
     /** The same passage headers as ordinary retrieval, so hidden sources and citations work without special cases. */

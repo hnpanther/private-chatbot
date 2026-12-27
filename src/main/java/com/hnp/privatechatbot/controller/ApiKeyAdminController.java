@@ -26,6 +26,9 @@ public class ApiKeyAdminController {
 
     private final ApiKeyService apiKeyService;
 
+    @org.springframework.beans.factory.annotation.Value("${app.external-rag.enabled:false}")
+    private boolean externalRagEnabled;
+
     @GetMapping
     public String apiKeysPage(@RequestParam(defaultValue = "") String q,
                               @RequestParam(defaultValue = "0") int page,
@@ -33,6 +36,7 @@ public class ApiKeyAdminController {
         model.addAttribute("apiKeys", PageView.of(apiKeyService.findAll(), q, page, key -> String.join(" ",
                 String.valueOf(key.getTitle()), String.valueOf(key.getDescription()), key.getKeyId(),
                 String.valueOf(key.getCreatedBy()))));
+        model.addAttribute("externalRagEnabled", externalRagEnabled);
         model.addAttribute("now", LocalDateTime.now());
         return "admin/api-keys";
     }
@@ -45,6 +49,9 @@ public class ApiKeyAdminController {
                                Authentication authentication,
                                RedirectAttributes ra) {
         try {
+            if (!externalRagEnabled) {
+                throw new IllegalStateException("API خارجی روی این سرور خاموش است و کلید جدیدی صادر نمی‌شود.");
+            }
             String creator = authentication != null ? authentication.getName() : "admin";
             ApiKeyService.CreatedApiKey created = apiKeyService.create(title, description, expiresOn, creator);
             ra.addFlashAttribute("newlyCreatedToken", created.rawToken());

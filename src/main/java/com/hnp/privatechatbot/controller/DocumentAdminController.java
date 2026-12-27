@@ -40,6 +40,7 @@ public class DocumentAdminController {
     private final AdminService adminService;
     private final DocumentCatalogService catalog;
     private final UserService userService;
+    private final com.hnp.privatechatbot.service.ChatbotAccessService accessService;
 
     /** Shown to the browser, so an oversized file is refused before it is sent. */
     @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:50MB}")
@@ -87,6 +88,8 @@ public class DocumentAdminController {
             model.addAttribute("catalogTypes", catalog.types());
         }
         model.addAttribute("documents", docs);
+        model.addAttribute("categories", accessService.categories());
+        model.addAttribute("documentCategories", accessService.categoriesByDocument(docs.rows()));
         model.addAttribute("chatbots", bots);
         model.addAttribute("isFullAdmin", fullAdmin);
         model.addAttribute("counts", documentService.countDocuments(actor, fullAdmin));
@@ -129,6 +132,7 @@ public class DocumentAdminController {
     public String uploadDocuments(@RequestParam("files") MultipartFile[] files,
                                   @RequestParam(defaultValue = "false") boolean globalScope,
                                   @RequestParam(required = false) List<Long> chatbotIds,
+                                  @RequestParam(defaultValue = "") List<Long> categoryIds,
                                   Authentication authentication,
                                   RedirectAttributes ra) {
         boolean fullAdmin = isFullAdmin(authentication);
@@ -136,6 +140,9 @@ public class DocumentAdminController {
         try {
             List<KnowledgeDocument> uploaded = documentService.uploadDocuments(
                     files, globalScope, chatbotIds, actor, fullAdmin);
+            if (!categoryIds.isEmpty()) {
+                uploaded.forEach(doc -> documentService.setCategories(doc.getId(), categoryIds, actor, fullAdmin));
+            }
             long duplicates = java.util.Arrays.stream(files).filter(f -> f != null && !f.isEmpty()).count() - uploaded.size();
             ra.addFlashAttribute("success","اسناد افزوده‌شده به صف " + uploaded.size()
                     + (duplicates > 0 ? " · تکراری در همین محدوده " + duplicates : ""));
@@ -157,11 +164,17 @@ public class DocumentAdminController {
     public java.util.Map<String, String> uploadSingle(@RequestParam("file") MultipartFile file,
                                                       @RequestParam(defaultValue = "false") boolean globalScope,
                                                       @RequestParam(required = false) List<Long> chatbotIds,
+                                                      @RequestParam(defaultValue = "") List<Long> categoryIds,
                                                       Authentication authentication) {
         try {
-            boolean added = !documentService.uploadDocuments(new MultipartFile[]{file}, globalScope, chatbotIds,
-                    resolveActor(authentication), isFullAdmin(authentication)).isEmpty();
-            return java.util.Map.of("status", added ? "ADDED" : "DUPLICATE");
+            User actor = resolveActor(authentication);
+            boolean fullAdmin = isFullAdmin(authentication);
+            List<KnowledgeDocument> added = documentService.uploadDocuments(new MultipartFile[]{file}, globalScope, chatbotIds,
+                    actor, fullAdmin);
+            if (!categoryIds.isEmpty()) {
+                added.forEach(doc -> documentService.setCategories(doc.getId(), categoryIds, actor, fullAdmin));
+            }
+            return java.util.Map.of("status", added.isEmpty() ? "DUPLICATE" : "ADDED");
         } catch (SecurityException e) {
             throw new AccessDeniedException(e.getMessage(), e);
         } catch (IllegalArgumentException e) {
@@ -271,6 +284,68 @@ public class DocumentAdminController {
         return "redirect:/admin/documents";
     }
 
+    /** Adds one category to the selected documents, or removes it. */
+    @PostMapping("/category")
+    public String changeCategory(@RequestParam List<Long> ids, @RequestParam(required = false) Long categoryId,
+                                 @RequestParam boolean add, Authentication authentication, RedirectAttributes ra) {
+        if (categoryId == null) {
+            ra.addFlashAttribute("error", "ابتدا یک دسته را انتخاب کنید.");
+            return "redirect:/admin/documents";
+        }
+        boolean fullAdmin = isFullAdmin(authentication);
+        User actor = resolveActor(authentication);
+        int changed = 0;
+        int refused = 0;
+        for (Long id : new java.util.LinkedHashSet<>(ids)) {
+            try {
+                documentService.changeCategory(id, categoryId, add, actor, fullAdmin);
+                changed++;
+            } catch (Exception e) {
+                refused++;
+                log.warn("Document category could not be changed: documentId={}, categoryId={}, reason={}", id, categoryId, e.getMessage());
+            }
+        }
+        if (changed > 0) ra.addFlashAttribute("success", "دستهٔ " + changed + " سند ثبت شد.");
+        if (refused > 0) {
+            ra.addFlashAttribute("error", refused + " سند تغییر نکرد. سند عمومی یا مشترک با چت‌بات‌های دیگر را فقط مدیر کل دسته‌بندی می‌کند.");
+        }
+        return "redirect:/admin/documents";
+    }
+
+    /** Categories of the whole organization. Everybody who manages documents may add one. */
+    @GetMapping("/categories")
+    public String categoriesPage(Authentication authentication, Model model) {
+        model.addAttribute("categories", accessService.categories());
+        model.addAttribute("mayChange", canEditCatalog(authentication));
+        return "admin/document-categories";
+    }
+
+    /** Renaming and deleting change the access of users in every chatbot, so they need the full administrator. */
+    @PostMapping("/categories/save")
+    public String saveCategory(@RequestParam(required = false) Long id, @RequestParam String name,
+                               Authentication authentication, RedirectAttributes ra) {
+        if (id != null && !canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
+        try {
+            accessService.saveCategory(id, name);
+            ra.addFlashAttribute("success", "دسته ذخیره شد.");
+        } catch (IllegalArgumentException e) {
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin/documents/categories";
+    }
+
+    @PostMapping("/categories/{id}/delete")
+    public String deleteCategory(@PathVariable long id, Authentication authentication, RedirectAttributes ra) {
+        if (!canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
+        try {
+            accessService.deleteCategory(id);
+            ra.addFlashAttribute("success", "دسته حذف شد.");
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin/documents/categories";
+    }
+
     /** Enforce the same document access checks for pause, resume and priority changes. */
     @PostMapping("/{id}/job")
     public String controlJob(@PathVariable Long id, @RequestParam String action, Authentication auth,
@@ -292,11 +367,15 @@ public class DocumentAdminController {
     public String updateDocumentAssignments(@PathVariable Long id,
                                             @RequestParam(defaultValue = "false") boolean globalScope,
                                             @RequestParam(required = false) List<Long> chatbotIds,
+                                            @RequestParam(defaultValue = "false") boolean withCategories,
+                                            @RequestParam(defaultValue = "") List<Long> categoryIds,
                                             Authentication authentication,
                                             RedirectAttributes ra) {
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
         try {
+            // First, because the right to change the categories can end with the new assignment.
+            if (withCategories) documentService.setCategories(id, categoryIds, actor, fullAdmin);
             documentService.updateAssignments(id, globalScope, chatbotIds, actor, fullAdmin);
             ra.addFlashAttribute("success", "تخصیص چت‌بات‌های سند بروزرسانی شد و دسترسی جست‌وجو به‌روز شد.");
         } catch (SecurityException e) {

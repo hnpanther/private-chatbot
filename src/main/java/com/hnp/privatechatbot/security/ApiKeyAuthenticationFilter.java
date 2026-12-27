@@ -36,15 +36,31 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
     private static final String APIKEY_PREFIX = "apikey ";
 
     private final ApiKeyService apiKeyService;
+    private final boolean enabled;
 
-    public ApiKeyAuthenticationFilter(ApiKeyService apiKeyService) {
+    /** @param enabled {@code app.external-rag.enabled}. When false, every external route answers 404. */
+    public ApiKeyAuthenticationFilter(ApiKeyService apiKeyService, boolean enabled) {
         this.apiKeyService = apiKeyService;
+        this.enabled = enabled;
+    }
+
+    /** Keys are valid for the external API only and never become the principal of a page. */
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return !path.equals("/api/v1/external") && !path.startsWith("/api/v1/external/");
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
+        if (!enabled) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            response.setContentType("application/json");
+            response.getWriter().write("{\"success\":false,\"error\":\"The external API is disabled on this server\"}");
+            return;
+        }
         if (SecurityContextHolder.getContext().getAuthentication() == null && apiKeyService != null) {
             extractCandidateToken(request)
                     .flatMap(apiKeyService::authenticate)

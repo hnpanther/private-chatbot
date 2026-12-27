@@ -44,6 +44,10 @@ public class AdminService {
 
     private RecordUsage recordUsage;
 
+    /** Hosts allowed as model servers of chatbots. Empty allows every host. */
+    @org.springframework.beans.factory.annotation.Value("${app.llm.allowed-hosts:}")
+    private String allowedModelHosts = "";
+
     @Autowired(required = false)
     public void setRecordUsage(RecordUsage recordUsage) {
         this.recordUsage = recordUsage;
@@ -157,6 +161,9 @@ public class AdminService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ModelKeyCipher modelKeys;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatbotAccessService accessService;
+
     @Transactional
     public ChatBot saveChatBot(ChatBot chatBot) {
         boolean isNew = chatBot.getId() == null;
@@ -168,6 +175,7 @@ public class AdminService {
                 chatBot.isRagEnabled(),
                 chatBot.isThinkingEnabled());
 
+        com.hnp.privatechatbot.util.OutboundAddress.requireModelServer(chatBot.getLlmBaseUrl(), allowedModelHosts);
         DocumentsOnlyPolicy.normalize(chatBot);
         if (modelKeys != null) {
             chatBot.setLlmApiKey(modelKeys.encrypt(chatBot.getLlmApiKey()));
@@ -188,6 +196,9 @@ public class AdminService {
             }
             if (chatbotDelegationService != null) {
                 chatbotDelegationService.deleteGrantsForChatBot(id);
+            }
+            if (accessService != null) {
+                accessService.deleteSettings(id);
             }
         });
         try {

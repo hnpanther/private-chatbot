@@ -28,6 +28,8 @@ public class MessageFeedback {
     @Column(name = "message_id")
     private Long messageId;
 
+    @lombok.ToString.Exclude
+    @lombok.EqualsAndHashCode.Exclude
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "session_id", nullable = false)
     private ChatSession session;

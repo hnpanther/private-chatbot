@@ -283,6 +283,9 @@ public class RoleService {
         if (raw == null || raw == 0L) {
             return null;
         }
-        return raw < 0L ? -1L : raw;
+        if (raw < -1L) {
+            throw new IllegalArgumentException("سقف توکن باید عدد مثبت باشد. برای نامحدود فقط مقدار -1 پذیرفته می‌شود.");
+        }
+        return raw;
     }
 }

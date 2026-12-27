@@ -758,10 +758,10 @@ Findings of a code audit on 2026-12-26 at commit `3d32b77`. They were confirmed 
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 18.1 | S1 | A known default administrator password | Planned |
-| 18.2 | S1 | A user manager can become a full administrator | Planned |
-| 18.3 | S1 | Failed sign-ins are kept in memory without a limit | Planned |
-| 18.4 | S2 | Default database password and published ports | Planned |
+| 18.1 | S1 | A known default administrator password | Kept by decision. The operator changes it, see `deploy/README.md` |
+| 18.2 | S1 | A user manager can become a full administrator | Completed |
+| 18.3 | S1 | Failed sign-ins are kept in memory without a limit | Completed |
+| 18.4 | S2 | Default database password and published ports | Kept by decision, documented in `deploy/README.md` |
 | 18.5 | S2 | Network calls inside database transactions | Completed |
 | 18.6 | S2 | Per-chatbot model keys stored in plain text | Completed |
 | 18.7 | S3 | Mobile sign-in reveals which numbers are registered | Completed |
@@ -789,7 +789,7 @@ Findings of a code audit on 2026-12-26 at commit `3d32b77`. They were confirmed 
 ### 18.5. Network calls inside database transactions (S2)
 - **Problem:** `OtpAuthService` calls the webhook inside `@Transactional`, and `ScopedVectorSearch.search` calls `model.embed` inside `@Transactional(readOnly = true)`. A slow service therefore holds a database connection. The connection pool has no configured size, so it uses the Hikari default of 10, while `app.llm.max-concurrent-requests` is 16.
 - **Fix:** Create the embedding before the transaction begins. Commit the OTP challenge, call the webhook, then record the result in a second short transaction. Cancel the challenge when delivery fails. Set the pool size explicitly and explain its relation to the concurrency limit.
-- **Delivered:** The embedding is created before a connection is taken, the OTP webhook runs between two short transactions, and `DB_POOL_SIZE` is 24 by default.
+- **Delivered:** The embedding is created before a connection is taken, the OTP webhook runs between two short transactions, and `DB_POOL_SIZE` is 24 by default. This was incomplete at first: the external ingestion API and uploads of private files still held a connection. Both were corrected on 2026-12-27.
 
 ### 18.6. Per-chatbot model keys in plain text (S2)
 - **Problem:** `ChatBot.llmApiKey` is stored as typed, so a database backup contains every key.
@@ -811,6 +811,12 @@ Findings of a code audit on 2026-12-26 at commit `3d32b77`. They were confirmed 
 - **Problem:** `PublicChatService.incrementDailyUsage` is `synchronized`, but it runs inside a surrounding transaction. The lock is released before the commit, so two simultaneous answers can lose a count or try to insert the same row. Several application instances do not share the lock at all.
 - **Fix:** Use one atomic `INSERT ... ON CONFLICT DO UPDATE` with the increment in SQL. Provide an equivalent for the H2 tests.
 - **Delivered:** The database adds the counters. An update followed by an insert was used instead of `ON CONFLICT`, so H2 and PostgreSQL run the same statements.
+
+### 18.12. Review of `issue.md` (2026-12-27)
+- **Delivered:** the confirmed findings of `issue.md`, access per person with managers, further departments, document categories and self-registration, and indexed keyword search (Flyway V12 to V14).
+- **Open, only for a second application instance:** shared sessions, sign-in locks, request limits and running answers.
+- **Open, for operation:** health and metrics endpoints on an internal port, and a second Tika worker so that a large scan does not delay other files.
+- **Open, for maintenance:** splitting `LlmService`, `KnowledgeDocumentService`, `ChatService` and `ChatAttachmentService`. Do it step by step together with other changes in the same class.
 
 ### 18.10. Order of delivery
 1. **Before any code:** on every installation, change the `admin` and database passwords and close ports 5432 and 8081 to the outside.

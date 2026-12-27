@@ -278,7 +278,7 @@ public class OtpAuthService {
         if (challengeId == null || challengeId.isBlank() || sessionId == null) {
             return VerifyResult.fail(false, MOBILE_CODE_REFUSED);
         }
-        OtpChallenge challenge = challengeRepository.findById(challengeId).orElse(null);
+        OtpChallenge challenge = challengeRepository.findForCheck(challengeId).orElse(null);
         if (challenge == null || !sessionId.equals(challenge.getSessionId())) {
             return VerifyResult.fail(false, "کد تایید نامعتبر یا منقضی شده است.");
         }

@@ -19,6 +19,10 @@ public final class ChatFileInspector {
     private static final int ZIP_ENTRY_LIMIT = 400;
     private static final int TEXT_PROBE = 8192;
     private static final int PDF_PROBE = 512 * 1024;
+    private static final int PDF_TAIL = 64 * 1024;
+    /** Real unpacked sizes. The sizes written in the archive are not reliable. */
+    private static final long ZIP_ENTRY_BYTES = 100_000_000L;
+    private static final long ZIP_TOTAL_BYTES = 300_000_000L;
 
     private ChatFileInspector() {
     }
@@ -63,7 +67,15 @@ public final class ChatFileInspector {
         }
         byte[] probe = in.readNBytes(PDF_PROBE);
         String latin = new String(probe, StandardCharsets.ISO_8859_1);
-        if (latin.contains("/Encrypt")) {
+        // The trailer with this entry is usually at the end of the file.
+        byte[] window = new byte[64 * 1024];
+        byte[] tail = new byte[0];
+        for (int read; (read = in.readNBytes(window, 0, window.length)) > 0; ) {
+            byte[] joined = java.util.Arrays.copyOf(tail, tail.length + read);
+            System.arraycopy(window, 0, joined, tail.length, read);
+            tail = joined.length <= PDF_TAIL ? joined : java.util.Arrays.copyOfRange(joined, joined.length - PDF_TAIL, joined.length);
+        }
+        if (latin.contains("/Encrypt") || new String(tail, StandardCharsets.ISO_8859_1).contains("/Encrypt")) {
             throw new IllegalArgumentException("PDF رمزگذاری‌شده پذیرفته نمی‌شود");
         }
         return AttachmentFormat.PDF;
@@ -78,6 +90,8 @@ public final class ChatFileInspector {
         boolean sheet = false;
         boolean macro = false;
         int entries = 0;
+        long total = 0;
+        byte[] buffer = new byte[64 * 1024];
         try (ZipInputStream zip = new ZipInputStream(in)) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
@@ -98,6 +112,14 @@ public final class ChatFileInspector {
                     slides = xml.contains("/ppt/");
                     sheet = xml.contains("/xl/");
                 }
+                long unpacked = 0;
+                for (int read; (read = zip.read(buffer)) > 0; ) {
+                    unpacked += read;
+                    if (unpacked > ZIP_ENTRY_BYTES || total + unpacked > ZIP_TOTAL_BYTES) {
+                        throw new IllegalArgumentException("محتوای بازشدهٔ فایل بیش از حد بزرگ است");
+                    }
+                }
+                total += unpacked;
                 zip.closeEntry();
             }
         } catch (IllegalArgumentException ex) {

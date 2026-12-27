@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<!-- Requests for access and members of chatbots (/admin/access) -->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>درخواست‌ها و اعضای چت‌بات | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('access')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title"><i class="bi bi-person-check" style="color:var(--brand);"></i><span>درخواست‌ها و اعضای چت‌بات</span></h1>
+                <p class="page-subtitle">تأیید درخواست‌های دسترسی و تعیین اسنادی که هر شخص در پاسخ‌ها می‌بیند</p>
+            </div>
+            <button type="button" class="pcb-btn pcb-btn-primary" data-click="addMember"><i class="bi bi-person-plus"></i> افزودن کاربر موجود</button>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div th:unless="${registrationEnabled}" class="pcb-alert pcb-alert-info">
+            <div class="pcb-alert-content"><i class="bi bi-info-circle"></i><span>ثبت درخواست جدید خاموش است. برای روشن‌کردن آن <code dir="ltr">REGISTRATION_ENABLED=true</code> لازم است.</span></div>
+        </div>
+        <div th:if="${registrationEnabled and !publicFormOpen}" class="pcb-alert pcb-alert-warning">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle"></i><span>فرم عمومی ثبت‌نام بسته است، چون ورود با تلفن همراه در تنظیمات OTP روشن نیست. کاربران واردشده می‌توانند درخواست بفرستند.</span></div>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <form method="get" id="listFilter" th:action="@{/admin/access}" class="list-filter">
+                    <select name="view" class="pcb-select" aria-label="بخش" data-change="submitListFilter">
+                        <option value="requests" th:selected="${view == 'requests'}" th:text="${'درخواست‌ها (' + pending + ' منتظر)'}"></option>
+                        <option value="members" th:selected="${view == 'members'}">اعضا</option>
+                    </select>
+                    <select th:if="${view == 'requests'}" name="state" class="pcb-select" aria-label="وضعیت" data-change="submitListFilter">
+                        <option value="PENDING" th:selected="${state == 'PENDING'}">منتظر بررسی</option>
+                        <option value="APPROVED" th:selected="${state == 'APPROVED'}">تأییدشده</option>
+                        <option value="REJECTED" th:selected="${state == 'REJECTED'}">ردشده</option>
+                    </select>
+                    <select name="botId" class="pcb-select" aria-label="چت‌بات" data-change="submitListFilter">
+                        <option value="">همهٔ چت‌بات‌ها</option>
+                        <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}" th:selected="${bot.id == botId}"></option>
+                    </select>
+                    <th:block th:replace="~{fragments/pager :: search(${rows}, 'نام، شماره همراه یا چت‌بات...')}"></th:block>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
+                </form>
+            </div>
+
+            <div class="pcb-table-wrap">
+                <table class="pcb-table" th:if="${view == 'requests'}">
+                    <thead><tr><th>درخواست‌کننده</th><th>شماره همراه</th><th>چت‌بات</th><th>توضیح</th><th>تاریخ</th><th>نتیجه</th></tr></thead>
+                    <tbody>
+                        <tr th:each="r : ${rows.rows}">
+                            <td>
+                                <strong th:text="${r.fullName}"></strong>
+                                <!-- The reviewer must see when a known number was sent with another name. -->
+                                <div th:if="${r.accountName != null}" class="pcb-hint" th:text="${'حساب موجود: ' + r.accountName}"></div>
+                            </td>
+                            <td class="mono" dir="ltr" th:text="${r.mobile ?: '—'}"></td>
+                            <td th:text="${r.chatbot}"></td>
+                            <td dir="auto" style="max-width:260px;overflow-wrap:anywhere;" th:text="${r.note ?: '—'}"></td>
+                            <td th:text="${@shamsi.format(r.createdAt)}"></td>
+                            <td>
+                                <button th:if="${r.status == 'PENDING'}" type="button" class="pcb-btn pcb-btn-primary pcb-btn-sm" data-click="review"
+                                        th:data-name="${r.fullName + ' — ' + r.chatbot}"
+                                        th:data-approve="@{/admin/access/requests/{id}/approve(id=${r.id})}"
+                                        th:data-reject="@{/admin/access/requests/{id}/reject(id=${r.id})}">بررسی</button>
+                                <th:block th:unless="${r.status == 'PENDING'}">
+                                    <span class="pcb-badge" th:classappend="${r.status == 'APPROVED' ? 'pcb-badge-success' : 'pcb-badge-danger'}"
+                                          th:text="${r.status == 'APPROVED' ? 'تأییدشده' : 'ردشده'}"></span>
+                                    <div class="pcb-hint" th:text="${r.reviewedBy + ' · ' + @shamsi.format(r.reviewedAt)}"></div>
+                                    <div th:if="${r.reviewNote != null}" class="pcb-hint" dir="auto" th:text="${r.reviewNote}"></div>
+                                </th:block>
+                            </td>
+                        </tr>
+                        <tr th:if="${rows.rows.isEmpty()}" data-empty-row>
+                            <td colspan="6" style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);">درخواستی با این مشخصات وجود ندارد</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <table class="pcb-table" th:if="${view == 'members'}">
+                    <thead><tr><th>کاربر</th><th>چت‌بات</th><th>اسناد مجاز</th><th>ثبت‌کننده</th><th>عملیات</th></tr></thead>
+                    <tbody>
+                        <tr th:each="m : ${rows.rows}">
+                            <td>
+                                <strong th:text="${m.fullName ?: m.username}"></strong>
+                                <span th:unless="${m.enabled}" class="pcb-badge pcb-badge-neutral">حساب غیرفعال</span>
+                                <div class="pcb-hint mono" dir="ltr" th:text="${m.username}"></div>
+                            </td>
+                            <td th:text="${m.chatbot}"></td>
+                            <td>
+                                <span th:if="${m.allDocuments}" class="pcb-badge pcb-badge-success">همهٔ اسناد</span>
+                                <th:block th:unless="${m.allDocuments}">
+                                    <span th:each="c : ${categories}" th:if="${memberCategories[m.id] != null and memberCategories[m.id].contains(c.id)}"
+                                          class="pcb-badge pcb-badge-info" th:text="${c.name}"></span>
+                                </th:block>
+                            </td>
+                            <td th:text="${m.grantedBy + ' · ' + @shamsi.format(m.createdAt)}"></td>
+                            <td>
+                                <div style="display:flex;gap:0.35rem;">
+                                    <button type="button" class="pcb-btn pcb-btn-sm" data-click="editLimit"
+                                            th:data-name="${(m.fullName ?: m.username) + ' — ' + m.chatbot}" th:data-all="${m.allDocuments}"
+                                            th:data-categories="${memberCategories[m.id] == null ? '' : #strings.listJoin(memberCategories[m.id], ',')}"
+                                            th:data-url="@{/admin/access/members/{id}/limit(id=${m.id})}">محدودهٔ اسناد</button>
+                                    <form method="post" style="margin:0;" th:action="@{/admin/access/members/{id}/remove(id=${m.id})}"
+                                          data-confirm-submit="دسترسی مستقیم این کاربر به چت‌بات برداشته شود؟ محدودیت اسناد او هم برداشته می‌شود و اگر از راه واحد سازمانی دسترسی داشته باشد، همهٔ اسناد را می‌بیند.">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="برداشتن دسترسی"
+                                                th:aria-label="${'برداشتن دسترسی ' + m.username}"><i class="bi bi-person-dash"></i></button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${rows.rows.isEmpty()}" data-empty-row>
+                            <td colspan="5" style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);">کاربری با این مشخصات وجود ندارد</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <th:block th:replace="~{fragments/pager :: pages(${rows})}"></th:block>
+        </div>
+    </main>
+</div>
+
+<!-- One dialog for a request, a new member and a changed limit -->
+<div class="pcb-dialog-backdrop" id="accessDialog">
+    <div class="pcb-dialog">
+        <form id="accessForm" method="post" th:data-add="@{/admin/access/members/add}">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="accessTitle"></h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div id="newMemberFields">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="memberAccount">نام کاربری یا شماره همراه</label>
+                        <input class="pcb-input" dir="ltr" name="account" id="memberAccount" maxlength="150" required>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="memberBot">چت‌بات</label>
+                        <select class="pcb-select" name="chatbotId" id="memberBot" required>
+                            <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}"></option>
+                        </select>
+                    </div>
+                </div>
+                <fieldset style="border:0;margin:0;padding:0;" class="limit-fields">
+                    <legend class="pcb-label">اسنادی که در پاسخ‌ها برای این شخص استفاده می‌شود</legend>
+                    <label class="pcb-switch-row"><input type="radio" name="allDocuments" value="true" data-change="toggleLimit" checked><span>همهٔ اسناد چت‌بات</span></label>
+                    <label class="pcb-switch-row"><input type="radio" name="allDocuments" value="false" data-change="toggleLimit" th:disabled="${categories.isEmpty()}"><span>فقط اسناد این دسته‌ها</span></label>
+                    <div class="document-type-choices" hidden>
+                        <label th:each="c : ${categories}"><input type="checkbox" name="categoryIds" th:value="${c.id}"><span th:text="${c.name}"></span></label>
+                    </div>
+                    <span class="pcb-hint">سند بدون دسته به کاربر محدود نشان داده نمی‌شود. <a th:href="@{/admin/documents/categories}">مدیریت دسته‌ها</a></span>
+                </fieldset>
+
+                <div class="pcb-field" id="reviewNoteField" style="margin-top:0.9rem;">
+                    <label class="pcb-label" for="reviewNote">یادداشت (اختیاری)</label>
+                    <textarea class="pcb-input" name="note" id="reviewNote" rows="2" maxlength="500"></textarea>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-danger" id="rejectButton">رد درخواست</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary" id="acceptButton"></button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/pages/access.js}"></script>
+</body>
+</html>

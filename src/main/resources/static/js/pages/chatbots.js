@@ -72,9 +72,19 @@ function resetModal() {
     const pubChars = document.getElementById('botPublicMaxChars');
     if (pubChars) pubChars.value = '';
     togglePublicFields();
+    setAccess('', '', false);
     setDelegatedMode(false);
     updateBotIconPreview('');
     toggleLlmFields(document.getElementById('llmProviderSelect'));
+}
+
+/** Further departments, managers and requests. The section exists only for the full administrator. */
+function setAccess(further, managers, registration) {
+    if (!document.getElementById('botAccessGroup')) return;
+    const ids = further.split(',');
+    document.querySelectorAll('.bot-further-check').forEach(box => { box.checked = ids.includes(box.value); });
+    document.getElementById('botManagers').value = managers.split(',').join('\n');
+    document.getElementById('botRegistrationOpen').checked = registration;
 }
 
 function setDelegatedMode(restricted) {
@@ -136,6 +146,7 @@ function editBot(btn) {
     const pubChars = document.getElementById('botPublicMaxChars');
     if (pubChars) pubChars.value = btn.dataset.publicmaxchars || '';
     togglePublicFields();
+    setAccess(btn.dataset.further || '', btn.dataset.managers || '', btn.dataset.registration === 'true');
 
     updateBotIconPreview(btn.dataset.icon || '');
     document.getElementById('botDeptId').value = btn.dataset.departmentid || '';

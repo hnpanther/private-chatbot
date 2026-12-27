@@ -10,7 +10,11 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Builds bounded text searches and isolates matching records in older multi-row chunks. */
-record RagLookup(Pattern identifier, List<String> words) {
+record RagLookup(Pattern identifier, List<String> words, List<String> numbers) {
+    RagLookup(Pattern identifier, List<String> words) {
+        this(identifier, words, List.of());
+    }
+
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{Nd}]+");
     private static final Pattern MOBILE = Pattern.compile(
             "(?<![0-9])(?:(?:\\+?98|0098|0)[ -]?)?(9[0-9]{2}[ -]?[0-9]{3}[ -]?[0-9]{4})(?![0-9])");
@@ -39,18 +43,19 @@ record RagLookup(Pattern identifier, List<String> words) {
     static RagLookup parse(String question, String query) {
         String normalized = fold(question);
         var code = CODE.matcher(normalized);
-        if (code.find()) return exact(code.group(1));
+        if (code.find()) return exact(code.group(1), code.group(1));
         var phone = MOBILE.matcher(normalized);
         if (phone.find()) {
             String digits = phone.group(1).replaceAll("[ -]", "");
             return exact("(?:(?:\\+?98|0098|0)[ -]?)?" + digits.substring(0, 3)
-                    + "[ -]?" + digits.substring(3, 6) + "[ -]?" + digits.substring(6));
+                    + "[ -]?" + digits.substring(3, 6) + "[ -]?" + digits.substring(6),
+                    digits.substring(0, 3), digits.substring(3, 6), digits.substring(6));
         }
         var number = NUMBER.matcher(normalized);
         while (number.find()) {
             boolean quantity = QUANTITY_BEFORE.matcher(normalized.substring(0, number.start())).find()
                     || QUANTITY_AFTER.matcher(normalized.substring(number.end())).find();
-            if (!quantity) return exact(number.group());
+            if (!quantity) return exact(number.group(), number.group());
         }
         List<String> words = tokens(fold(query)).filter(w -> w.length() >= 2 && w.length() <= 64)
                 .filter(w -> !STOP.contains(w) && w.chars().anyMatch(Character::isLetter))
@@ -58,9 +63,9 @@ record RagLookup(Pattern identifier, List<String> words) {
         return new RagLookup(null, words);
     }
 
-    /** Prevent a shorter identifier from matching a substring of a longer record. */
-    private static RagLookup exact(String expression) {
-        return new RagLookup(Pattern.compile("(?<![0-9])" + expression + "(?![0-9])"), List.of());
+    /** Prevent a shorter identifier from matching a substring of a longer record. The numbers are looked up in the index. */
+    private static RagLookup exact(String expression, String... numbers) {
+        return new RagLookup(Pattern.compile("(?<![0-9])" + expression + "(?![0-9])"), List.of(), List.of(numbers));
     }
 
     /** Keep letter and digit folding consistent with the indexed PostgreSQL expression. */

@@ -2,6 +2,7 @@ package com.hnp.privatechatbot.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.util.List;
@@ -20,6 +21,7 @@ public class ChatRequest {
     private Long sessionId;
 
     @NotBlank
+    @Size(max = 100_000, message = "متن پیام بیش از اندازه بلند است")
     private String message;
 
     /**
@@ -29,6 +31,7 @@ public class ChatRequest {
     private Boolean thinkingEnabled;
 
     /** Private file ids claimed by this turn. Empty for an ordinary text message. */
+    @Size(max = 50)
     private List<String> attachmentIds;
 
     /**

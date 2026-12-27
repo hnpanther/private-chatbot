@@ -507,7 +507,7 @@ public class KnowledgeDocumentService {
         requireSoleControl(doc, actor, isFullAdmin);
         deleteExistingVectorChunks(doc);
         if (doc.getStoredPath() != null && !doc.getStoredPath().startsWith("external://")) {
-            storageService.deleteQuietly(doc.getStoredPath());
+            storageService.deleteAfterCommit(doc.getStoredPath());
         }
         documentRepository.delete(doc);
         catalogChanged();
@@ -546,6 +546,36 @@ public class KnowledgeDocumentService {
         catalogChanged();
         log.info("Knowledge document validity set: id={}, validity={}, actor={}", documentId,
                 validity == null ? "AUTOMATIC" : validity, actor != null ? actor.getUsername() : "admin");
+    }
+
+    /** Absent in unit tests that do not use categories. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatbotAccessService accessService;
+
+    /** Replaces the categories. They decide what limited users of every assigned chatbot may read. */
+    @Transactional
+    public void setCategories(Long documentId, Collection<Long> categoryIds, User actor, boolean isFullAdmin) {
+        KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
+        Set<Long> wanted = new HashSet<>(categoryIds);
+        if (wanted.equals(categoriesOf(doc))) return;
+        requireSoleControl(doc, actor, isFullAdmin);
+        accessService.requireCategories(wanted);
+        accessService.saveDocumentCategories(documentId, wanted);
+        log.info("Knowledge document categories set: id={}, categories={}, actor={}", documentId, wanted,
+                actor != null ? actor.getUsername() : "admin");
+    }
+
+    /** Adds or removes one category and keeps the others. */
+    @Transactional
+    public void changeCategory(Long documentId, long categoryId, boolean add, User actor, boolean isFullAdmin) {
+        Set<Long> wanted = categoriesOf(loadAuthorizedDocument(documentId, actor, isFullAdmin));
+        if (add) wanted.add(categoryId);
+        else wanted.remove(categoryId);
+        setCategories(documentId, wanted, actor, isFullAdmin);
+    }
+
+    private Set<Long> categoriesOf(KnowledgeDocument doc) {
+        return new HashSet<>(accessService.categoriesByDocument(List.of(doc)).getOrDefault(doc.getId(), List.of()));
     }
 
     /** Stores the automatic decision. A value that a person chose in the meantime stays. */
@@ -1175,8 +1205,11 @@ public class KnowledgeDocumentService {
                 : Collections.emptySet();
         Set<Long> delegatedBotIds = resolveDelegatedRagBotIds(actor);
 
+        if (doc.isGlobalScope()) {
+            throw new SecurityException("تغییر اسناد عمومی سامانه فقط برای مدیر کل مجاز است");
+        }
         boolean ownsDepartment = doc.getDepartment() != null && allowedDeptIds.contains(doc.getDepartment().getId());
-        boolean ownsAssignedBot = !doc.isGlobalScope() && doc.getAssignedChatBots().stream()
+        boolean ownsAssignedBot = doc.getAssignedChatBots().stream()
                 .anyMatch(cb -> (cb.getDepartment() != null && allowedDeptIds.contains(cb.getDepartment().getId()))
                         || (cb.getId() != null && delegatedBotIds.contains(cb.getId())));
         if (!ownsDepartment && !ownsAssignedBot) {

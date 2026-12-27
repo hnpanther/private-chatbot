@@ -189,6 +189,11 @@ public class DocumentStorageService {
         }
     }
 
+    /** Deletes a stored file when the current transaction is committed, and keeps it after a rollback. */
+    public void deleteAfterCommit(String storedRelativePath) {
+        com.hnp.privatechatbot.util.AfterCommit.run(() -> deleteQuietly(storedRelativePath));
+    }
+
     /**
      * Resolves a relative path against the data directory and refuses one that escapes it.
      * Used to reject a client path. Object bytes are read through {@link #openStream}.

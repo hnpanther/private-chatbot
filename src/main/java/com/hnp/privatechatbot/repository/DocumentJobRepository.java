@@ -15,6 +15,8 @@ import java.util.*;
 public class DocumentJobRepository {
     private final JdbcTemplate db;
     private static final int LEASE_SECONDS = 120;
+    /** A document that stops the server this often is not started again without an administrator. */
+    static final int MAX_CRASHES = 3;
     private static final String DUE = """
             ((state='QUEUED' AND available_at<=CURRENT_TIMESTAMP AND
                 (owner_token IS NULL OR lease_until<=CURRENT_TIMESTAMP))
@@ -109,13 +111,19 @@ public class DocumentJobRepository {
     @Transactional
     public Ticket claim(long id) {
         String token = UUID.randomUUID().toString();
+        // A lease that expires while RUNNING means that the process died. Tika outages end in QUEUED instead.
         int n = db.update("""
-                UPDATE document_jobs SET state='RUNNING',owner_token=?,lease_until=?,attempts=attempts+1,
+                UPDATE document_jobs SET crashes=CASE WHEN state='RUNNING' THEN crashes+1 ELSE crashes END,
+                    state='RUNNING',owner_token=?,lease_until=?,attempts=attempts+1,
                     stage='VALIDATING',progress=1,failure=NULL WHERE document_id=? AND
                 """ + DUE, token,now().plusSeconds(LEASE_SECONDS),id);
-        return n == 0 ? null : new Ticket(id,token,
+        if (n == 0) return null;
+        Ticket ticket = new Ticket(id,token,
                 db.queryForObject("SELECT attempts FROM document_jobs WHERE document_id=?", Integer.class,id),
                 db.queryForObject("SELECT kind FROM document_jobs WHERE document_id=?",String.class,id));
+        if (db.queryForObject("SELECT crashes FROM document_jobs WHERE document_id=?", Integer.class,id) < MAX_CRASHES) return ticket;
+        failure(ticket,"پردازش این سند چند بار نیمه‌کاره قطع شد و متوقف ماند. فایل را بررسی کنید و سپس ادامه دهید.",0);
+        return null;
     }
 
     /** Maintain ownership during slow blocking calls. */
@@ -162,7 +170,7 @@ public class DocumentJobRepository {
                     UPDATE document_jobs SET state='PAUSED' WHERE document_id=? AND state IN ('RUNNING','QUEUED')
                     """,id) == 1;
             case "resume" -> db.update("""
-                    UPDATE document_jobs SET state='QUEUED',available_at=CURRENT_TIMESTAMP,attempts=0,failure=NULL
+                    UPDATE document_jobs SET state='QUEUED',available_at=CURRENT_TIMESTAMP,attempts=0,crashes=0,failure=NULL
                     WHERE document_id=? AND state IN ('PAUSED','FAILED')
                     """,id) == 1;
             case "high", "normal", "low" -> db.update("""

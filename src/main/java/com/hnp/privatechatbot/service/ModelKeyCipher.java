@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
  * Keeps the model keys of chatbots encrypted in the database with AES-256-GCM, so a database backup contains no
  * readable key. The encryption key comes only from the environment and is separate from the OTP key.
  *
- * <p>Without an environment key the values stay as typed and a warning is logged. Losing the environment key makes
+ * <p>Without any key the values stay as typed, and a warning is logged. The default key is public, so its use is
+ * reported at every start. Losing the environment key makes
  * the stored keys unreadable, and an administrator must then enter them again.
  */
 @Component
@@ -23,9 +24,11 @@ public class ModelKeyCipher {
 
     private final ChatBotRepository chatBots;
     private final byte[] key;
+    private final boolean publicKey;
 
     public ModelKeyCipher(ChatBotRepository chatBots, @Value("${app.llm.key-encryption-key:}") String configured) {
         this.chatBots = chatBots;
+        this.publicKey = configured != null && configured.startsWith("pcb-default-");
         this.key = configured == null || configured.isBlank() ? null : OtpCryptoUtil.deriveKey32("model-key:" + configured.trim());
     }
 
@@ -57,6 +60,10 @@ public class ModelKeyCipher {
     /** Encrypts keys saved before the encryption was enabled, and names chatbots whose key cannot be read. */
     @EventListener(ApplicationReadyEvent.class)
     public void encryptExisting() {
+        if (publicKey) {
+            log.warn("APP_MODEL_KEY_ENCRYPTION_KEY is not set. Model keys are encrypted with the value from the source code, "
+                    + "which protects nobody who has the code. Set your own value before production");
+        }
         try {
             int plain = 0;
             for (var bot : chatBots.findAll()) {

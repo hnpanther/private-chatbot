@@ -105,7 +105,7 @@ class PublicChatbotSecurityAndLimitsTest {
         RagCitationDto internalCitation = new RagCitationDto(
                 "guide.pdf", "p.2", "excerpt", 1L, Set.of(RagCitationDto.Method.SEMANTIC), 0.91);
         when(llmService.retrieveRag(any(), anyList(), anyString()))
-                .thenReturn(new LlmService.RagRetrievalResult("context", List.of(internalCitation)));
+                .thenReturn(new LlmService.RagRetrievalResult("[منبع: guide.pdf | p.2]\nمتن سند", List.of(internalCitation)));
         when(llmService.publicChat(any(), anyList(), anyString(), any(), anyInt()))
                 .thenReturn("پاسخ تستی چت‌بات عمومی برای بررسی محدودیت‌ها.");
     }
@@ -213,6 +213,19 @@ class PublicChatbotSecurityAndLimitsTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"سوال سوم\"}"))
                 .andExpect(status().isTooManyRequests());
+
+        // A refused request creates no server session, and the model of bot A never saw the file name
+        assertThat(mockMvc.perform(post("/api/public/chat/public-support-a/send")
+                        .with(req -> { req.setRemoteAddr("10.0.0.10"); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"سوال چهارم\"}"))
+                .andReturn().getRequest().getSession(false)).isNull();
+        org.mockito.ArgumentCaptor<LlmService.RagRetrievalResult> evidence =
+                org.mockito.ArgumentCaptor.forClass(LlmService.RagRetrievalResult.class);
+        org.mockito.Mockito.verify(llmService, org.mockito.Mockito.atLeastOnce())
+                .publicChat(any(), anyList(), anyString(), evidence.capture(), anyInt());
+        assertThat(evidence.getAllValues().getFirst().contextText()).contains("متن سند").doesNotContain("guide.pdf");
+        assertThat(evidence.getAllValues().get(1).contextText()).contains("guide.pdf");
 
         // Different IP is unaffected -> 200
         mockMvc.perform(post("/api/public/chat/public-support-a/send")

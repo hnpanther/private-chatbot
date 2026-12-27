@@ -33,6 +33,8 @@ public class ChatbotDelegationService {
     public static final String AUTHORITY_BOT_MANAGE_RAG    = "BOT_GRANT_MANAGE_RAG";
     public static final String AUTHORITY_BOT_EDIT_SETTINGS = "BOT_GRANT_EDIT_SETTINGS";
     public static final String AUTHORITY_BOT_AUDIT_CHATS   = "BOT_GRANT_AUDIT_CHATS";
+    /** Manager of at least one chatbot. Opens {@code /admin/access} for exactly those chatbots. */
+    public static final String AUTHORITY_BOT_MANAGER       = "BOT_MANAGER";
 
     /** Value object describing desired capabilities for a single (role, chatbot) pair. */
     public record GrantSpec(Long chatbotId, boolean canManageRag, boolean canEditSettings, boolean canAuditChats) {
@@ -43,6 +45,10 @@ public class ChatbotDelegationService {
 
     private final ChatbotRoleGrantRepository grantRepository;
     private final ChatBotRepository chatBotRepository;
+
+    /** Absent in unit tests, which then know only group grants. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatbotAccessService accessService;
 
     /** Loads all active grants across all roles keyed by {@code roleId}. */
     @Transactional(readOnly = true)
@@ -124,6 +130,12 @@ public class ChatbotDelegationService {
         }
     }
 
+    /** True when the group manages at least one chatbot. */
+    @Transactional(readOnly = true)
+    public boolean hasGrants(Long roleId) {
+        return !grantRepository.findByRoleId(roleId).isEmpty();
+    }
+
     /** Removes any grants pointing to a chatbot before the chatbot is deleted. */
     @Transactional
     public void deleteGrantsForChatBot(Long chatbotId) {
@@ -145,6 +157,7 @@ public class ChatbotDelegationService {
             if (g.isCanEditSettings()) out.add(AUTHORITY_BOT_EDIT_SETTINGS);
             if (g.isCanAuditChats()) out.add(AUTHORITY_BOT_AUDIT_CHATS);
         }
+        if (!managed(user).isEmpty()) out.add(AUTHORITY_BOT_MANAGER);
         return out;
     }
 
@@ -211,7 +224,23 @@ public class ChatbotDelegationService {
                 ));
     }
 
+    /** True when the person manages a chatbot without a group. */
+    public boolean managesChatBots(User user) {
+        return !managed(user).isEmpty();
+    }
+
+    private List<ChatBot> managed(User user) {
+        return accessService == null ? List.of() : accessService.managedChatBots(user);
+    }
+
+    /** A manager of one chatbot has the same document rights as a group with that grant. The extra rows are not stored. */
     private List<ChatbotRoleGrant> loadGrantsForUser(User user) {
+        List<ChatbotRoleGrant> grants = new ArrayList<>(groupGrants(user));
+        managed(user).forEach(bot -> grants.add(new ChatbotRoleGrant(null, bot, true, false, false)));
+        return grants;
+    }
+
+    private List<ChatbotRoleGrant> groupGrants(User user) {
         if (user == null || user.getRoles() == null || user.getRoles().isEmpty()) {
             return Collections.emptyList();
         }

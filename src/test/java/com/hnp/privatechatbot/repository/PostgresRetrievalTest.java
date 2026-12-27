@@ -3,6 +3,7 @@ package com.hnp.privatechatbot.repository;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.KnowledgeDocument;
+import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.entity.KnowledgeDocument.Validity;
 import com.hnp.privatechatbot.service.DocumentCatalogService;
 import com.hnp.privatechatbot.service.KnowledgeDocumentService;
@@ -64,6 +65,9 @@ class PostgresRetrievalTest {
     @Autowired DepartmentRepository departments;
     @Autowired PublicChatService publicChat;
     @Autowired PublicChatUsageRepository usage;
+    @Autowired ChatbotAccessRepository links;
+    @Autowired com.hnp.privatechatbot.service.ChatbotAccessService access;
+    @Autowired UserRepository people;
 
     private ChatBot bot;
 
@@ -157,7 +161,7 @@ class PostgresRetrievalTest {
     @Test
     void migrationsAreCompleteAndTheNewColumnsExist() {
         assertThat(db.queryForObject("SELECT count(*) FROM flyway_schema_history WHERE NOT success", Integer.class)).isZero();
-        assertThat(db.queryForObject("SELECT max(installed_rank) FROM flyway_schema_history", Integer.class)).isGreaterThanOrEqualTo(11);
+        assertThat(db.queryForObject("SELECT max(installed_rank) FROM flyway_schema_history", Integer.class)).isGreaterThanOrEqualTo(14);
         assertThat(catalog.types()).containsKeys("IMS_PROCEDURE", "WORK_INSTRUCTION", "FORM", "MANUAL");
     }
 
@@ -185,6 +189,78 @@ class PostgresRetrievalTest {
         assertThat(search(true)).hasSize(2);
         documents.deleteDocument(current, null, true);
         documents.deleteDocument(old, null, true);
+    }
+
+    /** Every path of retrieval: catalog list and count, document number, full text, vectors, neighbors and identifiers. */
+    @Test
+    void aLimitedPersonGetsNothingFromOtherCategories() {
+        long open = file("IMS-PR-301-R1.docx", "سقف خرید عمومی هفتاد میلیون");
+        long secret = file("IMS-PR-302-R1.docx", "سقف خرید محرمانه نود میلیون با شناسه 77889900");
+        db.update("INSERT INTO vector_store (id, content, metadata, embedding) VALUES (gen_random_uuid(), 'سقف خرید بدون سند', '{}'::json, ('[1' || repeat(',0', 1023) || ']')::vector)");
+        access.saveCategory(null, "عمومی " + bot.getId());
+        long category = access.categories().stream().filter(c -> c.name().equals("عمومی " + bot.getId())).findFirst().orElseThrow().id();
+        documents.setCategories(open, List.of(category), null, true);
+        User person = new User();
+        person.setUsername("limited-" + System.nanoTime());
+        person.setPassword("x");
+        person.setFullName("کاربر محدود");
+        people.save(person);
+        links.saveMember(bot.getId(), person.getId(), false, List.of(category), "test");
+        Set<Long> allowed = access.allowedDocuments(person, bot);
+        assertThat(allowed).containsExactly(open);
+
+        for (String question : List.of("سقف خرید چقدر است؟", "سقف خرید در IMS-PR-302 چقدر است؟", "شناسه 77889900 مربوط به چیست؟",
+                "لیست روش‌های اجرایی", "تعداد روش‌های اجرایی", "IMS-PR-301 و IMS-PR-302 را مقایسه کن", "سقف خرید محرمانه")) {
+            var everything = llm.retrieveRag(bot, List.of(), question);
+            var limited = llm.retrieveRag(bot, List.of(), question, allowed);
+            assertThat(limited.contextText() + limited.directAnswer() + limited.citations() + limited.withoutSources())
+                    .as(question).doesNotContain("نود", "بدون سند", "302-R1", "2 روش");
+            assertThat(everything).as(question).isNotNull();
+        }
+        assertThat(llm.retrieveRag(bot, List.of(), "سقف خرید چقدر است؟").contextText()).contains("نود", "هفتاد");
+        assertThat(llm.retrieveRag(bot, List.of(), "سقف خرید چقدر است؟", allowed).contextText()).contains("هفتاد");
+        assertThat(vectors.search(bot, "سقف خرید", Set.of(), .6, 20, false, Set.of())).isEmpty();
+        // One hit must be the permitted one, although other passages are equally close.
+        assertThat(vectors.search(bot, "سقف خرید", Set.of(), .6, 1, false, allowed)).extracting(Document::getText).containsExactly("سقف خرید عمومی هفتاد میلیون");
+
+        db.update("DELETE FROM vector_store WHERE content = 'سقف خرید بدون سند'");
+        documents.deleteDocument(open, null, true);
+        documents.deleteDocument(secret, null, true);
+    }
+
+    /** The index must return every form that the expression accepts, and the plan must not read the whole table. */
+    @Test
+    void identifiersAreFoundInEveryFormThroughTheIndex() {
+        String[] forms = {"۰۹۱۲۱۲۳۴۵۶۷", "0912 123 4567", "0912-1234567", "0912123-4567", "+989121234567", "0098 912 123 4567", "9121234567"};
+        String[] others = {"09121234568", "0912 123 45678", "کد 109121234567", "123 و 4567 و 912 جدا", "5".repeat(2_600)};
+        long id = file("numbers.docx", java.util.stream.Stream.concat(java.util.Arrays.stream(forms), java.util.Arrays.stream(others)).toArray(String[]::new));
+        assertThat(llm.retrieveRag(bot, List.of(), "شماره 09121234567 مال کیست؟").contextText()).contains("0912");
+        String phone = "(?<![0-9])(?:(?:\\+?98|0098|0)[ -]?)?912[ -]?123[ -]?4567(?![0-9])";
+        assertThat(text.search(phone, List.of("912", "123", "4567"), 50, doc -> doc)).extracting(Document::getText).containsExactlyInAnyOrder(forms);
+        assertThat(text.search("(?<![0-9])109121234567(?![0-9])", List.of("109121234567"), 50, doc -> doc))
+                .extracting(Document::getText).containsExactly("کد 109121234567");
+        assertThat(text.search(null, List.of("جدا"), 50, doc -> doc)).hasSize(1);
+        assertThat(text.search(null, List.of("numbers"), 50, doc -> doc)).hasSize(12);
+
+        db.execute("SET enable_seqscan = off");
+        try {
+            assertThat(String.join("\n", db.queryForList("EXPLAIN SELECT id FROM vector_store WHERE numbers @> ARRAY['912']::text[] OR numbers && ARRAY['1','2']::text[]", String.class)))
+                    .contains("vector_store_numbers_idx");
+            assertThat(String.join("\n", db.queryForList("EXPLAIN SELECT id FROM vector_store WHERE search_text @@ to_tsquery('simple', 'x')", String.class)))
+                    .contains("vector_store_text_idx");
+        } finally {
+            db.execute("RESET enable_seqscan");
+        }
+        documents.deleteDocument(id, null, true);
+    }
+
+    @Test
+    void searchInTheAccessListsFoldsPersianLettersAndDigits() {
+        long id = links.createRequest(bot.getId(), null, "علي كريمي", "09120001122", null) ? bot.getId() : -1;
+        assertThat(links.requests(List.of(id), "PENDING", "علی کریمی ۰۹۱۲", 10, 0)).hasSize(1);
+        assertThat(links.requests(List.of(id), "PENDING", "100%", 10, 0)).isEmpty();
+        assertThat(links.createRequest(bot.getId(), null, "دیگری", "09120001122", null)).isFalse();
+        assertThat(links.lockRequest(links.requests(List.of(id), "PENDING", "", 10, 0).getFirst().id())).isPresent();
     }
 
     @Test

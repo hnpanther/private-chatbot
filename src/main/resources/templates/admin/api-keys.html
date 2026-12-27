@@ -30,10 +30,15 @@
                     صدور کلید امن (<code class="mono">pck_...</code>) برای سامانه‌های بیرونی که فایل‌ها و قطعات امبدشده آماده را به پایگاه دانش تزریق یا حذف می‌کنند
                 </p>
             </div>
-            <button type="button" class="pcb-btn pcb-btn-primary" data-click="openDialog" data-target="createApiKeyModal">
+            <button type="button" th:if="${externalRagEnabled}" class="pcb-btn pcb-btn-primary" data-click="openDialog" data-target="createApiKeyModal">
                 <i class="bi bi-plus-lg"></i>
                 <span>صدور کلید API جدید</span>
             </button>
+        </div>
+
+        <div th:unless="${externalRagEnabled}" class="pcb-alert pcb-alert-warning">
+            <i class="bi bi-slash-circle"></i>
+            <span>API خارجی در تنظیمات سرور خاموش است (<code class="mono" dir="ltr">EXTERNAL_RAG_API_ENABLED=false</code>) و هیچ کلیدی پذیرفته نمی‌شود.</span>
         </div>
 
         <!-- One-Time Secret Reveal Card -->

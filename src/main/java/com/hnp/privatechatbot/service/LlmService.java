@@ -3,6 +3,7 @@ package com.hnp.privatechatbot.service;
 import com.hnp.privatechatbot.config.AppConfig;
 import com.hnp.privatechatbot.util.AnswerText;
 import com.hnp.privatechatbot.util.LlmEndpoint;
+import com.hnp.privatechatbot.util.OutboundAddress;
 import com.hnp.privatechatbot.repository.RagTextRepository;
 import com.hnp.privatechatbot.repository.ScopedVectorSearch;
 import com.hnp.privatechatbot.dto.RagCitationDto;
@@ -46,6 +47,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -303,7 +305,7 @@ public class LlmService {
     private int readTimeoutSeconds = 300;
 
     /** Lazily-built, thread-safe cache of dedicated ChatClient instances keyed by chatbot ID. */
-    private final ConcurrentHashMap<Long, ChatClient> clientCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, CachedClient> clientCache = new ConcurrentHashMap<>();
 
     /** Chatbots whose Ollama model refused the thinking option. Cleared together with the client cache. */
     private final Set<Long> withoutThinkingOption = ConcurrentHashMap.newKeySet();
@@ -542,6 +544,11 @@ public class LlmService {
      * is unavailable, degrading gracefully on any error.
      */
     public RagRetrievalResult retrieveRag(ChatBot chatBot, List<ChatMessage> history, String userMessage) {
+        return retrieveRag(chatBot, history, userMessage, null);
+    }
+
+    /** @param allowed documents this person may read in addition to the usual rules, or null without a limit */
+    public RagRetrievalResult retrieveRag(ChatBot chatBot, List<ChatMessage> history, String userMessage, Set<Long> allowed) {
         if (!chatBot.isRagEnabled()) {
             log.debug("RAG skipped (disabled on chatbot id={})", chatBot.getId());
             return RagRetrievalResult.empty();
@@ -562,15 +569,15 @@ public class LlmService {
             try {
                 String scopedQuestion = ragQueryHistoryTurns > 0
                         ? CatalogQuery.resolveReference(userMessage, history) : userMessage;
-                var routed = catalogRetrieval.route(chatBot.getId(), scopedQuestion, vectorStore,
-                        ragTopK, ragSimilarityThreshold);
+                var routed = catalogRetrieval.route(new CatalogRetrieval.Scope(chatBot.getId(), allowed), scopedQuestion,
+                        vectorStore, ragTopK, ragSimilarityThreshold);
                 if (routed != null) return routed;
             } catch (RuntimeException e) {
                 log.warn("Document catalog unavailable for bot id={}", chatBot.getId(), e);
                 return new RagRetrievalResult("", List.of(), "فهرست اسناد موقتاً در دسترس نیست.");
             }
         }
-        return retrieveRagResult(chatBot, history, ragQuery, userMessage);
+        return retrieveRagResult(chatBot, history, ragQuery, userMessage, allowed);
     }
 
     /**
@@ -600,13 +607,22 @@ public class LlmService {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
+    /** A client with the settings it was built from. */
+    private record CachedClient(List<Object> settings, ChatClient client) {}
+
     private ChatClient resolveChatClient(ChatBot chatBot) {
         if (chatBot.getLlmProvider() == null
                 || chatBot.getLlmProvider() == ChatBot.LlmProvider.GLOBAL) {
             log.debug("Using global ChatClient for chatbot id={}", chatBot.getId());
             return defaultChatClient;
         }
-        return clientCache.computeIfAbsent(chatBot.getId(), id -> buildChatClient(chatBot));
+        // A request that loaded the chatbot before a change could otherwise store a client with the old settings,
+        // and another application instance would never learn about the change.
+        List<Object> settings = java.util.Arrays.asList(chatBot.getLlmProvider(), chatBot.getLlmBaseUrl(), chatBot.getLlmApiKey(),
+                chatBot.getLlmModel(), chatBot.getLlmTemperature(), chatBot.getLlmTopP(), chatBot.getLlmFrequencyPenalty(),
+                chatBot.getLlmPresencePenalty(), chatBot.getLlmMaxTokens(), chatBot.getLlmContextTokens());
+        return clientCache.compute(chatBot.getId(), (id, cached) -> cached != null && cached.settings().equals(settings)
+                ? cached : new CachedClient(settings, buildChatClient(chatBot))).client();
     }
 
     private ChatClient buildChatClient(ChatBot chatBot) {
@@ -618,6 +634,13 @@ public class LlmService {
             default                -> defaultChatClient;
         };
     }
+
+    /** Sent to a server without a configured key. Servers that need no key, such as a local vLLM, ignore it. */
+    private static final String NO_KEY = "EMPTY";
+
+    /** Hosts allowed as model servers of chatbots. Empty allows every host. */
+    @Value("${app.llm.allowed-hosts:}")
+    private String allowedModelHosts = "";
 
     /** Absent in unit tests, whose keys are plain. */
     @Autowired(required = false)
@@ -631,7 +654,12 @@ public class LlmService {
         String baseUrl   = nonBlank(chatBot.getLlmBaseUrl(), globalBaseUrl);
         // An unreadable key fails here. Sending the global key to the address of this chatbot would leak it.
         String ownKey    = modelKeys == null ? chatBot.getLlmApiKey() : modelKeys.decrypt(chatBot.getLlmApiKey());
-        String storedKey = nonBlank(ownKey, globalApiKey);
+        OutboundAddress.requireModelServer(chatBot.getLlmBaseUrl(), allowedModelHosts);
+        // The global key belongs to the global server. Another server without its own key receives a placeholder.
+        String storedKey = nonBlank(ownKey, OutboundAddress.sameServer(baseUrl, globalBaseUrl) ? globalApiKey : NO_KEY);
+        if (NO_KEY.equals(storedKey)) {
+            log.warn("Chatbot id={} has its own model server but no key, so no key is sent", chatBot.getId());
+        }
         String model     = nonBlank(chatBot.getLlmModel(),   globalModel);
 
         log.debug("Building OpenAI-compatible client: chatbotId={}, baseUrl={}, model={}",
@@ -677,6 +705,7 @@ public class LlmService {
      * synchronous calls and streaming connections honor the configured timeouts.
      */
     private ChatClient buildOllamaClient(ChatBot chatBot) {
+        OutboundAddress.requireModelServer(chatBot.getLlmBaseUrl(), allowedModelHosts);
         String baseUrl = LlmEndpoint.ollamaBaseUrl(nonBlank(chatBot.getLlmBaseUrl(), globalOllamaBaseUrl));
         String model   = nonBlank(chatBot.getLlmModel(),   globalOllamaModel);
 
@@ -729,21 +758,25 @@ public class LlmService {
     }
 
     /** Both search paths share authorization, citation formatting and the final result budget. */
-    private RagRetrievalResult retrieveRagResult(ChatBot chatBot, List<ChatMessage> history, String query, String question) {
+    private RagRetrievalResult retrieveRagResult(ChatBot chatBot, List<ChatMessage> history, String query, String question,
+                                                 Set<Long> allowed) {
         try {
             boolean past = DocumentHistory.of(question).asked();
             String rawKey = chatBot.getRagFilterKey() != null ? chatBot.getRagFilterKey().trim() : "";
             Set<String> filterTags = filterTags(chatBot);
+            Predicate<Document> visible = doc -> isDocumentVisibleToChatBot(doc, chatBot, filterTags, past)
+                    // A passage without a document id has no category, so a limited person cannot see it.
+                    && (allowed == null || allowed.contains(extractDocumentId(doc.getMetadata())));
 
             int candidateK = rawKey.isBlank() ? ragTopK : ragTopK * 5;
             RagLookup lookup = RagLookup.parse(question, query);
             boolean ownerQuestion = lookup.identifier() != null && PhoneOwnerLookup.isQuestion(question)
                     && (chatBot.getSystemPrompt() == null || chatBot.getSystemPrompt().isBlank());
-            List<Document> lexical = searchText(chatBot, filterTags, lookup, ownerQuestion, past);
+            List<Document> lexical = searchText(chatBot, lookup, ownerQuestion, visible);
             String direct = ownerQuestion ? directoryAnswer(lexical, lookup) : null;
             // Similar identifiers are not evidence of identity. Never embed an exact lookup.
             List<Document> semantic = lookup.identifier() == null
-                    ? searchVectors(chatBot, query, filterTags, candidateK, lookup, past) : List.of();
+                    ? searchVectors(chatBot, query, filterTags, candidateK, lookup, past, allowed, visible) : List.of();
             List<Document> primaryResults = mergePassages(lexical, semantic);
 
             if (primaryResults.isEmpty() && ownerQuestion) {
@@ -760,7 +793,7 @@ public class LlmService {
                     .filter(java.util.Objects::nonNull)
                     .collect(Collectors.toSet());
             List<Document> results = expandNeighborsWithinBudget(
-                    primaryResults, chatBot, filterTags, history, question, ownerQuestion, past);
+                    primaryResults, chatBot, history, question, ownerQuestion, visible);
 
             log.debug("RAG: {} primary / {} expanded chunk(s) retrieved for chatbot id={}, key='{}'",
                     primaryResults.size(), results.size(), chatBot.getId(), rawKey);
@@ -849,11 +882,11 @@ public class LlmService {
     }
 
     /** Apply scope before extracting any spreadsheet records or producing snippets. */
-    private List<Document> searchText(ChatBot bot, Set<String> tags, RagLookup lookup, boolean ownerQuestion, boolean past) {
+    private List<Document> searchText(ChatBot bot, RagLookup lookup, boolean ownerQuestion, Predicate<Document> visible) {
         if (textRepository == null) return List.of();
         try {
             return textRepository.search(lookup.identifier() == null ? null : lookup.identifier().pattern(),
-                    lookup.words(), ownerQuestion ? Math.max(2, ragTopK) : ragTopK, doc -> isDocumentVisibleToChatBot(doc, bot, tags, past)
+                    lookup.identifier() == null ? lookup.words() : lookup.numbers(), ownerQuestion ? Math.max(2, ragTopK) : ragTopK, doc -> visible.test(doc)
                             ? lookup.keywordPassage(doc) : null);
         } catch (RuntimeException e) {
             log.warn("Local passage search failed for chatbot id={} ({})", bot.getId(), e.getClass().getSimpleName());
@@ -863,18 +896,19 @@ public class LlmService {
 
     /** A provider outage must not discard successful local matches. */
     private List<Document> searchVectors(ChatBot bot, String query, Set<String> tags, int candidateK, RagLookup lookup,
-                                         boolean past) {
+                                         boolean past, Set<Long> allowed, Predicate<Document> visible) {
         boolean useScopedJdbc = scopedVectorSearch != null && scopedVectorSearch.isAvailable();
         if (!useScopedJdbc && vectorStore == null) return List.of();
         try {
             List<Document> candidates = useScopedJdbc
-                    ? past ? scopedVectorSearch.search(bot, query, tags, ragSimilarityThreshold, ragTopK, true)
+                    ? allowed != null ? scopedVectorSearch.search(bot, query, tags, ragSimilarityThreshold, ragTopK, past, allowed)
+                            : past ? scopedVectorSearch.search(bot, query, tags, ragSimilarityThreshold, ragTopK, true)
                             : scopedVectorSearch.search(bot, query, tags, ragSimilarityThreshold, ragTopK)
                     : vectorStore.similaritySearch(SearchRequest.builder()
                             .query(query).similarityThreshold(ragSimilarityThreshold).topK(candidateK).build());
             if (candidates == null) return List.of();
             return candidates.stream()
-                    .filter(doc -> isDocumentVisibleToChatBot(doc, bot, tags, past))
+                    .filter(visible)
                     .filter(doc -> doc.getScore() != null && Double.isFinite(doc.getScore())
                             && doc.getScore() >= ragSimilarityThreshold)
                     .filter(doc -> doc.getText() != null && !doc.getText().isBlank())
@@ -904,11 +938,10 @@ public class LlmService {
      */
     private List<Document> expandNeighborsWithinBudget(List<Document> primary,
                                                        ChatBot chatBot,
-                                                       Set<String> filterTags,
                                                        List<ChatMessage> history,
                                                        String question,
                                                        boolean ownerQuestion,
-                                                       boolean past) {
+                                                       Predicate<Document> visible) {
         if (primary == null || primary.isEmpty()) {
             return List.of();
         }
@@ -963,7 +996,7 @@ public class LlmService {
                 if (fetched != null) {
                     for (Document n : fetched) {
                         if (n != null && n.getText() != null && !n.getText().isBlank()
-                                && isDocumentVisibleToChatBot(n, chatBot, filterTags, past)) {
+                                && visible.test(n)) {
                             Integer nIdx = extractChunkIndex(n.getMetadata());
                             if (nIdx != null) {
                                 neighborLookup.put(entry.getKey() + ":" + nIdx, n);

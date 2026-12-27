@@ -73,7 +73,7 @@ class ChatAttachmentAdminTest {
 
         service.deleteByAdmin("file-1", "admin");
 
-        verify(storage).deleteQuietly("chat-attachments/a/people.xlsx");
+        verify(storage).deleteAfterCommit("chat-attachments/a/people.xlsx");
         verify(attachmentRepository).delete(file);
     }
 

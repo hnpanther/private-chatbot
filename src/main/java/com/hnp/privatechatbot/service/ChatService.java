@@ -100,6 +100,14 @@ public class ChatService {
         this.chatbotDelegationService = chatbotDelegationService;
     }
 
+    @Autowired(required = false)
+    public void setChatbotAccessService(ChatbotAccessService chatbotAccessService) {
+        this.chatbotAccessService = chatbotAccessService;
+    }
+
+    /** Null in unit tests, which then know only the owning department and group grants. */
+    private ChatbotAccessService chatbotAccessService;
+
     @Value("${app.chat.history-limit:20}")
     private int historyLimit = 20;
 
@@ -115,14 +123,23 @@ public class ChatService {
         }
     }
 
-    /** Snapshot returned after persisting the user turn before opening an asynchronous SSE token stream. */
+    /**
+     * Snapshot returned after persisting the user turn before opening an asynchronous SSE token stream.
+     *
+     * @param replacedMessageId earlier reply that a new one replaces. It stays until the new reply is stored
+     */
     public record PreparedTurn(
             ChatBot chatBot,
             Long sessionId,
             String sessionTitle,
             String userMessage,
-            List<ChatMessage> history
-    ) {}
+            List<ChatMessage> history,
+            Long replacedMessageId
+    ) {
+        public PreparedTurn(ChatBot chatBot, Long sessionId, String sessionTitle, String userMessage, List<ChatMessage> history) {
+            this(chatBot, sessionId, sessionTitle, userMessage, history, null);
+        }
+    }
 
     /** Lightweight DTO used for JSON session search results in the sidebar and quick switcher. */
     public record SessionSummaryDto(
@@ -150,12 +167,13 @@ public class ChatService {
         List<ChatBot> deptBots = effectiveDepartments.isEmpty()
                 ? Collections.emptyList()
                 : chatBotRepository.findByDepartmentsAndActiveTrue(effectiveDepartments);
-        if (chatbotDelegationService == null) {
-            return deptBots;
+        List<ChatBot> delegatedActive = new java.util.ArrayList<>();
+        if (chatbotAccessService != null) {
+            delegatedActive.addAll(chatbotAccessService.usableChatBots(user, effectiveDepartments));
         }
-        List<ChatBot> delegatedActive = chatbotDelegationService.allDelegatedChatbots(user).stream()
-                .filter(ChatBot::isActive)
-                .toList();
+        if (chatbotDelegationService != null) {
+            chatbotDelegationService.allDelegatedChatbots(user).stream().filter(ChatBot::isActive).forEach(delegatedActive::add);
+        }
         if (delegatedActive.isEmpty()) {
             return deptBots;
         }
@@ -357,7 +375,7 @@ public class ChatService {
 
     /**
      * Step 1 of SSE streaming: validates access, creates or loads the session, persists the user turn
-     * (or removes the last assistant reply when {@code regenerateLast} is true), and commits the short
+     * (or names the last assistant reply as replaceable when {@code regenerateLast} is true), and commits the short
      * database transaction so no JDBC connection is held open during LLM token generation.
      */
     @Transactional
@@ -366,16 +384,19 @@ public class ChatService {
                                              Long sessionId,
                                              String userMessage,
                                              boolean regenerateLast) {
+        if (regenerateLast) requireAdvancedTools(user);
         ChatBot chatBot = authorizedBot(user, chatbotId);
         ChatSession session = sessionId == null
                 ? newSession(user, chatBot, userMessage)
                 : ownedSession(user, sessionId, chatbotId);
 
         String effectiveUserMessage = userMessage;
+        Long replaced = null;
         if (regenerateLast && sessionId != null) {
             List<ChatMessage> allMsgs = messageRepository.findBySessionOrderByCreatedAtAsc(session);
             if (!allMsgs.isEmpty() && allMsgs.getLast().getRole() == ChatMessage.Role.ASSISTANT) {
-                messageRepository.delete(allMsgs.removeLast());
+                // Kept until a new reply exists, because the model may fail or the user may stop it.
+                replaced = allMsgs.removeLast().getId();
             }
             if (!allMsgs.isEmpty() && allMsgs.getLast().getRole() == ChatMessage.Role.USER) {
                 effectiveUserMessage = allMsgs.getLast().getContent();
@@ -392,8 +413,48 @@ public class ChatService {
         session.setUpdatedAt(LocalDateTime.now());
         sessionRepository.save(session);
 
-        List<ChatMessage> history = loadRecentHistoryExcludingLatestUserTurn(session, effectiveUserMessage);
-        return new PreparedTurn(chatBot, session.getId(), session.getTitle(), effectiveUserMessage, history);
+        List<ChatMessage> history = loadRecentHistoryExcludingLatestUserTurn(session, effectiveUserMessage, replaced);
+        return new PreparedTurn(chatBot, session.getId(), session.getTitle(), effectiveUserMessage, history, replaced);
+    }
+
+    /** Step 2 for a regenerated reply: stores the new reply and removes the one it replaces in the same transaction. */
+    @Transactional
+    public ChatMessage finalizeStreamingTurn(PreparedTurn turn, User user, String fullAnswer, List<RagCitationDto> citations,
+                                             int estimatedInputTokens, List<ReplyBlock> blocks) {
+        int tokens = estimatedInputTokens;
+        if (turn.replacedMessageId() != null) {
+            ChatMessage old = messageRepository.findOwnedByUser(turn.replacedMessageId(), user).orElse(null);
+            if (old != null) {
+                // Used tokens stay used. Without this, repeating a reply would refill the quota of the day.
+                if (old.getCreatedAt() != null && old.getCreatedAt().toLocalDate().equals(java.time.LocalDate.now())) {
+                    tokens += count(old.getInputTokens()) + count(old.getOutputTokens());
+                }
+                messageRepository.delete(old);
+            }
+        }
+        return finalizeStreamingTurn(turn.sessionId(), user, fullAnswer, citations, tokens, blocks);
+    }
+
+    private static int count(Integer tokens) {
+        return tokens == null ? 0 : tokens;
+    }
+
+    /**
+     * Stores the tokens of a turn that read a long document and then produced no reply, so that stopping it does not
+     * bypass the quota. A reply that should have been replaced stays and carries them.
+     */
+    @Transactional
+    public void recordUnansweredReading(PreparedTurn turn, User user, int readChars) {
+        if (readChars <= 0) return;
+        int tokens = Math.max(1, readChars / 3);
+        ChatMessage old = turn.replacedMessageId() == null ? null
+                : messageRepository.findOwnedByUser(turn.replacedMessageId(), user).orElse(null);
+        if (old != null) {
+            old.setInputTokens(count(old.getInputTokens()) + tokens);
+            return;
+        }
+        ChatSession session = sessionRepository.findByIdAndUser(turn.sessionId(), user).orElse(null);
+        if (session != null) persistAnswer(session, "پاسخ پیش از کامل شدن متوقف شد.", List.of(), List.of(), tokens);
     }
 
     /**
@@ -436,6 +497,7 @@ public class ChatService {
         if (newTitle == null || newTitle.isBlank()) {
             throw new IllegalArgumentException("Session title cannot be empty");
         }
+        requireAdvancedTools(user);
         ChatSession session = getSession(sessionId, user);
         session.setTitle(truncate(newTitle.trim(), 120));
         session.setUpdatedAt(LocalDateTime.now());
@@ -445,6 +507,7 @@ public class ChatService {
     /** Toggles the pinned status of an existing conversation owned by the user. */
     @Transactional
     public ChatSession togglePinSession(Long sessionId, User user) {
+        requireAdvancedTools(user);
         ChatSession session = getSession(sessionId, user);
         session.setPinned(!session.isPinned());
         return sessionRepository.save(session);
@@ -517,6 +580,7 @@ public class ChatService {
     /** Exports an entire conversation session into a clean, RTL-friendly Markdown transcript. */
     @Transactional(readOnly = true)
     public String exportSessionMarkdown(Long sessionId, User user, ShamsiDateUtil shamsi) {
+        requireAdvancedTools(user);
         ChatSession session = getSession(sessionId, user);
         List<ChatMessage> messages = messageRepository.findBySessionOrderByCreatedAtAsc(session);
 
@@ -581,12 +645,13 @@ public class ChatService {
         messageRepository.save(userMsg);
     }
 
-    private List<ChatMessage> loadRecentHistoryExcludingLatestUserTurn(ChatSession session, String userMessage) {
+    private List<ChatMessage> loadRecentHistoryExcludingLatestUserTurn(ChatSession session, String userMessage, Long replaced) {
         List<ChatMessage> history = messageRepository.findLastNBySession(session, Math.max(1, historyLimit));
         if (history == null || history.isEmpty()) {
             return Collections.emptyList();
         }
         List<ChatMessage> mutable = new java.util.ArrayList<>(history);
+        mutable.removeIf(message -> replaced != null && replaced.equals(message.getId()));
         Collections.reverse(mutable);
         if (!mutable.isEmpty()
                 && mutable.getLast().getRole() == ChatMessage.Role.USER
@@ -611,14 +676,31 @@ public class ChatService {
                 user.getDepartments(), departmentRepository.findAll(), true);
     }
 
+    /** Export, rename, pin and regenerate are offered only with this permission, so the server asks for it as well. */
+    private static void requireAdvancedTools(User user) {
+        if (!user.hasPermission(Permission.CHAT_ADVANCED_TOOLS)) {
+            throw new SecurityException("گروه شما اجازهٔ استفاده از این ابزار را ندارد.");
+        }
+    }
+
     /** Throws {@link SecurityException} if a non-admin user tries to use a chatbot outside their effective department hierarchy. */
     private void verifyAccess(User user, ChatBot chatBot) {
+        if (!chatBot.isActive()) {
+            throw new SecurityException("این چت‌بات غیرفعال است.");
+        }
+        if (!user.hasPermission(Permission.CHAT_USE)) {
+            throw new SecurityException("گروه شما اجازهٔ گفتگو با چت‌بات را ندارد.");
+        }
         if (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
             return;
         }
         Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
         boolean hasAccess = effectiveDepartments.stream()
                 .anyMatch(d -> d.getId().equals(chatBot.getDepartment().getId()));
+        if (!hasAccess && chatbotAccessService != null) {
+            hasAccess = chatbotAccessService.usableChatBots(user, effectiveDepartments).stream()
+                    .anyMatch(b -> b.getId().equals(chatBot.getId()));
+        }
         if (!hasAccess && chatbotDelegationService != null) {
             hasAccess = chatbotDelegationService.allDelegatedChatbots(user).stream()
                     .anyMatch(b -> b.getId().equals(chatBot.getId()));
@@ -682,8 +764,10 @@ public class ChatService {
                 || (inline != null && !inline.isBlank())
                 || (attachmentIds != null && !attachmentIds.isEmpty());
         boolean org = useOrganizationalRag(chatBot, retrievalMode, filesPresent);
+        java.util.Set<Long> allowed = org && chatbotAccessService != null ? chatbotAccessService.allowedDocuments(user, chatBot) : null;
         LlmService.RagRetrievalResult rag = org
-                ? LlmService.RagRetrievalResult.withFiles(llmService.retrieveRag(chatBot, history, question), inline)
+                ? LlmService.RagRetrievalResult.withFiles(allowed == null ? llmService.retrieveRag(chatBot, history, question)
+                        : llmService.retrieveRag(chatBot, history, question, allowed), inline)
                 : LlmService.RagRetrievalResult.empty();
         if (org && !filesPresent && wholeDocumentReader != null) {
             rag = wholeDocumentReader.read(chatBot, history, question, rag,

@@ -103,12 +103,18 @@ public class PgVectorJdbcChunkStore {
                     "Invalid embedding dimension at chunk " + chunkIndex + ": expected "
                             + expectedDimensions + " floats, received " + embedding.size());
         }
+        boolean zero = true;
         for (int j = 0; j < embedding.size(); j++) {
             Double val = embedding.get(j);
-            if (val == null || !Double.isFinite(val)) {
+            // pgvector stores 32-bit numbers, so a finite double can still be infinite there.
+            zero &= val != null && val.floatValue() == 0f;
+            if (val == null || !Float.isFinite(val.floatValue())) {
                 throw new IllegalArgumentException(
                         "Invalid non-finite float value at chunk " + chunkIndex + ", index " + j);
             }
+        }
+        if (zero) {
+            throw new IllegalArgumentException("The embedding of chunk " + chunkIndex + " contains only zeros and has no direction");
         }
     }
 

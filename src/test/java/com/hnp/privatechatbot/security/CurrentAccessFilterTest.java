@@ -98,11 +98,11 @@ class CurrentAccessFilterTest {
         person.setPassword(encoder.encode("first-pass"));
         em.flush();
         signInAgain();
-        users.changeLoginType(person.getId(), User.LOGIN_TYPE_AD_ONLY);
+        person.setLoginType(User.LOGIN_TYPE_AD_ONLY);
         em.flush();
         mvc.perform(get("/chat").session(session)).andExpect(redirectedUrl("/login"));
 
-        users.changeLoginType(person.getId(), User.LOGIN_TYPE_ANY);
+        person.setLoginType(User.LOGIN_TYPE_ANY);
         em.flush();
         signInAgain();
         users.deleteUser(person.getId(), "admin");
@@ -160,7 +160,7 @@ class CurrentAccessFilterTest {
         for (String weak : List.of("short", "          ".substring(0, 9), "first-pass", "Revoked_User", "ر".repeat(37))) {
             change("first-pass", weak, weak).andExpect(flash().attributeExists("errorMsg"));
         }
-        users.changeLoginType(person.getId(), User.LOGIN_TYPE_AD_ONLY);
+        person.setLoginType(User.LOGIN_TYPE_AD_ONLY);
         em.flush();
         assertThatThrownBy(() -> users.changeOwnPassword("revoked_user", "first-pass", "second-pass"))
                 .isInstanceOf(IllegalArgumentException.class);

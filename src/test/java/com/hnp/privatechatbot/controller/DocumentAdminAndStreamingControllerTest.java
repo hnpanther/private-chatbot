@@ -114,7 +114,7 @@ class DocumentAdminAndStreamingControllerTest {
         String body = mockMvc.perform(asyncDispatch(result)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(body).contains("event:token", "event:blocks", "April", "event:done");
-        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq(reply), anyList(), anyInt(),
+        verify(chatService).finalizeStreamingTurn(argThat((ChatService.PreparedTurn t) -> t != null && t.sessionId() == 77L), eq(alice), eq(reply), anyList(), anyInt(),
                 argThat(blocks -> blocks.size() == 1 && blocks.getFirst().type().equals("table")));
     }
 
@@ -147,7 +147,7 @@ class DocumentAdminAndStreamingControllerTest {
         verify(chatService).prepareStreamingTurn(alice, 5L, null, "chart", false);
         verify(chatService).openEvidence(eq(alice), eq(hrBot), eq(77L), any(), eq("chart"), any(), any(), any(), eq(false), any());
         verify(llmService, org.mockito.Mockito.times(2)).streamChat(eq(hrBot), anyList(), eq("chart"), eq(rag), any());
-        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq(reply), anyList(), anyInt(),
+        verify(chatService).finalizeStreamingTurn(argThat((ChatService.PreparedTurn t) -> t != null && t.sessionId() == 77L), eq(alice), eq(reply), anyList(), anyInt(),
                 argThat(blocks -> blocks.size() == 1 && blocks.getFirst().type().equals("chart")));
     }
 
@@ -169,7 +169,7 @@ class DocumentAdminAndStreamingControllerTest {
 
         ChatMessage savedMsg = new ChatMessage();
         savedMsg.setId(501L);
-        when(chatService.finalizeStreamingTurn(eq(77L), eq(alice), eq("درود بر شما"), anyList(), anyInt(), anyList()))
+        when(chatService.finalizeStreamingTurn(argThat((ChatService.PreparedTurn t) -> t != null && t.sessionId() == 77L), eq(alice), eq("درود بر شما"), anyList(), anyInt(), anyList()))
                 .thenReturn(savedMsg);
 
         ChatRequest req = new ChatRequest();
@@ -232,7 +232,7 @@ class DocumentAdminAndStreamingControllerTest {
         }
         String events = mockMvc.perform(asyncDispatch(stream)).andReturn().getResponse().getContentAsString();
         assertThat(events).contains("event:error").doesNotContain("event:done");
-        verify(chatService).finalizeStreamingTurn(eq(77L), eq(alice), eq("partial"), anyList(), anyInt(), anyList());
+        verify(chatService).finalizeStreamingTurn(argThat((ChatService.PreparedTurn t) -> t != null && t.sessionId() == 77L), eq(alice), eq("partial"), anyList(), anyInt(), anyList());
 
         when(chatService.sendMessage(eq(alice), eq(5L), eq(77L), eq("hello"), any(), any(), any(), any(), anyBoolean()))
                 .thenReturn(new ChatService.ChatResult(77L, "hello", "ok"));
@@ -262,7 +262,7 @@ class DocumentAdminAndStreamingControllerTest {
 
         ChatMessage savedMsg = new ChatMessage();
         savedMsg.setId(502L);
-        when(chatService.finalizeStreamingTurn(eq(88L), eq(bob), eq("پاسخ عادی"), anyList(), anyInt(), anyList()))
+        when(chatService.finalizeStreamingTurn(argThat((ChatService.PreparedTurn t) -> t != null && t.sessionId() == 88L), eq(bob), eq("پاسخ عادی"), anyList(), anyInt(), anyList()))
                 .thenReturn(savedMsg);
 
         ChatRequest req = new ChatRequest();

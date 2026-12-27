@@ -247,6 +247,9 @@ public class AppSettingService {
     /** Updates global token quota settings from the Admin Settings UI. */
     @Transactional
     public void updateGlobalTokenLimits(Long dailyLimit, Long monthlyLimit, String actorUsername) {
+        if ((dailyLimit != null && dailyLimit < 0) || (monthlyLimit != null && monthlyLimit < 0)) {
+            throw new IllegalArgumentException("سقف توکن نمی‌تواند منفی باشد. صفر یعنی بدون سقف.");
+        }
         long safeDaily = dailyLimit != null && dailyLimit > 0 ? dailyLimit : 0L;
         long safeMonthly = monthlyLimit != null && monthlyLimit > 0 ? monthlyLimit : 0L;
 
@@ -409,7 +412,7 @@ public class AppSettingService {
                 byte[] generated = new byte[32];
                 new SecureRandom().nextBytes(generated);
                 Files.createDirectories(keyPath.getParent());
-                Files.writeString(keyPath, Base64.getEncoder().encodeToString(generated));
+                writePrivately(keyPath, Base64.getEncoder().encodeToString(generated));
                 cachedOtpKey32 = generated;
             } catch (Exception ex) {
                 log.warn("Could not persist OTP key file under data-dir; using ephemeral session key");
@@ -419,6 +422,15 @@ public class AppSettingService {
             }
             return cachedOtpKey32;
         }
+    }
+
+    /** Only the account of this application may read the key. Windows inherits the permissions of the data folder. */
+    private static void writePrivately(Path file, String text) throws IOException {
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.createFile(file, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+        }
+        Files.writeString(file, text);
     }
 
     private String rawSetting(String key, String fallback) {

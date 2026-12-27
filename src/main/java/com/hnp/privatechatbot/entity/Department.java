@@ -59,7 +59,7 @@ public class Department {
     @EqualsAndHashCode.Exclude
     private Department parent;
 
-    @OneToMany(mappedBy = "department", cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "department")
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     private List<ChatBot> chatBots = new ArrayList<>();

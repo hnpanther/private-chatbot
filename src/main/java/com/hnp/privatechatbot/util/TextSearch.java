@@ -68,12 +68,22 @@ public final class TextSearch {
         return words(query).stream().allMatch(folded::contains);
     }
 
+    /** Folded form of a trusted SQL expression, for repositories without JPA. Compare it with {@link #patterns}. */
+    public static String sql(String expression) {
+        return "translate(lower(" + expression + "), '" + FROM + "', '" + TO + "')";
+    }
+
+    /** One {@code LIKE} pattern with the escape character {@code \} for each word. */
+    public static List<String> patterns(String query) {
+        // The wildcards of LIKE are ordinary characters in file names such as report_2024.pdf.
+        return words(query).stream()
+                .map(word -> "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%").toList();
+    }
+
     /** Database variant. A blank search text matches every row. */
     public static Predicate matches(CriteriaBuilder cb, String query, List<Expression<String>> columns) {
         List<Predicate> all = new ArrayList<>();
-        for (String word : words(query)) {
-            // The wildcards of LIKE are ordinary characters in file names such as report_2024.pdf.
-            String pattern = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        for (String pattern : patterns(query)) {
             all.add(cb.or(columns.stream()
                     .map(column -> cb.like(cb.function("translate", String.class, cb.lower(column),
                             cb.literal(FROM), cb.literal(TO)), pattern, '\\'))

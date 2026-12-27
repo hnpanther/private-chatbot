@@ -27,14 +27,31 @@ public class CatalogRetrieval {
     private final DocumentCatalogService catalog;
     private final RagTextRepository text;
 
-    /** Return null for ordinary chat so hybrid and directory paths stay intact. */
+    /** The chatbot, and the documents one person may read there or null without a limit. */
+    record Scope(long bot, Set<Long> allowed) {}
+
+    /** Every catalog answer starts here, so a limited person sees no other document in a list, a count or a message. */
+    private List<CatalogEntry> visible(Scope scope, String type, List<String> keys, boolean history) {
+        List<CatalogEntry> found = history ? catalog.visible(scope.bot(), type, keys, true) : catalog.visible(scope.bot(), type, keys);
+        return scope.allowed() == null ? found : found.stream().filter(e -> scope.allowed().contains(e.id())).toList();
+    }
+
+    private int countVisible(Scope scope, String type) {
+        return scope.allowed() == null ? catalog.countVisible(scope.bot(), type) : visible(scope, type, List.of(), false).size();
+    }
+
     RagRetrievalResult route(long bot, String question, VectorStore vectors, int budget, double threshold) {
+        return route(new Scope(bot, null), question, vectors, budget, threshold);
+    }
+
+    /** Return null for ordinary chat so hybrid and directory paths stay intact. */
+    RagRetrievalResult route(Scope bot, String question, VectorStore vectors, int budget, double threshold) {
         Map<String, String> types = catalog.types();
         CatalogQuery query = CatalogQuery.parse(question, types);
         if (query == null) return null;
         if (!query.keys().isEmpty() && !query.type().isBlank() && query.keys().stream().allMatch(k -> k.matches("[a-z].*"))) {
             // A full code identifies the document. The type named in the question is often used loosely.
-            var typed = catalog.visible(bot, query.type(), query.keys(), true);
+            var typed = visible(bot, query.type(), query.keys(), true);
             boolean incomplete = query.keys().stream().anyMatch(k -> typed.stream().noneMatch(e -> e.key().equals(k)));
             if (incomplete) query = new CatalogQuery(query.intent(), "", query.keys(), query.search());
         }
@@ -46,12 +63,12 @@ public class CatalogRetrieval {
         return answer(query, types, bot, question, vectors, budget, threshold);
     }
 
-    private RagRetrievalResult answer(CatalogQuery query, Map<String, String> types, long bot, String question,
+    private RagRetrievalResult answer(CatalogQuery query, Map<String, String> types, Scope bot, String question,
                                       VectorStore vectors, int budget, double threshold) {
         if (query.keys().size() > budget) return direct("برای مقایسه، تعداد کمتری سند را در هر درخواست انتخاب کنید.");
         DocumentHistory history = DocumentHistory.of(question);
-        List<CatalogEntry> visible = history.asked() ? catalog.visible(bot, query.type(), query.keys(), true)
-                : catalog.visible(bot, query.type(), query.keys());
+        List<CatalogEntry> visible = history.asked() ? visible(bot, query.type(), query.keys(), true)
+                : visible(bot, query.type(), query.keys(), false);
         if (history.obsolete() && query.keys().isEmpty()) {
             visible = visible.stream().filter(CatalogEntry::superseded).toList();
         }
@@ -158,7 +175,7 @@ public class CatalogRetrieval {
             case DOCUMENT_QA, COMPARE -> topicsOnly ? inventory : !hasEvidence ? "در اسناد انتخاب‌شده شواهد کافی پیدا نشد." : null;
         };
         var trace = new RagCitationDto.Diagnostics(query.intent().name(), query.type(),
-                String.join(", ", query.keys()), query.keys().isEmpty() ? visible.size() : catalog.countVisible(bot, query.type()),
+                String.join(", ", query.keys()), query.keys().isEmpty() ? visible.size() : countVisible(bot, query.type()),
                 groups.size(), files, chunks,
                 citations.size() - files, answer == null);
         citations.set(0, citations.getFirst().withDiagnostics(trace));
@@ -169,9 +186,9 @@ public class CatalogRetrieval {
     }
 
     /** Every requested number exists, but only in revisions that are no longer valid. */
-    private boolean onlySuperseded(long bot, CatalogQuery query, java.util.Collection<List<CatalogEntry>> valid) {
+    private boolean onlySuperseded(Scope bot, CatalogQuery query, java.util.Collection<List<CatalogEntry>> valid) {
         var missing = query.keys().stream().filter(k -> valid.stream().noneMatch(g -> g.getFirst().key().equals(k))).toList();
-        return !missing.isEmpty() && catalog.visible(bot, query.type(), missing, true).stream().anyMatch(CatalogEntry::superseded);
+        return !missing.isEmpty() && visible(bot, query.type(), missing, true).stream().anyMatch(CatalogEntry::superseded);
     }
 
     private static String place(CatalogEntry entry, String location) {

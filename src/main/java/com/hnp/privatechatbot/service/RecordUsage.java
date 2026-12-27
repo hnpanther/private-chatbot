@@ -28,7 +28,10 @@ public class RecordUsage {
                 new Check("سند بارگذاری‌شده", "SELECT count(*) FROM knowledge_documents WHERE uploaded_by = ?", username),
                 new Check("گزارش دیتابیس", "SELECT count(*) FROM data_reports WHERE updated_by = ?", username),
                 new Check("اجرای گزارش", "SELECT count(*) FROM data_report_runs WHERE username = ?", username),
-                new Check("کلید API", "SELECT count(*) FROM api_keys WHERE created_by = ?", username)));
+                new Check("کلید API", "SELECT count(*) FROM api_keys WHERE created_by = ?", username),
+                new Check("چت‌بات تحت مدیریت", "SELECT count(*) FROM chatbot_managers WHERE user_id = ?", id),
+                new Check("دسترسی چت‌بات", "SELECT count(*) FROM chatbot_members WHERE user_id = ?", id),
+                new Check("درخواست دسترسی", "SELECT count(*) FROM access_requests WHERE user_id = ?", id)));
     }
 
     public void requireUnusedChatBot(Long id, String name) {
@@ -36,7 +39,10 @@ public class RecordUsage {
                 new Check("گفتگو", "SELECT count(*) FROM chat_sessions WHERE chatbot_id = ?", id),
                 new Check("پیوست گفتگو", "SELECT count(*) FROM chat_attachments WHERE chatbot_id = ?", id),
                 new Check("سند متصل", "SELECT count(*) FROM knowledge_document_chatbots WHERE chatbot_id = ?", id),
-                new Check("گزارش دیتابیس", "SELECT count(*) FROM data_report_chatbots WHERE chatbot_id = ?", id)));
+                new Check("گزارش دیتابیس", "SELECT count(*) FROM data_report_chatbots WHERE chatbot_id = ?", id),
+                new Check("روز مصرف عمومی", "SELECT count(*) FROM public_chat_usage WHERE chatbot_id = ?", id),
+                new Check("کاربر عضو", "SELECT count(*) FROM chatbot_members WHERE chatbot_id = ?", id),
+                new Check("درخواست دسترسی", "SELECT count(*) FROM access_requests WHERE chatbot_id = ?", id)));
     }
 
     public void requireUnusedDepartment(Long id, String name) {
@@ -44,6 +50,7 @@ public class RecordUsage {
                 new Check("واحد زیرمجموعه", "SELECT count(*) FROM departments WHERE parent_id = ?", id),
                 new Check("کاربر", "SELECT count(*) FROM user_departments WHERE department_id = ?", id),
                 new Check("چت‌بات", "SELECT count(*) FROM chatbots WHERE department_id = ?", id),
+                new Check("چت‌بات مشترک", "SELECT count(*) FROM chatbot_departments WHERE department_id = ?", id),
                 new Check("سند", "SELECT count(*) FROM knowledge_documents WHERE department_id = ?", id),
                 new Check("گزارش دیتابیس", "SELECT count(*) FROM data_report_departments WHERE department_id = ?", id)));
     }

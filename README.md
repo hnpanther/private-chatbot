@@ -8,7 +8,8 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 
 - **Real-time SSE token streaming** — word-by-word live response generation (`POST /api/chat/stream`) with server-side filtering of `<think>` and `<thought>` reasoning blocks, incremental Markdown/code rendering, **"Stop Generating"** abort control, and per-chatbot / per-turn **Thinking** and **RAG** toggles
 - **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed **one file at a time per application instance in priority order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
-- **Hybrid retrieval** — Flyway V4 indexes existing passage text and filenames in PostgreSQL. Keyword search and semantic ranking share the same chatbot permissions and result budget. Phone and identifier lookups use exact local matching and skip embeddings. Newly processed Excel workbooks keep separate rows. Reprocess older workbooks to restore records split across chunk boundaries.
+- **Access per person** — A chatbot can have further departments, several managers and single members. A member can be limited to document categories, and people can ask for access themselves.
+- **Hybrid retrieval** — Flyway V14 stores and indexes existing passage text and filenames in PostgreSQL. Keyword search and semantic ranking share the same chatbot permissions and result budget. Phone and identifier lookups use exact local matching and skip embeddings. Newly processed Excel workbooks keep separate rows. Reprocess older workbooks to restore records split across chunk boundaries.
 - **Database reports** — answers from one external read-only PostgreSQL, SQL Server, Oracle or MySQL database through `SELECT` statements approved by an administrator. See [Database reports](#database-reports)
 - **Native thinking controls** — the chatbot default and authorized per-turn override apply to synchronous and streaming requests. Ollama receives a Boolean `think` for switchable Qwen3 and DeepSeek-R1 models. OpenAI-compatible Qwen deployments use `LLM_QWEN_THINKING_MODE`. Fixed Thinking/Instruct variants and unrelated models receive no Qwen extension. Confirm the inference server and chat template support the chosen field.
 - **Administrator diagnostics** — only `ROLE_ADMIN` receives retrieval methods and semantic similarity percentages in live chat, saved replies and chat audit. A grouped citation reports the highest cosine similarity for its selected passages. Exact and keyword matches alone have no semantic score. Older replies keep their original citations.
@@ -147,12 +148,25 @@ Default credentials (change immediately in production):
 
 ## Environment Variables
 
+For a production server start with the [deployment guide](deploy/README.md). It lists the required settings and the commands that create random keys on Linux and Windows.
+
 | Variable                | Default                                          | Description |
 |-------------------------|--------------------------------------------------|-------------|
 | `DB_URL`                | `jdbc:postgresql://localhost:5433/chatbot_db`    | PostgreSQL JDBC URL |
 | `DB_USERNAME`           | `postgres`                                       | Database username |
 | `DB_PASSWORD`           | `postgres`                                       | Database password |
 | `DB_POOL_SIZE` | `24` | Database connections per instance. Keep it above the limit of simultaneous model requests (16) |
+| `DB_CONNECTION_TIMEOUT_MS` | `10000` | Longest wait for a free database connection |
+| `LLM_MAX_CONCURRENT_PER_USER` | `4` | Answers that one account may run at the same time |
+| `LLM_ALLOWED_HOSTS` | *(empty)* | Hosts that a chatbot may use as its own model server, separated by commas. Empty allows every host |
+| `EXTERNAL_RAG_API_ENABLED` | `false` | Opens `/api/v1/external`. When `false` it answers 404 and no API key can be created |
+| `REGISTRATION_ENABLED` | `false` | Opens `/register` and `/account/access`. When `false` both answer 404 |
+| `REGISTRATION_REQUESTS_PER_HOUR` | `10` | Access requests from one IP address in an hour |
+| `REGISTRATION_MAX_PENDING` | `500` | No new access request is accepted while this many wait |
+| `APP_TIME_ZONE` | `Asia/Tehran` | Zone of all stored and displayed times. Set it as an environment variable |
+| `APP_LOG_LEVEL` | `INFO` | Log level of the application packages |
+| `THYMELEAF_CACHE` | `true` | `false` reloads templates on every request, for development |
+| `SCHEDULER_POOL_SIZE` | `4` | Threads for scheduled jobs |
 | `AI_BASE_URL`           | `http://localhost:8001`                          | **Global chat API base URL. Must end with `/v1`.** The SDK appends `/chat/completions` automatically. Example: `http://localhost:8001/v1` |
 | `AI_API_KEY`            | `changeme`                                       | Global chat API key. For custom authorization, prefix with `apikey `: `apikey 283de96a-...`. For standard OpenAI-compatible APIs use the bare key or `Bearer <key>`. |
 | `AI_CHAT_MODEL`         | `DeepSeek-R1-qwen-7b-awq`                       | Chat model name as returned by the provider |
@@ -293,6 +307,30 @@ To opt in with an existing internal clamd, set `RAG_CLAMD_ENABLED=true`, `RAG_CL
 
 To use the optional Compose overlay, preload the approved local ClamAV image on the Docker host. Set `CLAMAV_IMAGE` to the imported tag or digest. Supply current trusted signature databases under `deploy/docker/app/data/clamav/` readable by the container user. From `deploy/docker/app` run `docker compose -f docker-compose.yml -f compose.clamav.yml up -d --pull never` after enabling the flag. The overlay supplies the scanner hostname, mounts signatures read-only, starts clamd directly, publishes no scanner port and disables image pulls for the scanner. No image, definitions or internet updater are bundled. Update signatures through the organization's offline transfer process and verify scanner readiness after restart.
 
+## Access to chatbots, managers and self-registration
+
+A person can use a chatbot through a department or as a member.
+
+| Setting on `/admin/chatbots` | Effect |
+|---|---|
+| Department | Users of this department and of its parents can use the chatbot. Department managers administer it |
+| Further departments | Their users can use the chatbot too. Their managers do not administer it |
+| Managers | Several persons, entered by username or mobile number |
+| Requests for access | People may ask for this chatbot, if `REGISTRATION_ENABLED=true` |
+
+**A chatbot manager** decides requests, adds and removes members on `/admin/access`, and manages the documents of that chatbot only. Model settings, conversations, users and other chatbots stay closed. Any account can be a manager.
+
+**Self-registration:** a visitor opens `/register`, chooses a chatbot and enters a name and mobile number. After approval the person signs in with a one-time code. A signed-in user asks at `/account/access`. The setup is in the [deployment guide](deploy/README.md#6-self-registration).
+
+**Limited documents:** a member gets answers from all documents of the chatbot or only from chosen categories.
+
+- Categories are defined at `/admin/documents/categories`. A document can have several, set at upload, in the document dialog or for many selected documents.
+- The limit applies to the user in that chatbot, even if a department also gives access. It covers keyword, vector, number, list, count and complete-document answers, and it applies from the next question.
+- A document without a category is never used for a limited member. This includes documents that are open to every chatbot, and passages that belong to no file.
+- Full administrators and managers of the chatbot are not limited.
+- Database reports follow their own chatbot and department rules, not the document categories.
+- Text from an earlier answer in the same conversation stays visible after access was reduced.
+
 ## Hierarchical Organizational Departments
 
 Organizational departments (`/admin/departments`) support **multi-level parent/child hierarchies** (`parent_id`):
@@ -418,6 +456,8 @@ System administrators can review the metadata in the document manager, correct g
 Optional local extraction is disabled by default. Set `RAG_CATALOG_LOCAL_MODEL` to an already installed offline Ollama model on loopback port 11434 to fill missing subjects for recognized types during manual rebuilds only. Use a local model with cloud features disabled. Only verbatim single-line quotes from the supplied cover are accepted. Each request has a 20-second timeout. Manual refreshes run as low-priority jobs. Review queue status in the document manager.
 
 ### External pgVector & File Ingestion REST API (`/api/v1/external`)
+
+This API is off by default. Set `EXTERNAL_RAG_API_ENABLED=true` to use it.
 
 External applications (for example, an external OCR + chunking + embedding microservice, ETL worker, or document management platform) can push **both physical files AND pre-computed vector embeddings** directly into this application's `pgVector` store (`vector_store`) and local `data/` storage over HTTP, receive a persistent **`documentId`**, and later delete both the stored file and all of its `pgVector` rows using that **`documentId`**.
 
@@ -1341,6 +1381,8 @@ private-chatbot/
 | POST   | /login/otp/verify    | Verify a second-step or mobile-only OTP code and complete sign-in           |
 | POST   | /login/otp/resend    | Resend a pending OTP challenge subject to cooldown and rate limits          |
 | POST   | /logout              | Logout (CSRF-protected)                                                     |
+| GET, POST | /register            | Ask for access without an account. 404 unless registration and mobile sign-in are on |
+| GET, POST | /account/access      | Ask for a further chatbot as a signed-in user |
 
 ### Public Unauthenticated Chatbots (only active when `PUBLIC_CHAT_ENABLED=true`)
 | Method | Path                             | Description                                                                   |
@@ -1397,6 +1439,13 @@ private-chatbot/
 | POST   | /admin/documents/validity | Mark selected documents as `VALID`, `SUPERSEDED` or `DRAFT`, or return them to `AUTO` |
 | POST   | /admin/documents/enabled        | Enable or disable the selected documents without deleting them |
 | POST   | /admin/documents/{id}/assign    | Update global or per-chatbot RAG scope |
+| GET    | /admin/documents/categories     | Document categories. Adding is open to document managers |
+| POST   | /admin/documents/categories/save | Add a category. Renaming one needs `ROLE_ADMIN` |
+| POST   | /admin/documents/categories/{id}/delete | Delete an unused category (`ROLE_ADMIN` only) |
+| POST   | /admin/documents/category       | Add a category to the selected documents or remove it |
+| GET    | /admin/access                   | Access requests and members (`ROLE_ADMIN` or a chatbot manager) |
+| POST   | /admin/access/requests/{id}/approve, /reject | Decide a request |
+| POST   | /admin/access/members/add, /admin/access/members/{id}/limit, /admin/access/members/{id}/remove | Manage members |
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |
@@ -1586,6 +1635,8 @@ docker load -i private-chatbot-all-in-one.tar
 
 ## Docker Deployment (`deploy/docker`)
 
+The [deployment guide](deploy/README.md) explains the settings, keys, default passwords and checks for production.
+
 All Compose stacks under `deploy/docker/` can also be started **directly from the project root** without `cd`:
 
 1. **Database — PostgreSQL 18.7 + pgVector (`deploy/docker/db/`):**
@@ -1737,7 +1788,7 @@ Public unauthenticated chatbots allow publishing selected assistants at `/public
 
 - Change the default admin password immediately after first login. Every user with a local password can change it at `/account/password`, from the account menu. The entry is hidden for Active Directory only accounts. The new password needs at least 8 characters, other sessions of the account end, and wrong current passwords count towards the sign-in lockout
 - External ingestion API keys (`/admin/api-keys`, `pck_<keyId>_<secret>`) are hashed with **SHA-256** and verified in constant time — raw tokens are shown only once at creation and never stored in plaintext
-- Per-chatbot upstream LLM API keys are stored in the database so the application can authenticate outbound LLM calls — use restricted database credentials or a secrets manager in production
+- Model keys of chatbots are encrypted in the database. See [Encryption of model keys](#encryption-of-model-keys)
 - Give the report database account `SELECT` on approved views only. See [Database reports](#database-reports)
 - Every request reads the account again (`CurrentAccessFilter`). A disabled or deleted account, a new password and a changed sign-in method end the session with the next request, and changed groups apply without a new sign-in. An answer that is already being written is still finished
 - **CSRF protection:** Enforced on all browser forms **and** all authenticated `/api/chat/**` routes (frontend scripts include the CSRF token header automatically). Only stateless API-key endpoints (`/api/v1/external/**`) and unauthenticated public chatbot endpoints (`/api/public/chat/**`) are exempt from CSRF
