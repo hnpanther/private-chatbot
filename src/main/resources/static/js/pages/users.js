@@ -179,4 +179,8 @@ function editUser(btn) {
     window.PcbUI.openDialog('userModal');
 }
 
-window.PcbUI.actions({ openNewUserModal, editUser, syncPasswordRequirement, syncOtpControls });
+function openImportUsersModal() {
+    window.PcbUI.openDialog('importUsersModal');
+}
+
+window.PcbUI.actions({ openNewUserModal, openImportUsersModal, editUser, syncPasswordRequirement, syncOtpControls });

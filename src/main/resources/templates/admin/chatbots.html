@@ -172,6 +172,7 @@
                                             th:data-publicmaxchars="${b.publicMaxMessageChars ?: ''}"
                                             th:data-active="${b.active}"
                                             th:data-registration="${b.registrationOpen}"
+                                            th:data-regtitle="${b.registrationDisplayTitle ?: ''}"
                                             th:data-further="${botDepartments == null or botDepartments[b.id] == null ? '' : #strings.listJoin(botDepartments[b.id], ',')}"
                                             th:data-managers="${botManagers == null or botManagers[b.id] == null ? '' : #strings.listJoin(botManagers[b.id], ',')}"
                                             th:data-restricted="${restrictedSettingsBotIds != null and restrictedSettingsBotIds.contains(b.id)}"
@@ -436,6 +437,11 @@
                         <input type="hidden" name="_registrationOpen" value="on">
                         <span style="font-size:0.84rem;">افراد بتوانند برای این چت‌بات درخواست دسترسی بفرستند</span>
                     </label>
+                    <div class="pcb-field" style="margin-top:0.55rem;">
+                        <label class="pcb-label" for="botRegistrationDisplayTitle">عنوان نمایشی جایگزین در فرم درخواست عضویت (اختیاری)</label>
+                        <input type="text" class="pcb-input" name="registrationDisplayTitle" id="botRegistrationDisplayTitle" maxlength="150"
+                               placeholder="اگر پر شود، در فرم ثبت‌نام به‌جای نام داخلی چت‌بات نمایش داده می‌شود">
+                    </div>
                     <span th:unless="${registrationEnabled}" class="pcb-hint">ثبت‌نام در این سامانه خاموش است. برای روشن‌کردن آن <code dir="ltr">REGISTRATION_ENABLED=true</code> لازم است.</span>
                 </div>
 

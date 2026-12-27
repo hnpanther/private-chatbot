@@ -6,10 +6,14 @@ import com.hnp.privatechatbot.entity.*;
 import com.hnp.privatechatbot.repository.ChatBotRepository;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Category;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.DepartmentAccess;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository.DocumentItem;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Member;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Person;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.RoleLimit;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.ScopedCategory;
 import com.hnp.privatechatbot.repository.DepartmentRepository;
+import com.hnp.privatechatbot.repository.RoleRepository;
 import com.hnp.privatechatbot.repository.UserRepository;
 import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
 import com.hnp.privatechatbot.util.TextSearch;
@@ -43,49 +47,184 @@ public class ChatbotAccessService {
     private final ChatBotRepository chatBots;
     private final UserRepository users;
     private final DepartmentRepository departments;
+    private final RoleRepository roleRepository;
+
+    /** Chatbot-scoped categories and documents returned to the access picker UI. */
+    public record ScopeOptions(List<ScopedCategory> categories, List<DocumentItem> documents) {}
 
     // ── Who may use or manage a chatbot ───────────────────────────────────────
 
-    /** Active chatbots open to this person through a further department or an own membership. */
+    /** Active chatbots open to this person through a further department, a granted role group, or an enabled direct membership. */
     @Transactional(readOnly = true)
     public List<ChatBot> usableChatBots(User user, Collection<Department> effectiveDepartments) {
         Set<Long> ids = new LinkedHashSet<>(access.chatbotsOfDepartments(
                 effectiveDepartments.stream().map(Department::getId).filter(Objects::nonNull).toList()));
-        if (user.getId() != null) ids.addAll(access.memberChatbots(user.getId()));
+        if (user.getRoles() != null && !user.getRoles().isEmpty()) {
+            Set<Long> roleIds = user.getRoles().stream().map(Role::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+            ids.addAll(access.chatbotsOfRoles(roleIds));
+        }
+        if (user.getId() != null) {
+            ids.addAll(access.memberChatbots(user.getId()));
+            ids.removeAll(access.disabledMemberChatbots(user.getId()));
+        }
         return ids.isEmpty() ? List.of() : chatBots.findAllById(ids).stream().filter(ChatBot::isActive)
+                .sorted(Comparator.comparing(ChatBot::getName)).toList();
+    }
+
+    /** Chatbots where {@code userId} was explicitly disabled by a manager (overrides department membership). */
+    @Transactional(readOnly = true)
+    public Set<Long> disabledChatbots(Long userId) {
+        if (userId == null) return Set.of();
+        return access.disabledMemberChatbots(userId);
+    }
+
+    /** Chatbots linked via {@code chatbot_departments} to any department in {@code effectiveDepartments}. */
+    @Transactional(readOnly = true)
+    public List<ChatBot> chatBotsOfFurtherDepartments(Collection<Department> effectiveDepartments) {
+        Set<Long> ids = access.chatbotsOfDepartments(
+                effectiveDepartments.stream().map(Department::getId).filter(Objects::nonNull).toList());
+        return ids.isEmpty() ? List.of() : chatBots.findAllById(ids).stream()
                 .sorted(Comparator.comparing(ChatBot::getName)).toList();
     }
 
     @Transactional(readOnly = true)
     public List<ChatBot> managedChatBots(User user) {
         if (user == null || user.getId() == null) return List.of();
-        Set<Long> ids = access.managedChatbots(user.getId());
-        return ids.isEmpty() ? List.of() : chatBots.findAllById(ids).stream().sorted(Comparator.comparing(ChatBot::getName)).toList();
+        Set<Long> ids = new LinkedHashSet<>(access.managedChatbots(user.getId()));
+        if (user.hasRole("ROLE_DEPT_ADMIN") || user.hasPermission(Permission.DEPT_MANAGE_ACCESS)
+                || user.hasPermission(Permission.DEPT_MANAGE_TICKETS)) {
+            ids.addAll(departmentManagedChatbotIds(user));
+        }
+        return ids.isEmpty() ? List.of() : chatBots.findAllById(ids).stream()
+                .sorted(Comparator.comparing(ChatBot::getName)).toList();
     }
 
-    /** Chatbots whose requests and members this person reviews: all for the full administrator. */
+    /** True when {@code user} is a department manager whose hierarchy owns or shares {@code bot}. */
+    @Transactional(readOnly = true)
+    public boolean isDepartmentManagerOf(User user, ChatBot bot) {
+        if (user == null || bot == null || bot.getId() == null) return false;
+        boolean deptMgrRole = user.hasRole("ROLE_DEPT_ADMIN")
+                || user.hasPermission(Permission.DEPT_MANAGE_CHATBOTS)
+                || user.hasPermission(Permission.DEPT_MANAGE_DOCUMENTS)
+                || user.hasPermission(Permission.DEPT_MANAGE_ACCESS);
+        if (!deptMgrRole || user.getDepartments() == null || user.getDepartments().isEmpty()) {
+            return false;
+        }
+        return departmentManagedChatbotIds(user).contains(bot.getId());
+    }
+
+    private Set<Long> departmentManagedChatbotIds(User user) {
+        if (user.getDepartments() == null || user.getDepartments().isEmpty()) return Set.of();
+        Set<Department> expanded = DepartmentHierarchyUtil.expandWithDescendants(
+                user.getDepartments(), departments.findAll(), true);
+        Set<Long> deptIds = expanded.stream().map(Department::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (deptIds.isEmpty()) return Set.of();
+        Set<Long> botIds = new LinkedHashSet<>();
+        for (ChatBot b : chatBots.findAll()) {
+            if (b.getDepartment() != null && deptIds.contains(b.getDepartment().getId())) {
+                botIds.add(b.getId());
+            }
+        }
+        return botIds;
+    }
+
+    /** Chatbots whose requests, members, and tickets this person may review: all for full admins. */
     @Transactional(readOnly = true)
     public List<ChatBot> reviewableChatBots(User actor) {
-        return actor.hasRole("ROLE_ADMIN")
-                ? chatBots.findAll().stream().sorted(Comparator.comparing(ChatBot::getName)).toList() : managedChatBots(actor);
+        if (actor.hasRole("ROLE_ADMIN") || actor.hasPermission(Permission.ADMIN_MANAGE_ACCESS)
+                || actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
+            return chatBots.findAll().stream().sorted(Comparator.comparing(ChatBot::getName)).toList();
+        }
+        return managedChatBots(actor);
     }
 
     /** Throws {@link SecurityException} for a chatbot outside {@link #reviewableChatBots}. */
     public void requireReviewer(User actor, long chatbotId) {
-        if (!actor.hasRole("ROLE_ADMIN") && !access.managedChatbots(actor.getId()).contains(chatbotId)) {
+        if (actor.hasRole("ROLE_ADMIN") || actor.hasPermission(Permission.ADMIN_MANAGE_ACCESS)
+                || actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
+            return;
+        }
+        boolean allowed = managedChatBots(actor).stream().anyMatch(b -> b.getId().equals(chatbotId));
+        if (!allowed) {
             throw new SecurityException("شما مدیر این چت‌بات نیستید.");
         }
     }
 
     /**
-     * Documents this person may read in this chatbot, or null without a limit. A limit applies even when the person
-     * also has access through a department. Administrators and managers of the chatbot are never limited.
+     * Documents this person may read in this chatbot, or {@code null} when unrestricted.
+     *
+     * <p>Evaluation order:
+     * <ol>
+     *   <li>{@code ROLE_ADMIN}, {@code ADMIN_ALL_DEPARTMENTS}, explicit chatbot managers, and department managers
+     *       of this chatbot are never limited.</li>
+     *   <li>Document-level exclusive audience restrictions ({@code restricted_audience = TRUE}) filter out
+     *       confidential files unless explicitly opened to the user or one of their role groups.</li>
+     *   <li>Per-user allowlist ({@code chatbot_members.all_documents = FALSE}) restricts retrieval to the user's
+     *       permitted categories and single documents.</li>
+     *   <li>Otherwise (if the user has no personal {@code all_documents = TRUE} override), per-role-group allowlists
+     *       ({@code chatbot_role_limits.all_documents = FALSE}) apply.</li>
+     * </ol>
      */
+    @Transactional(readOnly = true)
     public Set<Long> allowedDocuments(User user, ChatBot bot) {
-        if (user.getId() == null || bot.getId() == null || user.hasRole("ROLE_ADMIN")
-                || user.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) return null;
-        Set<Long> allowed = access.allowedDocuments(bot.getId(), user.getId());
-        return allowed == null || access.managedChatbots(user.getId()).contains(bot.getId()) ? null : allowed;
+        if (user == null || user.getId() == null || bot == null || bot.getId() == null
+                || user.hasRole("ROLE_ADMIN")
+                || user.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)
+                || access.managedChatbots(user.getId()).contains(bot.getId())
+                || isDepartmentManagerOf(user, bot)) {
+            return null;
+        }
+
+        Set<Long> roleIds = user.getRoles() == null ? Set.of()
+                : user.getRoles().stream().map(Role::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+
+        Set<Long> userAllowed = access.allowedDocuments(bot.getId(), user.getId());
+        boolean explicitUnrestrictedUser = access.hasExplicitUnrestrictedMember(bot.getId(), user.getId());
+        Set<Long> groupAllowed = (userAllowed != null || explicitUnrestrictedUser)
+                ? null
+                : access.allowedDocumentsForRoles(bot.getId(), roleIds);
+
+        Set<Long> deptAllowed = null;
+        if (userAllowed == null && !explicitUnrestrictedUser
+                && user.getDepartments() != null && !user.getDepartments().isEmpty()) {
+            Set<Long> effectiveDeptIds = DepartmentHierarchyUtil
+                    .expandWithDescendants(user.getDepartments(), departments.findAll(), true)
+                    .stream().map(Department::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+            boolean inOwningDept = bot.getDepartment() != null && effectiveDeptIds.contains(bot.getDepartment().getId());
+            boolean owningDeptHasExplicitRow = inOwningDept
+                    && access.departmentsByChatbot().getOrDefault(bot.getId(), List.of()).contains(bot.getDepartment().getId());
+            if (!inOwningDept || owningDeptHasExplicitRow) {
+                deptAllowed = access.allowedDocumentsForDepartments(bot.getId(), effectiveDeptIds);
+            }
+        }
+
+        Set<Long> restrictedDocs = access.restrictedDocumentIds(bot.getId());
+
+        // Fast path: no user limit, no group limit, no department limit, and no restricted-audience documents.
+        if (userAllowed == null && groupAllowed == null && deptAllowed == null && restrictedDocs.isEmpty()) {
+            return null;
+        }
+
+        Set<Long> result;
+        if (userAllowed != null) {
+            result = new HashSet<>(userAllowed);
+        } else if (groupAllowed != null || deptAllowed != null) {
+            result = new HashSet<>();
+            if (groupAllowed != null) result.addAll(groupAllowed);
+            if (deptAllowed != null) result.addAll(deptAllowed);
+        } else {
+            result = new HashSet<>(access.allEnabledDocumentIds(bot.getId()));
+        }
+
+        if (!restrictedDocs.isEmpty()) {
+            Set<Long> permittedRestricted = access.permittedRestrictedDocumentIds(bot.getId(), user.getId(), roleIds);
+            for (Long docId : restrictedDocs) {
+                if (!permittedRestricted.contains(docId)) {
+                    result.remove(docId);
+                }
+            }
+        }
+        return result;
     }
 
     // ── Settings of a chatbot (full administrator) ────────────────────────────
@@ -144,6 +283,18 @@ public class ChatbotAccessService {
     public List<DocumentItem> findDocuments(User actor, long chatbotId, String q) {
         requireReviewer(actor, chatbotId);
         return access.findDocuments(chatbotId, q, SUGGESTIONS);
+    }
+
+    /**
+     * Returns ONLY the categories that have documents in {@code chatbotId} (with counts) and ONLY
+     * the documents belonging to {@code chatbotId}, so the access dialog never lists unrelated files.
+     */
+    @Transactional(readOnly = true)
+    public ScopeOptions scopeOptions(User actor, long chatbotId) {
+        requireReviewer(actor, chatbotId);
+        return new ScopeOptions(
+                access.categoriesForChatbot(chatbotId),
+                access.findDocuments(chatbotId, "", MAX_SINGLE_DOCUMENTS));
     }
 
     /**
@@ -211,6 +362,138 @@ public class ChatbotAccessService {
         requireReviewer(actor, member.chatbotId());
         access.deleteMember(memberId);
         log.info("Chatbot access removed: chatbotId={}, userId={}, actor={}", member.chatbotId(), member.userId(), actor.getUsername());
+    }
+
+    /** Toggles whether a user is enabled or blocked from accessing a chatbot (overrides department access). */
+    @Transactional
+    public boolean toggleMemberAccess(User actor, long memberId) {
+        Member member = member(memberId);
+        requireReviewer(actor, member.chatbotId());
+        boolean next = access.toggleMemberAccess(memberId, actor.getUsername());
+        log.info("Chatbot access toggled: memberId={}, chatbotId={}, userId={}, enabled={}, actor={}",
+                memberId, member.chatbotId(), member.userId(), next, actor.getUsername());
+        return next;
+    }
+
+    /** Grants or explicitly blocks a user's access to a chatbot by username or mobile number. */
+    @Transactional
+    public void grantByName(User actor, long chatbotId, String account, DocumentLimit limit, boolean accessEnabled) {
+        requireReviewer(actor, chatbotId);
+        if (accessEnabled) {
+            requireLimit(chatbotId, limit);
+        }
+        User person = account(account == null ? "" : account.strip());
+        access.saveMember(chatbotId, person.getId(), accessEnabled ? limit : new DocumentLimit(true, List.of(), List.of()),
+                accessEnabled, actor.getUsername());
+        log.info("Chatbot access saved: chatbotId={}, userId={}, enabled={}, actor={}",
+                chatbotId, person.getId(), accessEnabled, actor.getUsername());
+    }
+
+    // ── Role-Group Document Limits ────────────────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public PageView<RoleLimit> roleLimits(Collection<ChatBot> scope, String q, int page) {
+        List<Long> ids = scope.stream().map(ChatBot::getId).toList();
+        return PageView.load(q, page, p -> new PageImpl<>(access.roleLimits(ids, q, p.getPageSize(), p.getOffset()), p,
+                access.countRoleLimits(ids, q)));
+    }
+
+    public Map<Long, List<Long>> categoriesByRoleLimit(Collection<RoleLimit> limits) {
+        return access.categoriesByRoleLimit(limits.stream().map(RoleLimit::id).toList());
+    }
+
+    public Map<Long, List<DocumentItem>> documentsByRoleLimit(Collection<RoleLimit> limits) {
+        return access.documentsByRoleLimit(limits.stream().map(RoleLimit::id).toList());
+    }
+
+    @Transactional
+    public void saveRoleLimit(User actor, long chatbotId, long roleId, DocumentLimit limit) {
+        requireReviewer(actor, chatbotId);
+        Role role = roleRepository.findById(roleId)
+                .orElseThrow(() -> new IllegalArgumentException("گروه دسترسی انتخاب‌شده یافت نشد."));
+        if ("ROLE_ADMIN".equals(role.getName())) {
+            throw new IllegalArgumentException("دسترسی مدیر کل سامانه قابل محدود کردن نیست.");
+        }
+        requireLimit(chatbotId, limit);
+        access.saveRoleLimit(chatbotId, roleId, limit, actor.getUsername());
+        log.info("Role document limit saved: chatbotId={}, roleId={}, {}, actor={}", chatbotId, roleId, limit, actor.getUsername());
+    }
+
+    @Transactional
+    public void deleteRoleLimit(User actor, long limitId) {
+        RoleLimit current = access.roleLimit(limitId)
+                .orElseThrow(() -> new IllegalArgumentException("این محدودیت گروهی دیگر وجود ندارد."));
+        requireReviewer(actor, current.chatbotId());
+        access.deleteRoleLimit(limitId);
+        log.info("Role document limit deleted: id={}, chatbotId={}, roleId={}, actor={}",
+                limitId, current.chatbotId(), current.roleId(), actor.getUsername());
+    }
+
+    // ── Department Access & Document Limits (V17) ─────────────────────────────
+
+    @Transactional(readOnly = true)
+    public PageView<DepartmentAccess> departmentAccess(Collection<ChatBot> scope, String q, int page) {
+        List<Long> ids = scope.stream().map(ChatBot::getId).toList();
+        return PageView.load(q, page, p -> new PageImpl<>(
+                access.departmentAccess(ids, q, p.getPageSize(), p.getOffset()),
+                p, access.countDepartmentAccess(ids, q)));
+    }
+
+    public Map<String, List<Long>> categoriesByDepartmentAccess(Collection<DepartmentAccess> rows) {
+        return access.categoriesByDepartmentAccess(rows);
+    }
+
+    public Map<String, List<DocumentItem>> documentsByDepartmentAccess(Collection<DepartmentAccess> rows) {
+        return access.documentsByDepartmentAccess(rows);
+    }
+
+    @Transactional
+    public void saveDepartmentAccess(User actor, long chatbotId, long departmentId, DocumentLimit limit) {
+        requireReviewer(actor, chatbotId);
+        departments.findById(departmentId)
+                .orElseThrow(() -> new IllegalArgumentException("واحد سازمانی انتخاب‌شده یافت نشد."));
+        requireLimit(chatbotId, limit);
+        access.saveDepartmentAccess(chatbotId, departmentId, limit, actor.getUsername());
+        log.info("Department chatbot access saved: chatbotId={}, deptId={}, {}, actor={}",
+                chatbotId, departmentId, limit, actor.getUsername());
+    }
+
+    @Transactional
+    public void deleteDepartmentAccess(User actor, long chatbotId, long departmentId) {
+        requireReviewer(actor, chatbotId);
+        access.deleteDepartmentAccess(chatbotId, departmentId);
+        log.info("Department chatbot access removed: chatbotId={}, deptId={}, actor={}",
+                chatbotId, departmentId, actor.getUsername());
+    }
+
+    // ── Document-Level Exclusive Audience ─────────────────────────────────────
+
+    public Map<Long, List<Long>> allowedRolesByDocument(Collection<KnowledgeDocument> documents) {
+        return access.allowedRolesByDocument(documents.stream().map(KnowledgeDocument::getId).toList());
+    }
+
+    public Map<Long, List<String>> allowedUsersByDocument(Collection<KnowledgeDocument> documents) {
+        return access.allowedUsersByDocument(documents.stream().map(KnowledgeDocument::getId).toList());
+    }
+
+    @Transactional
+    public void saveDocumentAudience(long documentId, boolean restricted, Collection<Long> roleIds, Collection<String> usernames) {
+        Set<Long> validRoles = roleIds == null ? Set.of() : new LinkedHashSet<>(roleIds);
+        Set<Long> validUsers = new LinkedHashSet<>();
+        if (restricted && usernames != null) {
+            for (String raw : usernames) {
+                String trimmed = raw == null ? "" : raw.strip();
+                if (!trimmed.isEmpty()) {
+                    validUsers.add(account(trimmed).getId());
+                }
+            }
+        }
+        if (restricted && validRoles.isEmpty() && validUsers.isEmpty()) {
+            throw new IllegalArgumentException("برای محدود کردن سند، حداقل یک گروه یا یک کاربر مجاز را مشخص کنید.");
+        }
+        access.replaceDocumentAudience(documentId, restricted, validRoles, validUsers);
+        log.info("Document audience updated: docId={}, restricted={}, roles={}, users={}",
+                documentId, restricted, validRoles, validUsers);
     }
 
     private Member member(long id) {

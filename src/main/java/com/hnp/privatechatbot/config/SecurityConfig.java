@@ -2,11 +2,13 @@ package com.hnp.privatechatbot.config;
 
 import com.hnp.privatechatbot.security.ActiveDirectoryCustomAuthenticationProvider;
 import com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter;
+import com.hnp.privatechatbot.security.CaptchaLoginFilter;
 import com.hnp.privatechatbot.security.CurrentAccessFilter;
 import com.hnp.privatechatbot.security.LockoutAuthenticationManager;
 import com.hnp.privatechatbot.security.LoginAttempts;
 import com.hnp.privatechatbot.security.OtpAwareAuthenticationSuccessHandler;
 import com.hnp.privatechatbot.service.ApiKeyService;
+import com.hnp.privatechatbot.service.CaptchaService;
 import com.hnp.privatechatbot.service.OtpAuthService;
 import com.hnp.privatechatbot.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -105,6 +107,9 @@ public class SecurityConfig {
     private final ApiKeyService apiKeyService;
     private final OtpAuthService otpAuthService;
 
+    @Autowired(required = false)
+    private CaptchaService captchaService;
+
     @org.springframework.beans.factory.annotation.Value("${app.external-rag.enabled:false}")
     private boolean externalRagEnabled;
 
@@ -151,13 +156,14 @@ public class SecurityConfig {
         RequestMatcher diagramFrame = PathPatternRequestMatcher.pathPattern(DIAGRAM_FRAME);
         http
             .authenticationManager(authenticationManager)
-            .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService, externalRagEnabled), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new CaptchaLoginFilter(captchaService), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService, externalRagEnabled), CaptchaLoginFilter.class)
             // Disabled accounts and changed permissions take effect with the next request.
             .addFilterBefore(new CurrentAccessFilter(userService), ApiKeyAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
-                .requestMatchers("/login", "/login/otp", "/login/otp/**", "/register", "/error", "/brand/logo").permitAll()
+                .requestMatchers("/login", "/login/otp", "/login/otp/**", "/register", "/captcha/image", "/error", "/brand/logo").permitAll()
                 // Isolated public chatbots (rate-limited, token-capped, strictly SCOPED RAG only)
                 .requestMatchers("/public/chat/**", "/api/public/chat/**").permitAll()
 
@@ -168,6 +174,8 @@ public class SecurityConfig {
                         "PERM_ADMIN_MANAGE_API_KEYS")
 
                 // Granular Admin Panel permissions (compatible with built-in FixedRoles and cloned custom groups)
+                .requestMatchers("/admin/users/import", "/admin/users/import-template").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_USERS", "PERM_ADMIN_IMPORT_USERS")
                 .requestMatchers("/admin/users/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_USERS")
                 // A group can carry every permission, so editing groups would make a user manager a full administrator.
@@ -192,21 +200,36 @@ public class SecurityConfig {
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS)
                 // Document types apply to the whole organization, like the catalog review.
                 .requestMatchers("/admin/documents/types/**").hasRole("ADMIN")
+                .requestMatchers("/admin/documents/categories/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_DOCUMENTS",
+                        "PERM_ADMIN_MANAGE_CATEGORIES", "PERM_ADMIN_MANAGE_ACCESS",
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG)
                 .requestMatchers("/admin/documents/**").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_DEPT_MANAGE_DOCUMENTS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG)
-                // Requests, members and categories. The services check each chatbot again.
-                .requestMatchers("/admin/access/**").hasAnyAuthority("ROLE_ADMIN",
+                // Requests, members, group limits, and access toggling. Services re-check each chatbot.
+                .requestMatchers("/admin/access/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_ADMIN_MANAGE_ACCESS", "PERM_DEPT_MANAGE_ACCESS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGER)
+                // Support tickets for admins, department managers, and chatbot managers.
+                .requestMatchers("/admin/tickets/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "ROLE_DEPT_ADMIN", "PERM_ADMIN_MANAGE_TICKETS", "PERM_DEPT_MANAGE_TICKETS",
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGER)
+                // User support ticketing portal.
+                .requestMatchers("/tickets/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_TICKET_USE")
                 .requestMatchers("/admin", "/admin/").hasAnyAuthority(
                         "ROLE_ADMIN", "ROLE_DEPT_ADMIN",
                         "PERM_DEPT_MANAGE_CHATBOTS", "PERM_DEPT_MANAGE_DOCUMENTS",
-                        "PERM_ADMIN_MANAGE_USERS", "PERM_ADMIN_MANAGE_DEPARTMENTS",
+                        "PERM_DEPT_MANAGE_ACCESS", "PERM_DEPT_MANAGE_TICKETS",
+                        "PERM_ADMIN_MANAGE_USERS", "PERM_ADMIN_IMPORT_USERS", "PERM_ADMIN_MANAGE_DEPARTMENTS",
                         "PERM_ADMIN_MANAGE_API_KEYS", "PERM_ADMIN_MANAGE_SETTINGS",
                         "PERM_ADMIN_AUDIT_CHATS", "PERM_ADMIN_MANAGE_ATTACHMENTS", "PERM_ADMIN_REVIEW_FEEDBACK",
+                        "PERM_ADMIN_MANAGE_ACCESS", "PERM_ADMIN_MANAGE_CATEGORIES", "PERM_ADMIN_MANAGE_TICKETS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG,
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS,
-                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS)
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS,
+                        com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGER)
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             )
@@ -296,6 +319,7 @@ public class SecurityConfig {
                         PathPatternRequestMatcher.pathPattern("/favicon.ico"),
                         PathPatternRequestMatcher.pathPattern("/login"),
                         PathPatternRequestMatcher.pathPattern("/login/otp/**"),
+                        PathPatternRequestMatcher.pathPattern("/captcha/**"),
                         PathPatternRequestMatcher.pathPattern("/public/chat/**"),
                         PathPatternRequestMatcher.pathPattern("/logout"),
                         PathPatternRequestMatcher.pathPattern("/error"))),

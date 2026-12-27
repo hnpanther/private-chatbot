@@ -22,6 +22,11 @@ public final class OtpCryptoUtil {
     private static final String AES_PREFIX = "enc:v1:";
     private static final int GCM_IV_BYTES = 12;
     private static final int GCM_TAG_BITS = 128;
+    /** Strict 11-digit Iranian mobile format starting with {@code 09} (e.g., {@code 09112347633}). */
+    private static final java.util.regex.Pattern MOBILE_PATTERN = java.util.regex.Pattern.compile("^09\\d{9}$");
+    /** Strict email format disallowing leading/trailing/consecutive dots and malformed domain labels. */
+    private static final java.util.regex.Pattern EMAIL_PATTERN = java.util.regex.Pattern.compile(
+            "^[a-z0-9](?:[a-z0-9._%+-]{0,62}[a-z0-9])?@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$");
 
     private OtpCryptoUtil() {
     }
@@ -32,11 +37,12 @@ public final class OtpCryptoUtil {
     }
 
     /**
-     * Normalizes a mobile number (converting Persian/Arabic digits, stripping separators, and converting
-     * Iranian {@code +989...}/{@code 00989...}/{@code 989...} prefixes to {@code 09...}).
+     * Normalizes an Iranian mobile number (converting Persian/Arabic digits, stripping separators, and converting
+     * {@code +989...}/{@code 00989...}/{@code 989...}/{@code 9...} prefixes to {@code 09XXXXXXXXX}) and strictly
+     * validates the 11-digit {@code 09XXXXXXXXX} format (e.g., {@code 09112347633}).
      *
-     * @return normalized mobile number, or {@code null} if {@code raw} is blank
-     * @throws IllegalArgumentException if non-blank input is not a valid mobile number
+     * @return normalized 11-digit mobile number, or {@code null} if {@code raw} is blank
+     * @throws IllegalArgumentException if non-blank input is not a valid 11-digit {@code 09...} mobile number
      */
     public static String normalizeMobile(String raw) {
         if (raw == null || raw.isBlank()) {
@@ -51,7 +57,7 @@ public final class OtpCryptoUtil {
             } else if (c == '+' || c == '-' || c == ' ' || c == '(' || c == ')' || c == '\u200C') {
                 // Ignored formatting characters.
             } else {
-                throw new IllegalArgumentException("شماره تلفن همراه معتبر نیست");
+                throw new IllegalArgumentException("شماره تلفن همراه باید ۱۱ رقم باشد و با 09 شروع شود (مثلاً 09112347633)");
             }
         }
         String d = digits.toString();
@@ -62,10 +68,27 @@ public final class OtpCryptoUtil {
         } else if (d.length() == 10 && d.charAt(0) == '9') {
             d = "0" + d;
         }
-        if (d.length() < 10 || d.length() > 15) {
-            throw new IllegalArgumentException("شماره تلفن همراه باید بین ۱۰ تا ۱۵ رقم باشد (مثلاً 09123456789)");
+        if (!MOBILE_PATTERN.matcher(d).matches()) {
+            throw new IllegalArgumentException("شماره تلفن همراه باید ۱۱ رقم باشد و با 09 شروع شود (مثلاً 09112347633)");
         }
         return d;
+    }
+
+    /**
+     * Trims, lowercases, and strictly validates an email address (max 150 chars, no consecutive dots, valid domain).
+     *
+     * @return normalized lowercase email, or {@code null} if {@code raw} is blank
+     * @throws IllegalArgumentException if non-blank input is not a valid email address
+     */
+    public static String normalizeEmail(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String clean = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (clean.length() > 150 || clean.contains("..") || !EMAIL_PATTERN.matcher(clean).matches()) {
+            throw new IllegalArgumentException("فرمت ایمیل وارد شده معتبر نیست (مثلاً name@company.local): " + raw.trim());
+        }
+        return clean;
     }
 
     /** Normalizes a submitted OTP code by folding Persian/Arabic digits and stripping spaces. */

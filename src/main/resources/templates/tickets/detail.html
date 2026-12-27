@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<!-- End-user support ticket detail thread (/tickets/{id}) -->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="${ticket.ticketNumber + ' | پشتیبانی'}">جزئیات تیکت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<main style="max-width:920px;margin:1.5rem auto;padding:0 1rem;">
+    <div class="page-header">
+        <div>
+            <h1 class="page-title">
+                <span class="mono" dir="ltr" style="color:var(--brand);" th:text="${ticket.ticketNumber}"></span>
+                <span th:text="${ticket.subject}"></span>
+            </h1>
+            <p class="page-subtitle">
+                چت‌بات مرتبط: <strong th:text="${ticket.chatbotName ?: 'عمومی سامانه'}"></strong>
+                · تاریخ ثبت: <span th:text="${@shamsi.format(ticket.createdAt)}"></span>
+            </p>
+        </div>
+        <div style="display:flex;gap:0.5rem;">
+            <form th:if="${ticket.status != 'CLOSED'}" method="post" th:action="@{/tickets/{id}/close(id=${ticket.id})}" style="margin:0;"
+                  data-confirm-submit="این تیکت بسته شود؟">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <button type="submit" class="pcb-btn pcb-btn-sm">بستن تیکت</button>
+            </form>
+            <a th:href="@{/tickets}" class="pcb-btn pcb-btn-sm">بازگشت به فهرست</a>
+        </div>
+    </div>
+
+    <div th:if="${success}" class="pcb-alert pcb-alert-success">
+        <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+        <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+    </div>
+    <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+        <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+        <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+    </div>
+
+    <div class="pcb-card" style="padding:1.1rem;display:flex;flex-direction:column;gap:0.9rem;">
+        <div th:each="m : ${messages}"
+             th:style="${m.staffReply ? 'background:var(--brand-soft);border:1px solid var(--brand-border);border-radius:var(--radius-md);padding:0.9rem;' : 'background:var(--bg-subtle);border:1px solid var(--border-default);border-radius:var(--radius-md);padding:0.9rem;'}">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;font-size:0.8rem;">
+                <div>
+                    <strong th:text="${m.authorFullName ?: m.authorUsername}"></strong>
+                    <span th:if="${m.staffReply}" class="pcb-badge pcb-badge-brand" style="margin-right:0.35rem;">پاسخ پشتیبانی / مدیر</span>
+                </div>
+                <span style="color:var(--text-muted);" th:text="${@shamsi.format(m.createdAt)}"></span>
+            </div>
+            <div style="white-space:pre-wrap;line-height:1.7;" dir="auto" th:text="${m.body}"></div>
+        </div>
+
+        <form th:if="${ticket.status != 'CLOSED'}" method="post" th:action="@{/tickets/{id}/reply(id=${ticket.id})}"
+              style="margin-top:0.6rem;padding-top:0.9rem;border-top:1px solid var(--border-subtle);">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-field">
+                <label class="pcb-label" for="replyBody">ارسال پیام جدید</label>
+                <textarea class="pcb-input" id="replyBody" name="body" rows="4" minlength="5" maxlength="4000" required
+                          placeholder="پاسخ یا توضیحات تکمیلی خود را بنویسید..."></textarea>
+            </div>
+            <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-send"></i><span>ارسال پاسخ</span></button>
+        </form>
+        <div th:if="${ticket.status == 'CLOSED'}" class="pcb-alert pcb-alert-info" style="margin:0;">
+            <div class="pcb-alert-content"><i class="bi bi-lock"></i><span>این تیکت بسته شده است.</span></div>
+        </div>
+    </div>
+</main>
+<script th:src="@{/js/app.js}"></script>
+</body>
+</html>

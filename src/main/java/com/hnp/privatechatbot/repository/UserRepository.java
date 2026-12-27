@@ -26,6 +26,9 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     /** Finds all accounts matching a normalized mobile number (used to enforce unambiguous mobile-OTP login). */
     java.util.List<User> findByMobile(String mobile);
 
+    /** Case-insensitive email lookup used to enforce unique emails during registration, user management, and import. */
+    java.util.List<User> findByEmailIgnoreCase(String email);
+
     /**
      * One page of the user list. The text is searched in the name, username, email, groups and departments.
      *

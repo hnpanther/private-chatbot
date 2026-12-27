@@ -299,6 +299,9 @@
                                             th:data-global="${doc.globalScope}"
                                             th:data-botids="${doc.assignedChatBots.![id]}"
                                             th:data-categories="${documentCategories[doc.id] == null ? '' : #strings.listJoin(documentCategories[doc.id], ',')}"
+                                            th:data-restricted="${doc.restrictedAudience}"
+                                            th:data-allowedroles="${documentAllowedRoles == null or documentAllowedRoles[doc.id] == null ? '' : #strings.listJoin(documentAllowedRoles[doc.id], ',')}"
+                                            th:data-allowedusers="${documentAllowedUsers == null or documentAllowedUsers[doc.id] == null ? '' : #strings.listJoin(documentAllowedUsers[doc.id], ',')}"
                                             data-click="openAssignDialog">
                                         <i class="bi bi-sliders"></i>
                                     </button>
@@ -389,9 +392,13 @@
 
                 <div class="pcb-field" id="uploadBotsWrap">
                     <label class="pcb-label">اختصاص به چت‌بات‌های مشخص (جستجوی RAG فقط برای چت‌بات‌های انتخابی):</label>
+                    <p th:unless="${isFullAdmin}" class="pcb-hint" style="margin:0 0 0.45rem;">
+                        شما فقط می‌توانید اسناد را برای چت‌بات‌های متعلق به واحد سازمانی خود بارگذاری کنید.
+                    </p>
                     <div class="chatbot-check-grid">
                         <div th:if="${chatbots.isEmpty()}" style="font-size:0.8rem;color:var(--text-muted);">
-                            ابتدا حداقل یک چت‌بات در بخش «چت‌بات‌ها و مدل‌ها» ایجاد کنید.
+                            <span th:if="${isFullAdmin}">ابتدا حداقل یک چت‌بات در بخش «چت‌بات‌ها و مدل‌ها» ایجاد کنید.</span>
+                            <span th:unless="${isFullAdmin}">هیچ چت‌باتی متعلق به واحد سازمانی شما ثبت نشده است.</span>
                         </div>
                         <label th:each="bot : ${chatbots}" class="chatbot-check-card">
                             <input type="checkbox" name="chatbotIds" th:value="${bot.id}" class="upload-bot-check">
@@ -469,6 +476,30 @@
                         </label>
                     </div>
                     <span class="pcb-hint">سند بدون دسته فقط برای کاربرانی قابل استفاده است که به همهٔ اسناد چت‌بات دسترسی دارند.</span>
+                </div>
+                <div th:if="${isFullAdmin}" style="margin-top:0.9rem;padding-top:0.85rem;border-top:1px solid var(--border-subtle);">
+                    <input type="hidden" name="withAudience" value="true">
+                    <label class="pcb-switch-row" for="assignRestrictedAudience">
+                        <input type="checkbox" name="restrictedAudience" value="true" id="assignRestrictedAudience"
+                               data-change="toggleAudienceFields">
+                        <span style="font-size:0.85rem;font-weight:600;">محدودسازی مخاطب این سند به گروه‌ها یا کاربران مشخص (بجز مدیر کل و مدیر واحد)</span>
+                    </label>
+                    <div id="assignAudienceWrap" hidden style="margin-top:0.6rem;">
+                        <div class="pcb-field" th:if="${roles != null and !roles.isEmpty()}">
+                            <span class="pcb-label">گروه‌های مجاز برای این سند:</span>
+                            <div class="document-type-choices">
+                                <label th:each="r : ${roles}">
+                                    <input type="checkbox" name="allowedRoleIds" th:value="${r.id}" class="assign-role-check">
+                                    <span th:text="${r.label}"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="assignAllowedUsers">کاربران مجاز (نام کاربری یا شماره همراه، جداشده با خط جدید یا ویرگول)</label>
+                            <textarea class="pcb-input mono" dir="ltr" id="assignAllowedUsers" name="allowedUsers" rows="2"
+                                      placeholder="user1, 09123456789"></textarea>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="pcb-dialog-footer">

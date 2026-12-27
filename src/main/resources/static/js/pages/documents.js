@@ -148,6 +148,13 @@ function toggleBotChecklist(checkboxId, wrapId) {
     wrap.style.pointerEvents = cb.checked ? 'none' : 'auto';
 }
 
+function toggleAudienceFields() {
+    const cb = document.getElementById('assignRestrictedAudience');
+    const wrap = document.getElementById('assignAudienceWrap');
+    if (!cb || !wrap) return;
+    wrap.hidden = !cb.checked;
+}
+
 function openAssignDialog(btn) {
     const docId   = btn.dataset.id;
     const name    = btn.dataset.filename || '';
@@ -166,6 +173,20 @@ function openAssignDialog(btn) {
     document.querySelectorAll('.assign-bot-check').forEach(cb => {
         cb.checked = botIds.includes(String(cb.value));
     });
+
+    const restrictedCb = document.getElementById('assignRestrictedAudience');
+    if (restrictedCb) {
+        restrictedCb.checked = btn.dataset.restricted === 'true';
+        const allowedRoles = (btn.dataset.allowedroles || '').split(',').filter(Boolean);
+        document.querySelectorAll('.assign-role-check').forEach(cb => {
+            cb.checked = allowedRoles.includes(String(cb.value));
+        });
+        const usersArea = document.getElementById('assignAllowedUsers');
+        if (usersArea) {
+            usersArea.value = (btn.dataset.allowedusers || '').split(',').filter(Boolean).join('\n');
+        }
+        toggleAudienceFields();
+    }
 
     // Thymeleaf leaves out an attribute without a value, so a document without a category has none.
     const categories = (btn.dataset.categories || '').split(',');
@@ -312,5 +333,6 @@ window.PcbUI.actions({
         input.value = '';
     },
     syncPriority: (select) => { select.nextElementSibling.value = select.value; },
-    toggleBotChecklist: (checkbox) => toggleBotChecklist(checkbox.id, checkbox.dataset.target)
+    toggleBotChecklist: (checkbox) => toggleBotChecklist(checkbox.id, checkbox.dataset.target),
+    toggleAudienceFields
 });

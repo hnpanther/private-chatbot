@@ -174,12 +174,16 @@ public class ChatService {
         if (chatbotDelegationService != null) {
             chatbotDelegationService.allDelegatedChatbots(user).stream().filter(ChatBot::isActive).forEach(delegatedActive::add);
         }
-        if (delegatedActive.isEmpty()) {
-            return deptBots;
-        }
+        Set<Long> disabledIds = chatbotAccessService != null
+                ? chatbotAccessService.disabledChatbots(user.getId())
+                : Set.of();
         java.util.Map<Long, ChatBot> merged = new java.util.LinkedHashMap<>();
-        for (ChatBot b : deptBots) merged.put(b.getId(), b);
-        for (ChatBot b : delegatedActive) merged.putIfAbsent(b.getId(), b);
+        for (ChatBot b : deptBots) {
+            if (!disabledIds.contains(b.getId())) merged.put(b.getId(), b);
+        }
+        for (ChatBot b : delegatedActive) {
+            if (!disabledIds.contains(b.getId())) merged.putIfAbsent(b.getId(), b);
+        }
         return new java.util.ArrayList<>(merged.values());
     }
 
@@ -693,6 +697,10 @@ public class ChatService {
         }
         if (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
             return;
+        }
+        if (chatbotAccessService != null && chatbotAccessService.disabledChatbots(user.getId()).contains(chatBot.getId())) {
+            log.warn("Access explicitly disabled: user={} blocked from chatbot={}", user.getUsername(), chatBot.getId());
+            throw new SecurityException("دسترسی شما به این چت‌بات توسط مدیر غیرفعال شده است.");
         }
         Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
         boolean hasAccess = effectiveDepartments.stream()

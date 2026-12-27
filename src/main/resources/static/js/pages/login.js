@@ -13,6 +13,17 @@ const tabMobileBtn = document.getElementById('tabMobileBtn');
 const passwordForm = document.getElementById('passwordLoginForm');
 const mobileForm = document.getElementById('mobileLoginForm');
 
+function refreshFormCaptcha(form) {
+    if (!form) return;
+    const img = form.querySelector('[data-captcha-img]');
+    if (img) {
+        const base = img.dataset.src || '/captcha/image';
+        img.src = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
+    }
+    const input = form.querySelector('input[name="captcha"]');
+    if (input) input.value = '';
+}
+
 function switchLoginTab(mode) {
     if (!passwordForm || !mobileForm || !tabPasswordBtn || !tabMobileBtn) return;
     const isMobile = mode === 'mobile';
@@ -20,6 +31,8 @@ function switchLoginTab(mode) {
     mobileForm.style.display = isMobile ? '' : 'none';
     tabPasswordBtn.className = isMobile ? 'pcb-btn pcb-btn-ghost pcb-btn-sm' : 'pcb-btn pcb-btn-primary pcb-btn-sm';
     tabMobileBtn.className = isMobile ? 'pcb-btn pcb-btn-primary pcb-btn-sm' : 'pcb-btn pcb-btn-ghost pcb-btn-sm';
+    // Reload the active tab's CAPTCHA so the visible image always matches the active HTTP session challenge.
+    refreshFormCaptcha(isMobile ? mobileForm : passwordForm);
     if (isMobile) {
         document.getElementById('mobileInput')?.focus();
     } else {

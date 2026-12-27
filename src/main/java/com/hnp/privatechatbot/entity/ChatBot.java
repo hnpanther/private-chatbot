@@ -52,6 +52,21 @@ public class ChatBot {
     @Column(name = "registration_open", nullable = false, columnDefinition = "boolean default false")
     private boolean registrationOpen = false;
 
+    /**
+     * Optional alternate display title shown on the registration form so the real internal chatbot
+     * name does not need to be exposed to applicants (Flyway V16). Falls back to {@link #name} when blank.
+     */
+    @Column(name = "registration_display_title", length = 150)
+    private String registrationDisplayTitle;
+
+    /** Returns the registration-safe label shown to applicants requesting access. */
+    @Transient
+    public String getRegistrationLabel() {
+        return (registrationDisplayTitle != null && !registrationDisplayTitle.isBlank())
+                ? registrationDisplayTitle.trim()
+                : name;
+    }
+
     /** Owner that manages the chatbot. Further departments with access are in {@code chatbot_departments}. */
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "department_id", nullable = false)

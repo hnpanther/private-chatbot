@@ -70,9 +70,9 @@ class AccessQuotaAndApiKeyServiceTest {
                         Permission.ADMIN_MANAGE_ATTACHMENTS,
                         Permission.ADMIN_REVIEW_FEEDBACK);
 
-        // A regular user can chat and rate replies, nothing else
+        // A regular user can chat, rate replies, and submit support tickets
         assertThat(FixedRole.ROLE_USER.getPermissions())
-                .containsExactlyInAnyOrder(Permission.CHAT_USE, Permission.CHAT_FEEDBACK);
+                .containsExactlyInAnyOrder(Permission.CHAT_USE, Permission.CHAT_FEEDBACK, Permission.TICKET_USE);
     }
 
     @Test

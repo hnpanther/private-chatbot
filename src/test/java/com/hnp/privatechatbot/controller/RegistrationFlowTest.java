@@ -264,7 +264,8 @@ class RegistrationFlowTest {
     void signedInUsersAskOnTheirOwnPage() throws Exception {
         User person = account("person-" + tag, "ROLE_USER", null);
         mvc.perform(get("/account/access").with(as(person))).andExpect(status().isOk()).andExpect(content().string(containsString(bot.getName())));
-        mvc.perform(post("/account/access").param("chatbotId", "" + bot.getId()).param("note", "برای کار").with(as(person)).with(csrf()))
+        mvc.perform(post("/account/access").param("chatbotId", "" + bot.getId())
+                .param("note", "درخواست دسترسی برای انجام کارهای روزمره واحد").with(as(person)).with(csrf()))
                 .andExpect(flash().attributeExists("successMsg"));
         var request = requests.requests(List.of(bot), "PENDING", "", 0).rows().getFirst();
         requests.reject(manager, request.id(), "واحد دیگر");
@@ -320,8 +321,12 @@ class RegistrationFlowTest {
     }
 
     private org.springframework.test.web.servlet.ResultActions send(ChatBot target, String number) throws Exception {
-        return mvc.perform(post("/register").param("fullName", "متقاضی " + tag).param("mobile", number)
-                .param("chatbotId", "" + target.getId()).param("note", "<b>x</b>").with(csrf()));
+        return mvc.perform(post("/register").param("fullName", "متقاضی " + tag)
+                .param("email", "applicant-" + tag + "@company.local")
+                .param("mobile", number)
+                .param("chatbotId", "" + target.getId())
+                .param("note", "<b>x</b> معرفی متقاضی و شرح کامل درخواست دسترسی")
+                .with(csrf()));
     }
 
     /** The authorities of a real sign-in, including those of a chatbot manager. */

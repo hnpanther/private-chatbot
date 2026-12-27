@@ -31,7 +31,10 @@ public class RecordUsage {
                 new Check("کلید API", "SELECT count(*) FROM api_keys WHERE created_by = ?", username),
                 new Check("چت‌بات تحت مدیریت", "SELECT count(*) FROM chatbot_managers WHERE user_id = ?", id),
                 new Check("دسترسی چت‌بات", "SELECT count(*) FROM chatbot_members WHERE user_id = ?", id),
-                new Check("درخواست دسترسی", "SELECT count(*) FROM access_requests WHERE user_id = ?", id)));
+                new Check("درخواست دسترسی", "SELECT count(*) FROM access_requests WHERE user_id = ?", id),
+                new Check("دسترسی اختصاصی سند", "SELECT count(*) FROM document_allowed_users WHERE user_id = ?", id),
+                new Check("تیکت پشتیبانی", "SELECT count(*) FROM support_tickets WHERE user_id = ?", id),
+                new Check("پیام تیکت", "SELECT count(*) FROM ticket_messages WHERE author_id = ?", id)));
     }
 
     public void requireUnusedChatBot(Long id, String name) {
@@ -42,7 +45,9 @@ public class RecordUsage {
                 new Check("گزارش دیتابیس", "SELECT count(*) FROM data_report_chatbots WHERE chatbot_id = ?", id),
                 new Check("روز مصرف عمومی", "SELECT count(*) FROM public_chat_usage WHERE chatbot_id = ?", id),
                 new Check("کاربر عضو", "SELECT count(*) FROM chatbot_members WHERE chatbot_id = ?", id),
-                new Check("درخواست دسترسی", "SELECT count(*) FROM access_requests WHERE chatbot_id = ?", id)));
+                new Check("محدودیت گروهی اسناد", "SELECT count(*) FROM chatbot_role_limits WHERE chatbot_id = ?", id),
+                new Check("درخواست دسترسی", "SELECT count(*) FROM access_requests WHERE chatbot_id = ?", id),
+                new Check("تیکت پشتیبانی", "SELECT count(*) FROM support_tickets WHERE chatbot_id = ?", id)));
     }
 
     public void requireUnusedDepartment(Long id, String name) {
@@ -57,7 +62,9 @@ public class RecordUsage {
 
     public void requireUnusedRole(Long id, String name) {
         require(name, "ابتدا گروه این کاربران را تغییر دهید.", List.of(
-                new Check("کاربر", "SELECT count(*) FROM user_roles WHERE role_id = ?", id)));
+                new Check("کاربر", "SELECT count(*) FROM user_roles WHERE role_id = ?", id),
+                new Check("محدودیت اسناد چت‌بات", "SELECT count(*) FROM chatbot_role_limits WHERE role_id = ?", id),
+                new Check("دسترسی اختصاصی سند", "SELECT count(*) FROM document_allowed_roles WHERE role_id = ?", id)));
     }
 
     private void require(String name, String advice, List<Check> checks) {

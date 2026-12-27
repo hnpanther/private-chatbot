@@ -46,7 +46,7 @@ public class DataInitializer implements CommandLineRunner {
             admin.setUsername("admin");
             admin.setPassword(passwordEncoder.encode("admin123"));
             admin.setFullName("System Administrator");
-            admin.setEmail("admin@localhost");
+            admin.setEmail("admin@company.local");
             admin.setRoles(Set.of(adminRole));
             userRepository.save(admin);
             log.warn("Default admin account created — username: admin  password: admin123 — change this in production!");

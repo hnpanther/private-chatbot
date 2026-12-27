@@ -770,9 +770,25 @@
         field.value = window.location.search;
     }, true);
 
+    /** Reloads the nearest offline numeric CAPTCHA image with a cache-busting timestamp. */
+    function refreshCaptcha(btn) {
+        const scope = btn.closest('.captcha-row') || btn.closest('form') || document;
+        const img = scope.querySelector('[data-captcha-img]');
+        if (img) {
+            const base = img.dataset.src || '/captcha/image';
+            img.src = base + (base.includes('?') ? '&' : '?') + 't=' + Date.now();
+        }
+        const input = scope.querySelector('input[name="captcha"]');
+        if (input) {
+            input.value = '';
+            input.focus();
+        }
+    }
+
     actions({
         copyCodeButton,
         copyMessageBubble,
+        refreshCaptcha,
         openDialog: (el) => openDialog(el.dataset.target),
         print: () => window.print(),
         submitListFilter: (el) => el.form.requestSubmit()

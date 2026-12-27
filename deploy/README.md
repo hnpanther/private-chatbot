@@ -95,6 +95,7 @@ Keep a copy of the keys in a password manager. A database backup without them ca
 | `PGVECTOR_DIMENSIONS` | Output size of the embedding model, at most 2000. It is used when the database is created. A later change needs the steps in "Changing the embedding model" of the README |
 | `APP_MODEL_KEY_ENCRYPTION_KEY` | Own random key. The built-in value is public |
 | `SESSION_COOKIE_SECURE` | `true` behind HTTPS. With plain HTTP keep `false`, or nobody can sign in |
+| `CAPTCHA_ENABLED` | `true` (default) enforces the 100% offline 5-digit numeric PNG CAPTCHA on login, mobile OTP, and registration |
 
 For Ollama use `OLLAMA_BASE_URL`, `OLLAMA_MODEL` and `OLLAMA_CONTEXT_TOKENS`.
 
@@ -146,7 +147,36 @@ SESSION_COOKIE_SECURE=true
 LLM_ALLOWED_HOSTS=10.0.0.5
 ```
 
-## 4. Default passwords and open ports
+## 4. Linux bind-mount volume permissions (`chown` & `chmod`)
+
+Both Docker application images (`private-chatbot:1.0.0` and `private-chatbot-tika:1.0.0`) run as non-root user **`appuser` (UID `10001`, GID `10001`)**. When mounting host folders on Linux, prepare ownership and permissions before starting Docker Compose:
+
+```bash
+# Application logs and uploaded RAG/attachment files (UID/GID 10001)
+mkdir -p ProdLogs/ArchiveLog data
+sudo chown -R 10001:10001 ProdLogs data
+sudo chmod 750 ProdLogs data
+
+# Optional Active Directory / LDAPS PKCS12 truststore (read-only mount)
+sudo chown 10001:10001 /path/to/ad-truststore.p12
+sudo chmod 600 /path/to/ad-truststore.p12
+
+# Optional Nginx TLS certificate directory (when using deploy/docker/nginx)
+mkdir -p deploy/docker/nginx/certs
+sudo chown -R root:root deploy/docker/nginx/certs
+sudo chmod 755 deploy/docker/nginx/certs
+sudo chmod 644 deploy/docker/nginx/certs/fullchain.pem
+sudo chmod 600 deploy/docker/nginx/certs/privkey.pem
+
+# Only if replacing PostgreSQL named volume with a Linux host bind-mount (/srv/pgdata:/var/lib/postgresql)
+sudo mkdir -p /srv/pgdata
+sudo chown -R 999:999 /srv/pgdata
+sudo chmod 700 /srv/pgdata
+```
+
+On SELinux-enforcing distributions (RHEL, Rocky, Alma, CentOS), also run `sudo chcon -Rt svirt_sandbox_file_t ProdLogs data` (or add `:Z` to the bind-mount volume lines in Compose).
+
+## 5. Default passwords and open ports
 
 The application does not change or refuse these defaults. Change them before the server is reachable by users.
 
@@ -160,7 +190,7 @@ The application does not change or refuse these defaults. Change them before the
 - **Port 5432 (database):** the database stack publishes it on every network interface. If only the application needs it, set `POSTGRES_PORT=127.0.0.1:5432` in `deploy/docker/db/.env`.
 - **Port 8081 (application):** plain HTTP on every interface. Use the Nginx stack together with `compose.behind-nginx.yml`, which removes this port.
 
-## 5. Reverse proxy
+## 6. Reverse proxy
 
 The limits for public chatbots and registration count requests per IP address, so the application must see the real address. It accepts `X-Forwarded-For` from private addresses such as `10.x`, `172.16.x` and `192.168.x`.
 
@@ -171,7 +201,7 @@ The limits for public chatbots and registration count requests per IP address, s
   SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES=10\.0\.0\.7
   ```
 
-## 6. Self-registration
+## 7. Self-registration
 
 A person asks for access to one chatbot, a manager of that chatbot decides, and the person signs in with a code sent to the mobile phone. All of these are needed for the public form:
 
@@ -190,7 +220,7 @@ The manager opens `/admin/access` and chooses all documents, or some categories 
 
 The number is not verified when the request is sent. The first code proves that the person owns it, so check the name before approving.
 
-## 7. Start and update
+## 8. Start and update
 
 1. Make a backup with [`deploy/backup`](backup/README.md) before every update, and test a restore once.
 2. Start the database, Tika and the application. The database migrations run automatically.
@@ -207,7 +237,7 @@ The number is not verified when the request is sent. The first code proves that 
 - Department managers can no longer change or delete documents that are open to every chatbot.
 - The log level is now `INFO`. Set `APP_LOG_LEVEL=DEBUG` to search for a problem.
 
-## 8. Known limits
+## 9. Known limits
 
 - **Run one instance.** Sessions, sign-in locks, request limits and running answers are kept in memory. A second instance would give each user several times the limits and would lose sessions. A restart signs everybody out.
 - **No metrics or health endpoint.** For monitoring, request `/login` and expect status 200. It uses the database.

@@ -53,25 +53,33 @@ public class AuthController {
     @Autowired(required = false)
     private com.hnp.privatechatbot.service.AccessRequestService accessRequests;
 
+    @Autowired(required = false)
+    private com.hnp.privatechatbot.service.CaptchaService captchaService;
+
     /** Renders the login view or redirects authenticated sessions straight to the chat workspace. */
     @GetMapping("/login")
     public String loginPage(@RequestParam(required = false) String error,
                             @RequestParam(required = false) String logout,
                             @RequestParam(required = false) String locked,
                             @RequestParam(required = false) String otpError,
+                            @RequestParam(required = false) String captchaError,
                             @RequestParam(required = false, defaultValue = "password") String mode,
                             Authentication authentication,
                             Model model) {
         if (authentication != null
                 && authentication.isAuthenticated()
                 && !(authentication instanceof AnonymousAuthenticationToken)
-                && error == null && logout == null && locked == null && otpError == null) {
+                && error == null && logout == null && locked == null && otpError == null && captchaError == null) {
             return "redirect:/chat";
         }
 
         if (locked != null) {
             log.debug("Login page rendered with temporary lockout notice");
             model.addAttribute("lockedMsg", "تلاش‌های ناموفق بیش از حد مجاز بوده است. لطفاً چند دقیقه دیگر دوباره تلاش کنید.");
+        }
+        if (captchaError != null) {
+            log.debug("Login page rendered with CAPTCHA verification error");
+            model.addAttribute("errorMsg", "کد امنیتی (عدد تصویر) نادرست یا منقضی شده است. لطفاً دوباره تلاش کنید.");
         }
         if (error != null) {
             log.debug("Login page rendered with authentication error");
@@ -87,21 +95,28 @@ public class AuthController {
         boolean mobileLoginEnabled = otpAuthService != null && otpAuthService.isMobileLoginEnabled();
         model.addAttribute("mobileLoginEnabled", mobileLoginEnabled);
         model.addAttribute("registrationOpen", accessRequests != null && accessRequests.isPublicFormOpen());
+        model.addAttribute("captchaEnabled", captchaService != null && captchaService.isEnabled());
         model.addAttribute("loginMode", "mobile".equalsIgnoreCase(mode) && mobileLoginEnabled ? "mobile" : "password");
         return "auth/login";
     }
 
     /**
      * Starts a passwordless mobile-phone OTP login flow. Always redirects to {@code /login/otp}
-     * with a uniform non-disclosing notice unless mobile login is disabled or the caller is rate-limited.
+     * with a uniform non-disclosing notice unless mobile login is disabled, CAPTCHA fails, or rate-limited.
      */
     @PostMapping("/login/otp/request")
     public String requestMobileOtp(@RequestParam String mobile,
+                                   @RequestParam(value = "captcha", required = false) String captcha,
                                    HttpServletRequest request,
                                    RedirectAttributes ra) {
         if (otpAuthService == null || !otpAuthService.isMobileLoginEnabled()) {
             ra.addFlashAttribute("errorMsg", "ورود مستقیم با شماره تلفن همراه توسط مدیر سامانه غیرفعال شده است.");
             return "redirect:/login";
+        }
+        if (captchaService != null && captchaService.isEnabled()
+                && !captchaService.verifyAndConsume(request.getSession(false), captcha)) {
+            ra.addFlashAttribute("errorMsg", "کد امنیتی (عدد تصویر) نادرست یا منقضی شده است. لطفاً دوباره تلاش کنید.");
+            return "redirect:/login?mode=mobile";
         }
         HttpSession session = request.getSession(true);
         SecurityContextHolder.clearContext();

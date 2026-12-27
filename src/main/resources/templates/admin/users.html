@@ -2,7 +2,8 @@
 <!--
   Admin User & Active Directory Management View (100% Offline Bespoke RTL Design System)
 -->
-<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -26,10 +27,17 @@
                 </h1>
                 <p class="page-subtitle">تعریف کاربران، تعیین شیوه احراز هویت (داخلی / Active Directory)، نقش‌ها و واحدهای سازمانی</p>
             </div>
-            <button class="pcb-btn pcb-btn-primary" type="button" data-click="openNewUserModal">
-                <i class="bi bi-person-plus"></i>
-                <span>افزودن کاربر جدید</span>
-            </button>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                <button class="pcb-btn" type="button" data-click="openImportUsersModal"
+                        sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_IMPORT_USERS')">
+                    <i class="bi bi-file-earmark-spreadsheet"></i>
+                    <span>ورود گروهی اکسل</span>
+                </button>
+                <button class="pcb-btn pcb-btn-primary" type="button" data-click="openNewUserModal">
+                    <i class="bi bi-person-plus"></i>
+                    <span>افزودن کاربر جدید</span>
+                </button>
+            </div>
         </div>
 
         <div th:if="${success}" class="pcb-alert pcb-alert-success">
@@ -220,11 +228,16 @@
                 <div class="form-grid-2">
                     <div class="pcb-field">
                         <label class="pcb-label" for="editEmail">ایمیل سازمانی</label>
-                        <input type="email" class="pcb-input mono" dir="ltr" id="editEmail" name="email" placeholder="user@company.local">
+                        <input type="email" class="pcb-input mono" dir="ltr" id="editEmail" name="email" maxlength="150"
+                               title="ایمیل معتبر وارد کنید (مثلاً name@company.local)"
+                               placeholder="name@company.local">
                     </div>
                     <div class="pcb-field">
                         <label class="pcb-label" for="editMobile">شماره تلفن همراه (برای OTP)</label>
-                        <input type="tel" class="pcb-input mono" dir="ltr" id="editMobile" name="mobile" placeholder="09123456789">
+                        <input type="tel" class="pcb-input mono" dir="ltr" id="editMobile" name="mobile" inputmode="tel" maxlength="14"
+                               pattern="^\s*(\+?98|0098|0)?[9۹][0-9۰-۹\-\s]{9,12}\s*$"
+                               title="شماره تلفن همراه باید ۱۱ رقم باشد و با 09 شروع شود (مثلاً 09112347633)"
+                               placeholder="09112347633">
                     </div>
                 </div>
 
@@ -301,6 +314,45 @@
             <div class="pcb-dialog-footer">
                 <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
                 <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره تغییرات</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- ==================== Bulk Excel User Import Dialog ==================== -->
+<div class="pcb-dialog-backdrop" id="importUsersModal">
+    <div class="pcb-dialog">
+        <form th:action="@{/admin/users/import}" method="post" enctype="multipart/form-data">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">ورود گروهی کاربران با فایل اکسل</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-alert pcb-alert-info" style="margin-bottom:0.9rem;">
+                    <div class="pcb-alert-content">
+                        <i class="bi bi-info-circle"></i>
+                        <span>ستون‌های اصلی: <code class="mono" dir="ltr">username, full_name, email, mobile, password, login_type, otp_mode, departments, roles</code>. اگر نام کاربری خالی باشد، شماره همراه به‌عنوان نام کاربری ثبت می‌شود.</span>
+                    </div>
+                </div>
+                <div class="pcb-field">
+                    <a th:href="@{/admin/users/import-template}" class="pcb-btn pcb-btn-sm">
+                        <i class="bi bi-download"></i>
+                        <span>دانلود فایل نمونه اکسل (.xlsx)</span>
+                    </a>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="excelUsersFile">انتخاب فایل اکسل (.xlsx) *</label>
+                    <input type="file" class="pcb-input" id="excelUsersFile" name="file" accept=".xlsx" required>
+                    <span class="pcb-hint">حداکثر ۵ مگابایت و ۱۰۰۰ ردیف. ایمیل و شماره تلفن همراه باید معتبر و یکتا باشند.</span>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">
+                    <i class="bi bi-upload"></i>
+                    <span>شروع ورود گروهی</span>
+                </button>
             </div>
         </form>
     </div>

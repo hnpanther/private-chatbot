@@ -74,6 +74,13 @@ public class KnowledgeDocument {
     private boolean globalScope = false;
 
     /**
+     * When true, only users explicitly granted access (directly or via an allowed role group),
+     * plus {@code ROLE_ADMIN} and department/chatbot managers, can retrieve this document (Flyway V16).
+     */
+    @Column(name = "restricted_audience", nullable = false, columnDefinition = "boolean default false")
+    private boolean restrictedAudience = false;
+
+    /**
      * When false, no chatbot uses this document. The file, chunks and embeddings stay stored,
      * so enabling it again needs no extraction or embedding.
      */

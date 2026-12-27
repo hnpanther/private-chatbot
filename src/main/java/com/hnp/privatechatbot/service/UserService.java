@@ -176,6 +176,7 @@ public class UserService implements UserDetailsService {
         OtpMode otpMode = normalizeOtpMode(req.getOtpMode(), loginType);
         String normalizedMobile = OtpCryptoUtil.normalizeMobile(req.getMobile());
         validateMobileForOtp(normalizedMobile, otpMode, null);
+        String normalizedEmail = normalizeAndValidateEmail(req.getEmail(), null);
 
         log.info("Creating user: username={}, fullName={}, loginType={}, otpMode={}",
                 req.getUsername(), req.getFullName(), loginType, otpMode);
@@ -200,7 +201,7 @@ public class UserService implements UserDetailsService {
         user.setUsername(req.getUsername().trim());
         user.setPassword(passwordEncoder.encode(rawPassword));
         user.setFullName(req.getFullName());
-        user.setEmail(req.getEmail());
+        user.setEmail(normalizedEmail);
         user.setMobile(normalizedMobile);
         user.setLoginType(loginType);
         user.setOtpMode(otpMode);
@@ -254,9 +255,10 @@ public class UserService implements UserDetailsService {
 
         String previousMobile = user.getMobile();
         String previousEmail = user.getEmail();
+        String normalizedEmail = normalizeAndValidateEmail(req.getEmail(), user.getId());
 
         user.setFullName(req.getFullName());
-        user.setEmail(req.getEmail());
+        user.setEmail(normalizedEmail);
         user.setDailyTokenLimit(normalizeTokenLimit(req.getDailyTokenLimit()));
         user.setMonthlyTokenLimit(normalizeTokenLimit(req.getMonthlyTokenLimit()));
 
@@ -276,7 +278,7 @@ public class UserService implements UserDetailsService {
         // Changing a user's OTP contact cancels any outstanding verification codes immediately.
         if (otpChallengeRepository != null
                 && (!java.util.Objects.equals(previousMobile, normalizedMobile)
-                || !java.util.Objects.equals(previousEmail, req.getEmail()))) {
+                || !java.util.Objects.equals(previousEmail, normalizedEmail))) {
             otpChallengeRepository.cancelActiveByUserId(user.getId());
         }
 
@@ -329,6 +331,23 @@ public class UserService implements UserDetailsService {
         userRepository.save(user);
         log.info("Password changed by its owner: username={}", user.getUsername());
         return principalOf(user);
+    }
+
+    /**
+     * Normalizes (trim + lowercase), validates syntax via {@link OtpCryptoUtil#normalizeEmail(String)},
+     * and enforces case-insensitive uniqueness whenever an email address is provided. Blank input returns {@code null}.
+     */
+    public String normalizeAndValidateEmail(String rawEmail, Long excludeUserId) {
+        String clean = OtpCryptoUtil.normalizeEmail(rawEmail);
+        if (clean == null) {
+            return null;
+        }
+        List<User> existing = userRepository.findByEmailIgnoreCase(clean);
+        boolean taken = existing.stream().anyMatch(u -> excludeUserId == null || !u.getId().equals(excludeUserId));
+        if (taken) {
+            throw new IllegalArgumentException("این ایمیل قبلاً برای کاربر دیگری ثبت شده است: " + clean);
+        }
+        return clean;
     }
 
     /** Enables or disables an account for {@code actorName}, who needs at least the rights of that account. */

@@ -66,29 +66,44 @@ public class AccessRequestService {
         return enabled && otp.isMobileLoginEnabled();
     }
 
-    /** Active chatbots that an administrator opened for requests. */
+    /** Active chatbots that an administrator opened for requests, sorted by public registration label. */
     @Transactional(readOnly = true)
     public List<ChatBot> openChatBots() {
         return chatBots.findAll().stream().filter(bot -> bot.isActive() && bot.isRegistrationOpen())
-                .sorted(Comparator.comparing(ChatBot::getName)).toList();
+                .sorted(Comparator.comparing(ChatBot::getRegistrationLabel)).toList();
     }
 
     /**
-     * Stores a request of a person without a session. The answer never depends on the number, so the form cannot tell
-     * whether an account or an earlier request exists.
+     * Backward-compatible overload for callers without an email (deprecated; public form requires email).
      */
     @Transactional
     public void submit(long chatbotId, String fullName, String rawMobile, String note, String address) {
+        submit(chatbotId, fullName, null, rawMobile, note, address, false);
+    }
+
+    /**
+     * Stores a request of a person without a session. Requires a valid unique email, a valid mobile number,
+     * and an explanatory request note describing who the applicant is and why access is needed.
+     */
+    @Transactional
+    public void submit(long chatbotId, String fullName, String rawEmail, String rawMobile, String note, String address) {
+        submit(chatbotId, fullName, rawEmail, rawMobile, note, address, true);
+    }
+
+    private void submit(long chatbotId, String fullName, String rawEmail, String rawMobile, String note,
+                        String address, boolean requireEmailAndNote) {
         String mobile = OtpCryptoUtil.normalizeMobile(rawMobile);
         if (mobile == null) {
-            throw new IllegalArgumentException("شماره تلفن همراه را وارد کنید.");
+            throw new IllegalArgumentException("شماره تلفن همراه معتبر را وارد کنید.");
         }
         String name = name(fullName);
+        String email = validateRegistrationEmail(rawEmail, mobile, requireEmailAndNote);
+        String cleanNote = requireEmailAndNote ? requiredNote(note) : limited(note);
         ChatBot bot = openChatBot(chatbotId);
         if (!perAddress.allow(address, requestsPerHour)) {
             throw new IllegalArgumentException("تعداد درخواست‌ها بیش از حد مجاز است. بعداً دوباره تلاش کنید.");
         }
-        store(bot, null, name, mobile, note);
+        store(bot, null, name, email, mobile, cleanNote);
     }
 
     /** A signed-in person asks for a further chatbot. */
@@ -101,15 +116,16 @@ public class AccessRequestService {
         if (!perAddress.allow("user/" + user.getId(), requestsPerHour)) {
             throw new IllegalArgumentException("تعداد درخواست‌ها بیش از حد مجاز است. بعداً دوباره تلاش کنید.");
         }
-        store(bot, user.getId(), user.getFullName() == null ? user.getUsername() : user.getFullName(), user.getMobile(), note);
+        store(bot, user.getId(), user.getFullName() == null ? user.getUsername() : user.getFullName(),
+                user.getEmail(), user.getMobile(), requiredNote(note));
     }
 
-    private void store(ChatBot bot, Long userId, String name, String mobile, String note) {
+    private void store(ChatBot bot, Long userId, String name, String email, String mobile, String note) {
         if (access.countPending() >= maxPending) {
             log.warn("Access request refused: {} requests are waiting for a review", maxPending);
             throw new IllegalArgumentException("در حال حاضر درخواست تازه پذیرفته نمی‌شود. بعداً دوباره تلاش کنید.");
         }
-        boolean created = access.createRequest(bot.getId(), userId, name, mobile, limited(note));
+        boolean created = access.createRequest(bot.getId(), userId, name, email, mobile, note);
         log.info("Access request {}: chatbotId={}, mobile={}", created ? "stored" : "repeated", bot.getId(), OtpCryptoUtil.maskMobile(mobile));
     }
 
@@ -174,10 +190,11 @@ public class AccessRequestService {
 
     private User register(Request request) {
         UserCreateRequest account = new UserCreateRequest();
-        // The number is unique among accounts, but somebody may have chosen it as a username.
+        // Default username is the normalized mobile number (with unique fallback if already taken as a username).
         account.setUsername(users.existsByUsernameIgnoreCase(request.mobile())
                 ? request.mobile() + "-" + request.id() : request.mobile());
         account.setFullName(request.fullName());
+        account.setEmail(request.email());
         account.setMobile(request.mobile());
         account.setLoginType(User.LOGIN_TYPE_LOCAL_ONLY);
         account.setOtpMode(OtpMode.ONLY);
@@ -185,6 +202,32 @@ public class AccessRequestService {
         account.setPassword(UUID.randomUUID().toString());
         account.setRoleIds(Set.of(roles.findByName("ROLE_USER").orElseThrow().getId()));
         return userService.createUser(account);
+    }
+
+    private String validateRegistrationEmail(String rawEmail, String normalizedMobile, boolean required) {
+        String clean = OtpCryptoUtil.normalizeEmail(rawEmail);
+        if (clean == null) {
+            if (required) {
+                throw new IllegalArgumentException("وارد کردن ایمیل معتبر الزامی است.");
+            }
+            return null;
+        }
+        // Reject email belonging to a different existing account or pending request.
+        List<User> emailOwners = users.findByEmailIgnoreCase(clean);
+        boolean ownedByOtherUser = emailOwners.stream()
+                .anyMatch(u -> u.getMobile() == null || !u.getMobile().equals(normalizedMobile));
+        if (ownedByOtherUser || access.hasPendingEmailConflict(clean, normalizedMobile)) {
+            throw new IllegalArgumentException("این ایمیل قبلاً در سامانه ثبت شده است.");
+        }
+        return clean;
+    }
+
+    private static String requiredNote(String note) {
+        String text = note == null ? "" : note.strip();
+        if (text.length() < 10) {
+            throw new IllegalArgumentException("شرح درخواست الزامی است (حداقل ۱۰ نویسه دربارهٔ معرفی خود و دلیل نیاز بنویسید).");
+        }
+        return text.substring(0, Math.min(500, text.length()));
     }
 
     private static String name(String fullName) {

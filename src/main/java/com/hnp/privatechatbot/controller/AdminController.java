@@ -60,6 +60,9 @@ public class AdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hnp.privatechatbot.service.ChatbotDelegationService chatbotDelegationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.UserExcelImportService userExcelImportService;
+
     /** Renders the admin overview dashboard with system-wide counters and token usage metrics. */
     @GetMapping
     public String dashboard(Model model) {
@@ -109,6 +112,52 @@ public class AdminController {
             ra.addFlashAttribute("success", "کاربر با موفقیت ایجاد شد");
         } catch (Exception e) {
             log.warn("Error creating user: username={}, error={}", req.getUsername(), e.getMessage());
+            ra.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin/users";
+    }
+
+    /** Downloads a sample offline Excel (.xlsx) workbook for bulk user import. */
+    @GetMapping("/users/import-template")
+    public org.springframework.http.ResponseEntity<byte[]> downloadUserImportTemplate() {
+        if (userExcelImportService == null) {
+            throw new IllegalStateException("سرویس ورود گروهی اکسل فعال نیست.");
+        }
+        byte[] bytes = userExcelImportService.buildTemplateWorkbook();
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"users-import-template.xlsx\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
+    }
+
+    /** Bulk-imports user accounts from an uploaded Excel (.xlsx) file. */
+    @PostMapping("/users/import")
+    public String importUsersFromExcel(@RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+                                       Authentication authentication,
+                                       RedirectAttributes ra) {
+        if (userExcelImportService == null) {
+            ra.addFlashAttribute("error", "سرویس ورود گروهی اکسل فعال نیست.");
+            return "redirect:/admin/users";
+        }
+        try {
+            var report = userExcelImportService.importUsers(file, authentication.getName());
+            if (report.createdCount() > 0) {
+                ra.addFlashAttribute("success",
+                        "ورود گروهی انجام شد: " + report.createdCount() + " کاربر از " + report.totalRows() + " ردیف ایجاد شد.");
+            } else if (!report.hasErrors()) {
+                ra.addFlashAttribute("error", "هیچ ردیف کاربری برای ثبت در فایل یافت نشد.");
+            }
+            if (report.hasErrors()) {
+                String details = report.errors().stream().limit(10).collect(Collectors.joining(" | "));
+                if (report.errors().size() > 10) {
+                    details += " | ... (" + report.errors().size() + " خطا در کل)";
+                }
+                ra.addFlashAttribute("error", "ردیف‌های ناموفق: " + details);
+            }
+        } catch (Exception e) {
+            log.warn("Excel import error: {}", e.getMessage());
             ra.addFlashAttribute("error", e.getMessage());
         }
         return "redirect:/admin/users";
@@ -266,6 +315,12 @@ public class AdminController {
                     botMap.put(b.getId(), b);
                     fullDeptBotIds.add(b.getId());
                 }
+                if (accessService != null) {
+                    for (ChatBot b : accessService.chatBotsOfFurtherDepartments(allowedDepts)) {
+                        botMap.putIfAbsent(b.getId(), b);
+                        fullDeptBotIds.add(b.getId());
+                    }
+                }
             }
             if (chatbotDelegationService != null && authentication != null && authentication.getName() != null) {
                 User actor = userService.findByUsername(authentication.getName());
@@ -361,6 +416,11 @@ public class AdminController {
 
             validateLlmTuningParameters(chatBot);
             validateAndNormalizePublicSettings(chatBot);
+            if (chatBot.getRegistrationDisplayTitle() != null) {
+                String trimmed = chatBot.getRegistrationDisplayTitle().trim();
+                chatBot.setRegistrationDisplayTitle(trimmed.isEmpty() ? null
+                        : trimmed.substring(0, Math.min(150, trimmed.length())));
+            }
             chatBot.setDepartment(dept);
 
             // Retain previously stored API key when editing if the password input was left blank
@@ -471,7 +531,10 @@ public class AdminController {
         Set<Long> allowedIds = allowedDepts.stream().map(Department::getId).collect(Collectors.toSet());
         ChatBot existing = adminService.getChatBotById(chatbotId)
                 .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
-        if (existing.getDepartment() == null || !allowedIds.contains(existing.getDepartment().getId())) {
+        boolean ownsPrimary = existing.getDepartment() != null && allowedIds.contains(existing.getDepartment().getId());
+        boolean ownsFurther = accessService != null
+                && accessService.departmentsByChatbot().getOrDefault(chatbotId, List.of()).stream().anyMatch(allowedIds::contains);
+        if (!ownsPrimary && !ownsFurther) {
             throw new AccessDeniedException("شما مجوز مدیریت چت‌بات خارج از واحد سازمانی خود را ندارید");
         }
     }

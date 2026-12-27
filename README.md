@@ -8,7 +8,7 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 
 - **Real-time SSE token streaming** — word-by-word live response generation (`POST /api/chat/stream`) with server-side filtering of `<think>` and `<thought>` reasoning blocks, incremental Markdown/code rendering, **"Stop Generating"** abort control, and per-chatbot / per-turn **Thinking** and **RAG** toggles
 - **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed **one file at a time per application instance in priority order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
-- **Access per person** — A chatbot can have further departments, several managers and single members. A member can be limited to document categories or single documents, and people can ask for access themselves.
+- **Unified Chatbot & Document Access Control (Users, Role Groups & Departments)** — Grant access to a chatbot for individual users, role groups, or organizational departments from one 4-tab console (`/admin/access`). Granted principals receive access to **all documents of that chatbot by default**, or can be restricted to selected document categories, individual documents, or a combination of both via a chatbot-scoped picker (`GET /admin/access/scope-options`) that lists only categories and files belonging to the selected chatbot. Also supports self-registration with display aliases, per-user enable/disable overrides, bulk `.xlsx` user import, and end-user support ticketing.
 - **Hybrid retrieval** — Flyway V14 stores and indexes existing passage text and filenames in PostgreSQL. Keyword search and semantic ranking share the same chatbot permissions and result budget. Phone and identifier lookups use exact local matching and skip embeddings. Newly processed Excel workbooks keep separate rows. Reprocess older workbooks to restore records split across chunk boundaries.
 - **Database reports** — answers from one external read-only PostgreSQL, SQL Server, Oracle or MySQL database through `SELECT` statements approved by an administrator. See [Database reports](#database-reports)
 - **Native thinking controls** — the chatbot default and authorized per-turn override apply to synchronous and streaming requests. Ollama receives a Boolean `think` for switchable Qwen3 and DeepSeek-R1 models. OpenAI-compatible Qwen deployments use `LLM_QWEN_THINKING_MODE`. Fixed Thinking/Instruct variants and unrelated models receive no Qwen extension. Confirm the inference server and chat template support the chosen field.
@@ -19,7 +19,7 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 - **External pgVector & File Ingestion REST API + API Key Management** — external OCR/chunking/embedding pipelines can push physical files together with pre-computed vector embeddings via `/api/v1/external/documents`, receive a `documentId`, and delete both the stored file and all `pgVector` chunks by `documentId`, authenticated with revocable SHA-256 API keys created in `/admin/api-keys`
 - **Enterprise authentication (Local + Active Directory / LDAPS + OTP Webhook)** — supports multi-controller AD failover, custom PKCS12 truststore pinning, per-user login restrictions (`Any` / `Local-only` / `AD-only`), brute-force account lockout, optional webhook-delivered OTP (two-step after password or admin-enabled mobile-only sign-in), and department-scoped `ROLE_DEPT_ADMIN` management
 - **Isolated Public Unauthenticated Chatbots (Opt-In, Fail-Closed)** — disabled by default at deployment level (`PUBLIC_CHAT_ENABLED=false`); when explicitly enabled, selected chatbots can be published at `/public/chat/{slug}` with strict `SCOPED`-only RAG isolation (never reading global documents), non-resettable session token caps, per-bot and combined daily token budgets, per-IP rate limiting, and dedicated concurrency caps
-- **OWASP Security Hardening** — enforced `Content-Security-Policy` (no inline scripts), `Permissions-Policy`, CSRF enforcement on all browser forms and authenticated `/api/chat/**` routes, `HttpOnly` + `SameSite=Lax` + `SESSION_COOKIE_SECURE` session cookies, SSRF validation on outbound OTP webhooks, and zero error stack-trace disclosure
+- **OWASP Security Hardening & 100% Offline Numeric CAPTCHA** — built-in air-gapped 5-digit numeric PNG CAPTCHA (`GET /captcha/image`, `CAPTCHA_ENABLED=true` default, pure JDK geometric strokes with zero OS font or network dependencies) enforced on password login, mobile OTP login, and public self-registration; enforced `Content-Security-Policy` (no inline scripts), `Permissions-Policy`, CSRF enforcement on all browser forms and authenticated `/api/chat/**` routes, `HttpOnly` + `SameSite=Lax` + `SESSION_COOKIE_SECURE` session cookies, SSRF validation on outbound OTP webhooks, and zero error stack-trace disclosure
 - **Hierarchical department-scoped access** — departments support multi-level parent/child hierarchies (e.g., `IT › Helpdesk`); members and department admins of a parent unit automatically inherit access to chatbots of all its child sub-departments
 - **Multiple LLM backends** — global OpenAI-compatible endpoint, per-chatbot overrides (vLLM, OpenAI), or local Ollama
 - **Bespoke 100% Offline Persian/RTL Enterprise Workspace** — custom high-density RTL design system (no Bootstrap CSS/JS template dependency) with Light/Dark themes, `Ctrl+K` global quick switcher, GFM tables, offline code syntax highlighting, session pinning, inline rename, full-text conversation search, regenerate, and Markdown export
@@ -355,8 +355,8 @@ On startup, three protected system groups are automatically seeded and synchroni
 | System Group | Display Label | Default Capabilities |
 |---|---|---|
 | `ROLE_ADMIN` | System Administrator | Unrestricted access across all departments, chatbots, RAG documents, users, groups, API keys, global settings, and chat monitoring/audit. |
-| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy. Chat tools: `CHAT_FEEDBACK`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`. Image tools: `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`. Department tools: `DEPT_MANAGE_CHATBOTS` only activates or deactivates chatbots in the department tree, and `DEPT_MANAGE_DOCUMENTS` manages department documents. Creating, editing and deleting a chatbot stay with `ROLE_ADMIN`. No `ADMIN_MANAGE_ATTACHMENTS`. |
-| `ROLE_USER` | Regular User | **Chat and reply feedback (`CHAT_USE`, `CHAT_FEEDBACK`)** — chat with chatbots of their assigned department(s) and rate replies, without citation pills, the Deep Reasoning toggle, file or image upload, or admin menus. |
+| `ROLE_DEPT_ADMIN` | Department Manager | Scoped strictly to their assigned department hierarchy. Chat tools: `CHAT_FEEDBACK`, `CHAT_VIEW_CITATIONS`, `CHAT_THINKING_TOGGLE`, `CHAT_ADVANCED_TOOLS`, `CHAT_COPY_REPLY`, `CHAT_COPY_CODE`, `CHAT_DOWNLOAD_VISUAL`, `CHAT_ATTACH_FILE`, `CHAT_DOWNLOAD_ATTACHMENT`, `TICKET_USE`. Image tools: `CHAT_ATTACH_IMAGE`, `CHAT_VIEW_IMAGE_THUMBNAIL`, `CHAT_DOWNLOAD_IMAGE`, `CHAT_VIEW_OCR_TEXT`, `CHAT_USE_IMAGE_OCR`, `CHAT_USE_IMAGE_VISION`. Department tools: `DEPT_MANAGE_CHATBOTS`, `DEPT_MANAGE_DOCUMENTS`, `DEPT_MANAGE_ACCESS` (approve requests, enable/disable user chatbot access, set document limits), and `DEPT_MANAGE_TICKETS`. Creating, editing and deleting a chatbot stay with `ROLE_ADMIN`. No `ADMIN_MANAGE_ATTACHMENTS`. |
+| `ROLE_USER` | Regular User | **Chat, reply feedback, and support tickets (`CHAT_USE`, `CHAT_FEEDBACK`, `TICKET_USE`)** — chat with authorized chatbots, rate replies, and open support tickets without citation pills, Deep Reasoning toggle, file/image upload, or admin menus. |
 
 **Reply feedback:** To stop a group from rating replies, clone `ROLE_USER`, clear `CHAT_FEEDBACK` in the copy and assign only the copy to those users. Permissions of several groups add up, so a user who also keeps `ROLE_USER` can still rate. `ADMIN_REVIEW_FEEDBACK` opens the review page and can be given to a custom group. Deleting a conversation deletes its feedback.
 
@@ -1468,11 +1468,18 @@ private-chatbot/
 | GET    | /admin/attachments              | Private files of all users (`ADMIN_MANAGE_ATTACHMENTS`) |
 | POST   | /admin/attachments/delete       | Delete the selected private files |
 | POST   | /admin/attachments/retention    | Set the retention period in days. `0` disables automatic deletion |
-| GET    | /admin/users                    | User management & per-user token quota overrides |
+| GET    | /admin/users                    | User management, per-user token quota overrides, and bulk Excel import |
 | POST   | /admin/users/create             | Create a user |
+| GET    | /admin/users/import-template    | Download sample offline Excel (`.xlsx`) template for bulk user import |
+| POST   | /admin/users/import             | Bulk import users from `.xlsx` (`ROLE_ADMIN`, `ADMIN_MANAGE_USERS`, or `ADMIN_IMPORT_USERS`) |
 | POST   | /admin/users/{id}/update        | Update user roles, departments, login type, and token limits |
 | POST   | /admin/users/{id}/toggle        | Enable/disable a user |
 | POST   | /admin/users/{id}/delete        | Delete a user without related data. Others can only be disabled |
+| GET    | /admin/access                   | Access requests, per-user chatbot enable/disable & document limits, and role-group document limits |
+| POST   | /admin/access/members/{id}/toggle | Enable or block a user's access to a chatbot (overrides department access) |
+| POST   | /admin/access/roles/save        | Set category and/or single-document RAG allowlists for a role group on a chatbot |
+| GET    | /tickets, /tickets/{id}         | End-user support ticket portal (`TICKET_USE`) |
+| GET    | /admin/tickets, /admin/tickets/{id} | Admin & chatbot/department manager support ticket queue (`ADMIN_MANAGE_TICKETS` / `DEPT_MANAGE_TICKETS`) |
 | GET    | /admin/roles                    | Built-in & custom role groups, permission matrix, cloning, and group token limits |
 | POST   | /admin/roles/save               | Create or update a custom role group or built-in group quota |
 | POST   | /admin/roles/clone              | Clone any built-in or custom group into a new editable group |
@@ -1729,6 +1736,21 @@ All Compose stacks under `deploy/docker/` can also be started **directly from th
      cp deploy/docker/tools/vllm/.env.example deploy/docker/tools/vllm/.env
      docker compose -f deploy/docker/tools/vllm/docker-compose.yml --env-file deploy/docker/tools/vllm/.env up -d
      ```
+
+### Linux Host Bind-Mount Volume Permissions (`chown` & `chmod`)
+
+The application containers (`private-chatbot:1.0.0` and `private-chatbot-tika:1.0.0`) run strictly as a non-root user (**UID `10001`**, **GID `10001`**). On Linux hosts, Docker bind-mounted directories must be created and owned by the matching container UID/GID before starting Compose, otherwise writes to logs or uploaded documents fail with `Permission denied`:
+
+| Stack / Path | Container User (UID:GID) | Required Linux Commands |
+|---|---|---|
+| **App / App-Tika:** `./ProdLogs`, `./data` | `appuser` (`10001:10001`) | `mkdir -p ProdLogs/ArchiveLog data && sudo chown -R 10001:10001 ProdLogs data && sudo chmod 750 ProdLogs data` |
+| **App / App-Tika (optional AD/LDAPS truststore):** `./certs/ad-truststore.p12` | `appuser` (`10001:10001`) | `sudo chown 10001:10001 ad-truststore.p12 && sudo chmod 600 ad-truststore.p12` |
+| **PostgreSQL 18.7 (only if switching from named volume to a host bind-mount):** `/srv/pgdata:/var/lib/postgresql` | `postgres` (`999:999`) | `sudo mkdir -p /srv/pgdata && sudo chown -R 999:999 /srv/pgdata && sudo chmod 700 /srv/pgdata` |
+| **PostgreSQL init script:** `deploy/docker/db/init-pgvector.sql` | read-only (`:ro`) | `chmod 644 deploy/docker/db/init-pgvector.sql` |
+| **Nginx TLS certs:** `deploy/docker/nginx/certs/` | master `root` / worker `nginx` (`101:101`) | `mkdir -p deploy/docker/nginx/certs && sudo chown -R root:root deploy/docker/nginx/certs && sudo chmod 755 deploy/docker/nginx/certs && sudo chmod 644 deploy/docker/nginx/certs/fullchain.pem && sudo chmod 600 deploy/docker/nginx/certs/privkey.pem` |
+| **vLLM cache:** `deploy/docker/tools/vllm/storage` | `root` (`0:0`) | `mkdir -p deploy/docker/tools/vllm/storage && chmod 755 deploy/docker/tools/vllm/storage` |
+
+> **SELinux hosts (RHEL, Rocky Linux, AlmaLinux, CentOS):** When SELinux is enforcing, either append `:Z` to writable bind mounts in Compose (e.g. `- ../../../data:/app/data:Z`) or label the host directories once with `sudo chcon -Rt svirt_sandbox_file_t ProdLogs data`.
 
 ## Backup and restore
 

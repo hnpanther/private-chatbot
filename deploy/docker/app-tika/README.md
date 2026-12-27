@@ -62,6 +62,18 @@ docker run --rm --entrypoint tesseract private-chatbot-tika:1.0.0 --list-langs
 docker run --rm --entrypoint /opt/java25/bin/java private-chatbot-tika:1.0.0 -version
 ```
 
+## Linux Host Volume Permissions (`chown` & `chmod`)
+
+This container runs strictly as non-root **`appuser` (UID `10001`, GID `10001`)**. Before starting Compose on Linux, create and own the bind-mounted directories:
+
+```bash
+mkdir -p ProdLogs/ArchiveLog data
+sudo chown -R 10001:10001 ProdLogs data
+sudo chmod 750 ProdLogs data
+```
+
+If mounting an optional Active Directory LDAPS truststore (`ad-truststore.p12`), set `sudo chown 10001:10001 ad-truststore.p12 && sudo chmod 600 ad-truststore.p12`. On SELinux-enforcing hosts, add `:Z` to the bind mounts or run `sudo chcon -Rt svirt_sandbox_file_t ProdLogs data`.
+
 ## Start with Docker Compose (From Repository Root)
 
 Make sure PostgreSQL + pgVector (`deploy/docker/db/`) is already running on `private-chatbot-net`:

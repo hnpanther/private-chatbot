@@ -52,17 +52,21 @@ public enum FixedRole {
                     Permission.CHAT_VIEW_OCR_TEXT,
                     Permission.CHAT_USE_IMAGE_OCR,
                     Permission.CHAT_USE_IMAGE_VISION,
+                    Permission.TICKET_USE,
                     Permission.DEPT_MANAGE_CHATBOTS,
-                    Permission.DEPT_MANAGE_DOCUMENTS
+                    Permission.DEPT_MANAGE_DOCUMENTS,
+                    Permission.DEPT_MANAGE_ACCESS,
+                    Permission.DEPT_MANAGE_TICKETS
             ))
     ),
 
     ROLE_USER(
             "کاربر عادی",
-            "گفتگو با چت‌بات‌های مجاز واحد و ثبت بازخورد، بدون نمایش منابع داخلی یا تنظیمات مدل",
+            "گفتگو با چت‌بات‌های مجاز واحد، ثبت بازخورد و ارسال تیکت پشتیبانی، بدون نمایش منابع داخلی یا تنظیمات مدل",
             Collections.unmodifiableSet(EnumSet.of(
                     Permission.CHAT_USE,
-                    Permission.CHAT_FEEDBACK
+                    Permission.CHAT_FEEDBACK,
+                    Permission.TICKET_USE
             ))
     );
 

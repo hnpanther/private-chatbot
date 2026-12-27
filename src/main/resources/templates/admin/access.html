@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- Requests for access and members of chatbots (/admin/access) -->
+<!-- Requests and unified chatbot access control for users, role groups, and departments (/admin/access) -->
 <html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>درخواست‌ها و اعضای چت‌بات | پنل مدیریت</title>
+    <title>دسترسی‌ها و اسناد مجاز چت‌بات | پنل مدیریت</title>
     <script th:replace="~{fragments/navbar :: themeInit}"></script>
     <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
 </head>
@@ -18,10 +18,20 @@
     <main>
         <div class="page-header">
             <div>
-                <h1 class="page-title"><i class="bi bi-person-check" style="color:var(--brand);"></i><span>درخواست‌ها و اعضای چت‌بات</span></h1>
-                <p class="page-subtitle">تأیید درخواست‌های دسترسی و تعیین اسنادی که هر شخص در پاسخ‌ها می‌بیند</p>
+                <h1 class="page-title"><i class="bi bi-person-check" style="color:var(--brand);"></i><span>دسترسی‌ها و محدودهٔ اسناد چت‌بات</span></h1>
+                <p class="page-subtitle">اعطای دسترسی به کاربران، گروه‌ها و واحدهای سازمانی — به‌صورت پیش‌فرض همهٔ اسناد چت‌بات مجاز است مگر محدودهٔ انتخابی مشخص شود</p>
             </div>
-            <button type="button" class="pcb-btn pcb-btn-primary" data-click="addMember"><i class="bi bi-person-plus"></i> افزودن کاربر موجود</button>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+                <button type="button" class="pcb-btn" data-click="addDepartmentAccess" th:if="${departments != null and !departments.isEmpty()}">
+                    <i class="bi bi-diagram-3"></i> دسترسی واحد سازمانی
+                </button>
+                <button type="button" class="pcb-btn" data-click="addRoleLimit" th:if="${roles != null and !roles.isEmpty()}">
+                    <i class="bi bi-people"></i> دسترسی گروه
+                </button>
+                <button type="button" class="pcb-btn pcb-btn-primary" data-click="addMember">
+                    <i class="bi bi-person-plus"></i> دسترسی کاربر
+                </button>
+            </div>
         </div>
 
         <div th:if="${success}" class="pcb-alert pcb-alert-success">
@@ -40,13 +50,35 @@
             <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle"></i><span>فرم عمومی ثبت‌نام بسته است، چون ورود با تلفن همراه در تنظیمات OTP روشن نیست. کاربران واردشده می‌توانند درخواست بفرستند.</span></div>
         </div>
 
+        <!-- Primary 4-tab view bar for instant switching across requests, users, groups, and departments -->
+        <nav class="access-tabs" aria-label="بخش‌های مدیریت دسترسی">
+            <a class="access-tab" th:classappend="${view == 'requests' ? 'active' : ''}"
+               th:href="@{/admin/access(view='requests',botId=${botId})}">
+                <i class="bi bi-inbox"></i>
+                <span>درخواست‌ها</span>
+                <span th:if="${pending > 0}" class="pcb-badge pcb-badge-warning" th:text="${pending}"></span>
+            </a>
+            <a class="access-tab" th:classappend="${view == 'members' ? 'active' : ''}"
+               th:href="@{/admin/access(view='members',botId=${botId})}">
+                <i class="bi bi-person-badge"></i>
+                <span>کاربران</span>
+            </a>
+            <a class="access-tab" th:classappend="${view == 'roles' ? 'active' : ''}"
+               th:href="@{/admin/access(view='roles',botId=${botId})}">
+                <i class="bi bi-people"></i>
+                <span>گروه‌های دسترسی</span>
+            </a>
+            <a class="access-tab" th:classappend="${view == 'departments' ? 'active' : ''}"
+               th:href="@{/admin/access(view='departments',botId=${botId})}">
+                <i class="bi bi-diagram-3"></i>
+                <span>واحدهای سازمانی</span>
+            </a>
+        </nav>
+
         <div class="pcb-card">
             <div class="pcb-card-header">
                 <form method="get" id="listFilter" th:action="@{/admin/access}" class="list-filter">
-                    <select name="view" class="pcb-select" aria-label="بخش" data-change="submitListFilter">
-                        <option value="requests" th:selected="${view == 'requests'}" th:text="${'درخواست‌ها (' + pending + ' منتظر)'}"></option>
-                        <option value="members" th:selected="${view == 'members'}">اعضا</option>
-                    </select>
+                    <input type="hidden" name="view" th:value="${view}">
                     <select th:if="${view == 'requests'}" name="state" class="pcb-select" aria-label="وضعیت" data-change="submitListFilter">
                         <option value="PENDING" th:selected="${state == 'PENDING'}">منتظر بررسی</option>
                         <option value="APPROVED" th:selected="${state == 'APPROVED'}">تأییدشده</option>
@@ -56,22 +88,26 @@
                         <option value="">همهٔ چت‌بات‌ها</option>
                         <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}" th:selected="${bot.id == botId}"></option>
                     </select>
-                    <th:block th:replace="~{fragments/pager :: search(${rows}, 'نام، شماره همراه یا چت‌بات...')}"></th:block>
+                    <th:block th:replace="~{fragments/pager :: search(${rows}, 'جستجوی نام، واحد، گروه یا چت‌بات...')}"></th:block>
                     <button type="submit" class="pcb-btn pcb-btn-sm">جستجو</button>
                 </form>
             </div>
 
             <div class="pcb-table-wrap">
+                <!-- Tab 1: Pending / Reviewed Registration Requests -->
                 <table class="pcb-table" th:if="${view == 'requests'}">
-                    <thead><tr><th>درخواست‌کننده</th><th>شماره همراه</th><th>چت‌بات</th><th>توضیح</th><th>تاریخ</th><th>نتیجه</th></tr></thead>
+                    <thead><tr><th>درخواست‌کننده</th><th>ایمیل و همراه</th><th>چت‌بات</th><th>شرح درخواست</th><th>تاریخ</th><th>نتیجه</th></tr></thead>
                     <tbody>
                         <tr th:each="r : ${rows.rows}">
                             <td>
                                 <strong th:text="${r.fullName}"></strong>
-                                <!-- The reviewer must see when a known number was sent with another name. -->
+                                <!-- Reviewer sees when a known mobile/user was submitted under another display name. -->
                                 <div th:if="${r.accountName != null}" class="pcb-hint" th:text="${'حساب موجود: ' + r.accountName}"></div>
                             </td>
-                            <td class="mono" dir="ltr" th:text="${r.mobile ?: '—'}"></td>
+                            <td>
+                                <div class="mono" dir="ltr" th:text="${r.mobile ?: '—'}"></div>
+                                <div th:if="${r.email != null}" class="pcb-hint mono" dir="ltr" th:text="${r.email}"></div>
+                            </td>
                             <td th:text="${r.chatbot}"></td>
                             <td dir="auto" style="max-width:260px;overflow-wrap:anywhere;" th:text="${r.note ?: '—'}"></td>
                             <td th:text="${@shamsi.format(r.createdAt)}"></td>
@@ -94,8 +130,9 @@
                     </tbody>
                 </table>
 
+                <!-- Tab 2: Direct User Access & Document Scope -->
                 <table class="pcb-table" th:if="${view == 'members'}">
-                    <thead><tr><th>کاربر</th><th>چت‌بات</th><th>اسناد مجاز</th><th>ثبت‌کننده</th><th>عملیات</th></tr></thead>
+                    <thead><tr><th>کاربر</th><th>چت‌بات</th><th>وضعیت دسترسی</th><th>اسناد مجاز</th><th>ثبت‌کننده</th><th>عملیات</th></tr></thead>
                     <tbody>
                         <tr th:each="m : ${rows.rows}">
                             <td>
@@ -105,33 +142,127 @@
                             </td>
                             <td th:text="${m.chatbot}"></td>
                             <td>
-                                <span th:if="${m.allDocuments}" class="pcb-badge pcb-badge-success">همهٔ اسناد</span>
-                                <!-- The script reads the single documents of the member from here. -->
-                                <div th:unless="${m.allDocuments}" class="member-limit">
+                                <span th:if="${m.accessEnabled}" class="pcb-badge pcb-badge-success">فعال</span>
+                                <span th:unless="${m.accessEnabled}" class="pcb-badge pcb-badge-danger">غیرفعال (مسدود)</span>
+                            </td>
+                            <td>
+                                <span th:if="${!m.accessEnabled}" class="pcb-badge pcb-badge-neutral">دسترسی مسدود است</span>
+                                <span th:if="${m.accessEnabled and m.allDocuments}" class="pcb-badge pcb-badge-success">همهٔ اسناد چت‌بات</span>
+                                <!-- The dialog script reads saved categories and documents from these data-* pills. -->
+                                <div th:if="${m.accessEnabled and !m.allDocuments}" class="member-limit">
                                     <span th:each="c : ${categories}" th:if="${memberCategories[m.id] != null and memberCategories[m.id].contains(c.id)}"
-                                          class="pcb-badge pcb-badge-info" th:text="${c.name}"></span>
+                                          class="pcb-badge pcb-badge-info" th:data-category="${c.id}" th:text="${c.name}"></span>
                                     <span th:each="d : ${memberDocuments[m.id]}" class="pcb-badge pcb-badge-neutral" dir="auto"
                                           th:data-document="${d.id}" th:text="${d.name}"></span>
                                 </div>
                             </td>
                             <td th:text="${m.grantedBy + ' · ' + @shamsi.format(m.createdAt)}"></td>
                             <td>
-                                <div style="display:flex;gap:0.35rem;">
-                                    <button type="button" class="pcb-btn pcb-btn-sm" data-click="editLimit"
+                                <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                                    <form method="post" style="margin:0;" th:action="@{/admin/access/members/{id}/toggle(id=${m.id})}">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-sm"
+                                                th:classappend="${m.accessEnabled ? '' : 'pcb-btn-primary'}"
+                                                th:text="${m.accessEnabled ? 'غیرفعال‌سازی' : 'فعال‌سازی'}"></button>
+                                    </form>
+                                    <button th:if="${m.accessEnabled}" type="button" class="pcb-btn pcb-btn-sm" data-click="editLimit"
                                             th:data-name="${(m.fullName ?: m.username) + ' — ' + m.chatbot}" th:data-all="${m.allDocuments}" th:data-bot="${m.chatbotId}"
                                             th:data-categories="${memberCategories[m.id] == null ? '' : #strings.listJoin(memberCategories[m.id], ',')}"
-                                            th:data-url="@{/admin/access/members/{id}/limit(id=${m.id})}">محدودهٔ اسناد</button>
+                                            th:data-url="@{/admin/access/members/{id}/limit(id=${m.id})}">ویرایش اسناد</button>
                                     <form method="post" style="margin:0;" th:action="@{/admin/access/members/{id}/remove(id=${m.id})}"
-                                          data-confirm-submit="دسترسی مستقیم این کاربر به چت‌بات برداشته شود؟ محدودیت اسناد او هم برداشته می‌شود و اگر از راه واحد سازمانی دسترسی داشته باشد، همهٔ اسناد را می‌بیند.">
+                                          data-confirm-submit="این رکورد دسترسی حذف شود؟ اگر کاربر عضو واحد سازمانی چت‌بات باشد، دسترسی پیش‌فرض واحدش برمی‌گردد.">
                                         <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="برداشتن دسترسی"
-                                                th:aria-label="${'برداشتن دسترسی ' + m.username}"><i class="bi bi-person-dash"></i></button>
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف رکورد"
+                                                th:aria-label="${'حذف رکورد ' + m.username}"><i class="bi bi-person-dash"></i></button>
                                     </form>
                                 </div>
                             </td>
                         </tr>
                         <tr th:if="${rows.rows.isEmpty()}" data-empty-row>
-                            <td colspan="5" style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);">کاربری با این مشخصات وجود ندارد</td>
+                            <td colspan="6" style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);">کاربری با این مشخصات وجود ندارد</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <!-- Tab 3: Role-Group Access & Document Scope -->
+                <table class="pcb-table" th:if="${view == 'roles'}">
+                    <thead><tr><th>گروه دسترسی</th><th>چت‌بات</th><th>اسناد مجاز برای اعضای گروه</th><th>ثبت‌کننده</th><th>عملیات</th></tr></thead>
+                    <tbody>
+                        <tr th:each="rl : ${rows.rows}">
+                            <td>
+                                <strong th:text="${rl.roleLabel}"></strong>
+                                <div class="pcb-hint mono" dir="ltr" th:text="${rl.roleName}"></div>
+                            </td>
+                            <td th:text="${rl.chatbot}"></td>
+                            <td>
+                                <span th:if="${rl.allDocuments}" class="pcb-badge pcb-badge-success">همهٔ اسناد چت‌بات</span>
+                                <div th:unless="${rl.allDocuments}" class="member-limit">
+                                    <span th:each="c : ${categories}" th:if="${roleLimitCategories[rl.id] != null and roleLimitCategories[rl.id].contains(c.id)}"
+                                          class="pcb-badge pcb-badge-info" th:data-category="${c.id}" th:text="${c.name}"></span>
+                                    <span th:each="d : ${roleLimitDocuments[rl.id]}" class="pcb-badge pcb-badge-neutral" dir="auto"
+                                          th:data-document="${d.id}" th:text="${d.name}"></span>
+                                </div>
+                            </td>
+                            <td th:text="${rl.grantedBy + ' · ' + @shamsi.format(rl.createdAt)}"></td>
+                            <td>
+                                <div style="display:flex;gap:0.35rem;">
+                                    <button type="button" class="pcb-btn pcb-btn-sm" data-click="editRoleLimit"
+                                            th:data-name="${rl.roleLabel + ' — ' + rl.chatbot}" th:data-all="${rl.allDocuments}"
+                                            th:data-bot="${rl.chatbotId}" th:data-role="${rl.roleId}"
+                                            th:data-categories="${roleLimitCategories[rl.id] == null ? '' : #strings.listJoin(roleLimitCategories[rl.id], ',')}"
+                                            th:data-url="@{/admin/access/roles/save}">ویرایش اسناد</button>
+                                    <form method="post" style="margin:0;" th:action="@{/admin/access/roles/{id}/delete(id=${rl.id})}"
+                                          data-confirm-submit="دسترسی این گروه به چت‌بات حذف شود؟">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف دسترسی گروه"
+                                                th:aria-label="${'حذف دسترسی ' + rl.roleName}"><i class="bi bi-trash3"></i></button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${rows.rows.isEmpty()}" data-empty-row>
+                            <td colspan="5" style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);">هنوز دسترسی گروهی ثبت نشده است. با دکمهٔ «دسترسی گروه» می‌توانید گروهی را به چت‌بات متصل و محدودهٔ اسناد آن را تعیین کنید.</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <!-- Tab 4: Organizational Department Access & Document Scope (V17) -->
+                <table class="pcb-table" th:if="${view == 'departments'}">
+                    <thead><tr><th>واحد سازمانی</th><th>چت‌بات</th><th>اسناد مجاز برای اعضای واحد</th><th>ثبت‌کننده</th><th>عملیات</th></tr></thead>
+                    <tbody>
+                        <tr th:each="d : ${rows.rows}">
+                            <td><strong th:text="${d.departmentName}"></strong></td>
+                            <td th:text="${d.chatbot}"></td>
+                            <td>
+                                <span th:if="${d.allDocuments}" class="pcb-badge pcb-badge-success">همهٔ اسناد چت‌بات</span>
+                                <div th:unless="${d.allDocuments}" class="member-limit">
+                                    <span th:each="c : ${categories}" th:if="${deptAccessCategories.get(d.key()) != null and deptAccessCategories.get(d.key()).contains(c.id)}"
+                                          class="pcb-badge pcb-badge-info" th:data-category="${c.id}" th:text="${c.name}"></span>
+                                    <span th:each="doc : ${deptAccessDocuments.get(d.key())}" class="pcb-badge pcb-badge-neutral" dir="auto"
+                                          th:data-document="${doc.id}" th:text="${doc.name}"></span>
+                                </div>
+                            </td>
+                            <td th:text="${(d.grantedBy ?: 'سیستم') + (d.createdAt != null ? ' · ' + @shamsi.format(d.createdAt) : '')}"></td>
+                            <td>
+                                <div style="display:flex;gap:0.35rem;">
+                                    <button type="button" class="pcb-btn pcb-btn-sm" data-click="editDepartmentAccess"
+                                            th:data-name="${d.departmentName + ' — ' + d.chatbot}" th:data-all="${d.allDocuments}"
+                                            th:data-bot="${d.chatbotId}" th:data-dept="${d.departmentId}"
+                                            th:data-categories="${deptAccessCategories.get(d.key()) == null ? '' : #strings.listJoin(deptAccessCategories.get(d.key()), ',')}"
+                                            th:data-url="@{/admin/access/departments/save}">ویرایش اسناد</button>
+                                    <form method="post" style="margin:0;" th:action="@{/admin/access/departments/delete}"
+                                          data-confirm-submit="دسترسی این واحد سازمانی به چت‌بات حذف شود؟">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <input type="hidden" name="chatbotId" th:value="${d.chatbotId}">
+                                        <input type="hidden" name="departmentId" th:value="${d.departmentId}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف دسترسی واحد"
+                                                th:aria-label="${'حذف دسترسی ' + d.departmentName}"><i class="bi bi-trash3"></i></button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${rows.rows.isEmpty()}" data-empty-row>
+                            <td colspan="5" style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);">هنوز دسترسی واحد سازمانی جداگانه‌ای ثبت نشده است. با دکمهٔ «دسترسی واحد سازمانی» می‌توانید واحدهای دیگر را به چت‌بات متصل کنید.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -141,24 +272,34 @@
     </main>
 </div>
 
-<!-- One dialog for a request, a new member and a changed limit -->
+<!-- Unified dialog for request review, user access, role-group access, and department access -->
 <div class="pcb-dialog-backdrop" id="accessDialog">
-    <div class="pcb-dialog">
-        <form id="accessForm" method="post" th:data-add="@{/admin/access/members/add}"
-              th:data-people="@{/admin/access/people}" th:data-documents="@{/admin/access/documents}">
+    <div class="pcb-dialog pcb-dialog-lg">
+        <form id="accessForm" method="post"
+              th:data-add="@{/admin/access/members/add}"
+              th:data-role-save="@{/admin/access/roles/save}"
+              th:data-dept-save="@{/admin/access/departments/save}"
+              th:data-people="@{/admin/access/people}"
+              th:data-documents="@{/admin/access/documents}"
+              th:data-scope-options="@{/admin/access/scope-options}"
+              th:data-categories-url="@{/admin/documents/categories}">
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
             <div class="pcb-dialog-header">
                 <h2 class="pcb-dialog-title" id="accessTitle"></h2>
                 <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog aria-label="بستن"><i class="bi bi-x-lg"></i></button>
             </div>
             <div class="pcb-dialog-body">
-                <div id="newMemberFields">
+                <div id="botPickerField">
                     <div class="pcb-field">
                         <label class="pcb-label" for="memberBot">چت‌بات</label>
                         <select class="pcb-select" name="chatbotId" id="memberBot" data-change="changeBot" required>
                             <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}"></option>
                         </select>
                     </div>
+                </div>
+
+                <!-- User picker fields -->
+                <div id="newMemberFields">
                     <div class="pcb-field">
                         <label class="pcb-label" for="memberAccount">کاربر</label>
                         <input class="pcb-input" dir="auto" name="account" id="memberAccount" maxlength="150" required autocomplete="off"
@@ -166,26 +307,77 @@
                         <div class="picker-list" id="peopleList" hidden></div>
                         <span class="pcb-hint" id="chosenPerson" role="status"></span>
                     </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="memberAccessEnabled">وضعیت دسترسی به چت‌بات</label>
+                        <select class="pcb-select" name="accessEnabled" id="memberAccessEnabled" data-change="toggleMemberAccessMode">
+                            <option value="true">فعال (اعطای دسترسی به چت‌بات)</option>
+                            <option value="false">غیرفعال / مسدود (حتی اگر عضو واحد سازمانی باشد)</option>
+                        </select>
+                    </div>
                 </div>
-                <fieldset style="border:0;margin:0;padding:0;" class="limit-fields">
-                    <legend class="pcb-label">اسنادی که در پاسخ‌ها برای این شخص استفاده می‌شود</legend>
-                    <label class="pcb-switch-row"><input type="radio" name="allDocuments" value="true" data-change="toggleLimit" checked><span>همهٔ اسناد چت‌بات</span></label>
-                    <label class="pcb-switch-row"><input type="radio" name="allDocuments" value="false" data-change="toggleLimit"><span>فقط دسته‌ها یا سندهای انتخابی</span></label>
-                    <div id="limitChoices" hidden>
-                        <div class="pcb-field">
-                            <span class="pcb-label">دسته‌ها</span>
-                            <div class="document-type-choices" style="margin-bottom:0;">
-                                <label th:each="c : ${categories}"><input type="checkbox" name="categoryIds" th:value="${c.id}"><span th:text="${c.name}"></span></label>
-                            </div>
-                            <span class="pcb-hint">سندی که بعداً به دسته اضافه شود هم برای این شخص باز می‌شود. <a th:href="@{/admin/documents/categories}">مدیریت دسته‌ها</a></span>
+
+                <!-- Role-group picker fields -->
+                <div id="rolePickerFields" hidden>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="memberRole">گروه دسترسی</label>
+                        <select class="pcb-select" name="roleId" id="memberRole" required>
+                            <option th:each="role : ${roles}" th:value="${role.id}" th:text="${role.label}"></option>
+                        </select>
+                        <span class="pcb-hint">اعضای این گروه به چت‌بات انتخابی دسترسی می‌گیرند (مدیر کل و مدیر واحد مالک چت‌بات محدود نمی‌شوند).</span>
+                    </div>
+                </div>
+
+                <!-- Organizational department picker fields -->
+                <div id="deptPickerFields" hidden>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="memberDept">واحد سازمانی</label>
+                        <select class="pcb-select" name="departmentId" id="memberDept" required>
+                            <option th:each="dept : ${departments}" th:value="${dept.id}" th:text="${dept.name}"></option>
+                        </select>
+                        <span class="pcb-hint">اعضای این واحد (و واحدهای بالادستی آن) به چت‌بات دسترسی می‌گیرند و می‌توانند به همهٔ اسناد یا فقط اسناد انتخابی محدود شوند.</span>
+                    </div>
+                </div>
+
+                <!-- Document scope fieldset: defaults to ALL documents of this chatbot -->
+                <fieldset id="limitFieldset" style="border:0;margin:0;padding:0;" class="limit-fields">
+                    <legend class="pcb-label">محدودهٔ اسناد مجاز این چت‌بات</legend>
+                    <label class="pcb-switch-row">
+                        <input type="radio" name="allDocuments" value="true" data-change="toggleLimit" checked>
+                        <span>همهٔ اسناد این چت‌بات (پیش‌فرض)</span>
+                    </label>
+                    <label class="pcb-switch-row">
+                        <input type="radio" name="allDocuments" value="false" data-change="toggleLimit">
+                        <span>فقط دسته‌های اسناد یا فایل‌های انتخابی این چت‌بات (یا ترکیب هر دو)</span>
+                    </label>
+
+                    <!-- Dynamically populated ONLY with categories and documents belonging to the chosen chatbot -->
+                    <div id="limitChoices" class="scope-box" hidden>
+                        <div class="scope-summary-bar">
+                            <span id="limitSummary" class="scope-summary-text" role="status">در حال بارگذاری اسناد این چت‌بات...</span>
+                            <button type="button" class="pcb-btn pcb-btn-sm pcb-btn-ghost" data-click="clearScopeSelection">پاک کردن انتخاب‌ها</button>
                         </div>
-                        <div class="pcb-field">
-                            <label class="pcb-label" for="documentSearch">سندهای مشخص</label>
+
+                        <div class="pcb-field" style="margin-bottom:0.85rem;">
+                            <div class="scope-section-head">
+                                <span class="pcb-label" style="margin:0;">دسته‌های اسناد این چت‌بات</span>
+                                <a class="pcb-hint" th:href="@{/admin/documents/categories}">مدیریت دسته‌ها</a>
+                            </div>
+                            <div class="document-type-choices scope-category-pills" id="scopedCategories"></div>
+                            <span class="pcb-hint">هر سندی که بعداً به دسته‌های انتخابی اضافه شود نیز به‌صورت خودکار مجاز خواهد بود.</span>
+                        </div>
+
+                        <div class="pcb-field" style="margin-bottom:0;">
+                            <div class="scope-section-head">
+                                <label class="pcb-label" for="documentSearch" style="margin:0;">اسناد مشخص این چت‌بات</label>
+                                <div style="display:flex;gap:0.35rem;">
+                                    <button type="button" class="pcb-btn pcb-btn-sm pcb-btn-ghost" data-click="selectVisibleDocs">انتخاب همه</button>
+                                </div>
+                            </div>
                             <div class="picked-documents" id="pickedDocuments"></div>
                             <input class="pcb-input" type="search" dir="auto" id="documentSearch" maxlength="100" autocomplete="off"
-                                   placeholder="جستجوی نام فایل..." aria-controls="documentList">
-                            <div class="picker-list" id="documentList" hidden></div>
-                            <span class="pcb-hint">فقط سندهای همین چت‌بات و سندهای عمومی نشان داده می‌شوند.</span>
+                                   placeholder="فیلتر سریع بین فایل‌های همین چت‌بات..." aria-controls="scopedDocumentsList">
+                            <div class="scoped-doc-list" id="scopedDocumentsList" role="group" aria-label="فهرست اسناد همین چت‌بات"></div>
+                            <span class="pcb-hint">فقط فایل‌های متعلق به چت‌بات انتخاب‌شده و اسناد عمومی نمایش داده می‌شوند.</span>
                         </div>
                     </div>
                 </fieldset>

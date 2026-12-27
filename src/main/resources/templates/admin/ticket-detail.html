@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!-- Admin & Chatbot Manager ticket detail & response (/admin/tickets/{id}) -->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="${ticket.ticketNumber + ' | مدیریت تیکت'}">بررسی تیکت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('tickets')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <span class="mono" dir="ltr" style="color:var(--brand);" th:text="${ticket.ticketNumber}"></span>
+                    <span th:text="${ticket.subject}"></span>
+                </h1>
+                <p class="page-subtitle">
+                    کاربر: <strong th:text="${(ticket.userFullName ?: ticket.username) + ' (' + ticket.username + ')'}"></strong>
+                    · چت‌بات: <strong th:text="${ticket.chatbotName ?: 'عمومی سامانه'}"></strong>
+                    · تاریخ: <span th:text="${@shamsi.format(ticket.createdAt)}"></span>
+                </p>
+            </div>
+            <div style="display:flex;gap:0.5rem;align-items:center;">
+                <form method="post" th:action="@{/admin/tickets/{id}/status(id=${ticket.id})}" style="display:flex;gap:0.35rem;margin:0;">
+                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                    <select name="status" class="pcb-select" aria-label="تغییر وضعیت">
+                        <option value="OPEN" th:selected="${ticket.status == 'OPEN'}">باز</option>
+                        <option value="IN_PROGRESS" th:selected="${ticket.status == 'IN_PROGRESS'}">در حال بررسی</option>
+                        <option value="ANSWERED" th:selected="${ticket.status == 'ANSWERED'}">پاسخ داده‌شده</option>
+                        <option value="CLOSED" th:selected="${ticket.status == 'CLOSED'}">بسته‌شده</option>
+                    </select>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">ثبت وضعیت</button>
+                </form>
+                <a th:href="@{/admin/tickets}" class="pcb-btn pcb-btn-sm">بازگشت</a>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="pcb-card" style="padding:1.1rem;display:flex;flex-direction:column;gap:0.9rem;">
+            <div th:each="m : ${messages}"
+                 th:style="${m.staffReply ? 'background:var(--brand-soft);border:1px solid var(--brand-border);border-radius:var(--radius-md);padding:0.9rem;' : 'background:var(--bg-subtle);border:1px solid var(--border-default);border-radius:var(--radius-md);padding:0.9rem;'}">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.45rem;font-size:0.8rem;">
+                    <div>
+                        <strong th:text="${m.authorFullName ?: m.authorUsername}"></strong>
+                        <span th:if="${m.staffReply}" class="pcb-badge pcb-badge-brand" style="margin-right:0.35rem;">پاسخ مدیر / پشتیبانی</span>
+                        <span th:unless="${m.staffReply}" class="pcb-badge pcb-badge-neutral" style="margin-right:0.35rem;">کاربر</span>
+                    </div>
+                    <span style="color:var(--text-muted);" th:text="${@shamsi.format(m.createdAt)}"></span>
+                </div>
+                <div style="white-space:pre-wrap;line-height:1.7;" dir="auto" th:text="${m.body}"></div>
+            </div>
+
+            <form method="post" th:action="@{/admin/tickets/{id}/reply(id=${ticket.id})}"
+                  style="margin-top:0.6rem;padding-top:0.9rem;border-top:1px solid var(--border-subtle);">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <div class="pcb-field">
+                    <label class="pcb-label" for="staffReplyBody">پاسخ به کاربر *</label>
+                    <textarea class="pcb-input" id="staffReplyBody" name="body" rows="4" minlength="5" maxlength="4000" required
+                              placeholder="پاسخ رسمی خود را بنویسید..."></textarea>
+                </div>
+                <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;">
+                    <select name="nextStatus" class="pcb-select" style="width:auto;" aria-label="وضعیت پس از پاسخ">
+                        <option value="ANSWERED" selected>تغییر وضعیت به «پاسخ داده‌شده»</option>
+                        <option value="IN_PROGRESS">نگه‌داشتن در حالت «در حال بررسی»</option>
+                        <option value="CLOSED">پاسخ و «بستن تیکت»</option>
+                    </select>
+                    <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-send"></i><span>ارسال پاسخ</span></button>
+                </div>
+            </form>
+        </div>
+    </main>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+</body>
+</html>

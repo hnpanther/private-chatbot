@@ -93,7 +93,7 @@
                 </div>
             </div>
 
-            <div class="pcb-field" style="margin-bottom:1.3rem;">
+            <div class="pcb-field" style="margin-bottom:1.1rem;">
                 <label for="password" class="pcb-label">رمز عبور</label>
                 <div class="pcb-input-group">
                     <span class="pcb-input-addon"><i class="bi bi-shield-lock"></i></span>
@@ -107,6 +107,26 @@
                 </div>
             </div>
 
+            <!-- 100% Offline Numeric CAPTCHA for Password Sign-In -->
+            <div class="pcb-field" th:if="${captchaEnabled}" style="margin-bottom:1.25rem;">
+                <label for="passwordCaptcha" class="pcb-label">کد امنیتی (عدد تصویر) *</label>
+                <div class="captcha-row">
+                    <div class="captcha-img-wrap">
+                        <img class="captcha-img" data-captcha-img
+                             th:src="${loginMode != 'mobile'} ? @{/captcha/image} : null"
+                             th:data-src="@{/captcha/image}"
+                             alt="کد امنیتی عددی" width="168" height="52">
+                        <button type="button" class="pcb-btn pcb-btn-icon sm" data-click="refreshCaptcha"
+                                title="تغییر کد امنیتی" aria-label="تغییر کد امنیتی">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+                    </div>
+                    <input type="text" class="pcb-input mono captcha-input" dir="ltr"
+                           id="passwordCaptcha" name="captcha" inputmode="numeric"
+                           maxlength="5" autocomplete="off" placeholder="کد ۵ رقمی" required>
+                </div>
+            </div>
+
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
             <button type="submit" class="pcb-btn pcb-btn-primary" style="width:100%;padding:0.62rem 1rem;font-size:0.92rem;">
                 <i class="bi bi-box-arrow-in-left"></i>
@@ -117,15 +137,37 @@
         <!-- Optional Mobile-Phone OTP Request Form -->
         <form th:if="${mobileLoginEnabled}" id="mobileLoginForm" th:action="@{/login/otp/request}" method="post"
               th:style="${loginMode == 'mobile'} ? '' : 'display:none;'">
-            <div class="pcb-field" style="margin-bottom:1.3rem;">
+            <div class="pcb-field" style="margin-bottom:1.1rem;">
                 <label for="mobileInput" class="pcb-label">شماره تلفن همراه</label>
                 <div class="pcb-input-group">
                     <span class="pcb-input-addon"><i class="bi bi-phone"></i></span>
                     <input type="tel" class="pcb-input mono" dir="ltr" style="text-align:right;"
-                           id="mobileInput" name="mobile" inputmode="tel"
-                           placeholder="09123456789" autocomplete="tel" required>
+                           id="mobileInput" name="mobile" inputmode="tel" maxlength="14"
+                           pattern="^\s*(\+?98|0098|0)?[9۹][0-9۰-۹\-\s]{9,12}\s*$"
+                           title="شماره تلفن همراه باید ۱۱ رقم باشد و با 09 شروع شود (مثلاً 09112347633)"
+                           placeholder="09112347633" autocomplete="tel" required>
                 </div>
-                <span class="pcb-hint">کد تایید ۶ رقمی برای حساب‌های مجاز ارسال می‌شود.</span>
+                <span class="pcb-hint">شماره همراه ۱۱ رقمی با شروع 09 (مثلاً 09112347633) — کد تایید ۶ رقمی ارسال می‌شود.</span>
+            </div>
+
+            <!-- 100% Offline Numeric CAPTCHA for Mobile OTP Sign-In -->
+            <div class="pcb-field" th:if="${captchaEnabled}" style="margin-bottom:1.25rem;">
+                <label for="mobileCaptcha" class="pcb-label">کد امنیتی (عدد تصویر) *</label>
+                <div class="captcha-row">
+                    <div class="captcha-img-wrap">
+                        <img class="captcha-img" data-captcha-img
+                             th:src="${loginMode == 'mobile'} ? @{/captcha/image} : null"
+                             th:data-src="@{/captcha/image}"
+                             alt="کد امنیتی عددی" width="168" height="52">
+                        <button type="button" class="pcb-btn pcb-btn-icon sm" data-click="refreshCaptcha"
+                                title="تغییر کد امنیتی" aria-label="تغییر کد امنیتی">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+                    </div>
+                    <input type="text" class="pcb-input mono captcha-input" dir="ltr"
+                           id="mobileCaptcha" name="captcha" inputmode="numeric"
+                           maxlength="5" autocomplete="off" placeholder="کد ۵ رقمی" required>
+                </div>
             </div>
 
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">

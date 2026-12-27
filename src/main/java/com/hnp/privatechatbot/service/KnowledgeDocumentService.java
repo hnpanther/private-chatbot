@@ -341,7 +341,10 @@ public class KnowledgeDocumentService {
             throw new IllegalArgumentException("هیچ فایلی برای بارگذاری انتخاب نشده است");
         }
 
-        // Department admins cannot create system-wide GLOBAL documents; enforce chatbot/department scope
+        // Only full administrators may upload system-wide GLOBAL documents; department managers are restricted to their own chatbots.
+        if (!isFullAdmin && globalScope) {
+            throw new SecurityException("بارگذاری سند عمومی برای همه چت‌بات‌ها فقط برای مدیر کل سامانه مجاز است.");
+        }
         boolean effectiveGlobal = isFullAdmin && globalScope;
         Set<ChatBot> resolvedBots = resolveAuthorizedChatBots(chatbotIds, uploader, isFullAdmin);
         if (!effectiveGlobal && resolvedBots.isEmpty()) {
@@ -404,6 +407,9 @@ public class KnowledgeDocumentService {
                                                boolean isFullAdmin) {
         if (jobs != null) jobs.lockDocument(documentId);
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
+        if (!isFullAdmin && globalScope) {
+            throw new SecurityException("عمومی‌سازی سند برای همه چت‌بات‌ها فقط برای مدیر کل سامانه مجاز است.");
+        }
         boolean effectiveGlobal = isFullAdmin && globalScope;
         Set<ChatBot> resolvedBots = resolveAuthorizedChatBots(chatbotIds, actor, isFullAdmin);
 
@@ -1162,9 +1168,16 @@ public class KnowledgeDocumentService {
         if (chatbotIds == null || chatbotIds.isEmpty()) {
             return Collections.emptySet();
         }
-        List<ChatBot> found = chatBotRepository.findAllById(chatbotIds);
+        Set<Long> requestedIds = chatbotIds.stream().filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
+        if (requestedIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        List<ChatBot> found = chatBotRepository.findAllById(requestedIds);
         if (isFullAdmin) {
             return new HashSet<>(found);
+        }
+        if (found.size() != requestedIds.size()) {
+            throw new SecurityException("یک یا چند چت‌بات انتخاب‌شده معتبر نیست یا در محدوده واحد سازمانی شما قرار ندارد.");
         }
         Set<Long> allowedDeptIds = hasDepartmentDocumentPermission(actor)
                 ? resolveEffectiveActorDepartments(actor).stream().map(Department::getId).collect(Collectors.toSet())
@@ -1178,7 +1191,7 @@ public class KnowledgeDocumentService {
             if (deptAllowed || grantAllowed) {
                 authorized.add(bot);
             } else {
-                throw new SecurityException("دسترسی غیرمجاز به چت‌بات خارج از محدوده مجاز شما: " + bot.getName());
+                throw new SecurityException("دسترسی غیرمجاز به چت‌بات خارج از محدوده واحد سازمانی شما: " + bot.getName());
             }
         }
         return authorized;

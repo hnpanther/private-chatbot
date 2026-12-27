@@ -33,10 +33,10 @@ ENV TZ=Asia/Tehran \
 
 WORKDIR /app
 
-# Create dedicated non-root system account and writable log directory
+# Create dedicated non-root system account and writable log/data directories
 RUN groupadd --gid ${APP_GID} appgroup \
     && useradd --uid ${APP_UID} --gid ${APP_GID} --no-create-home --shell /usr/sbin/nologin appuser \
-    && mkdir -p /app/ProdLogs/ArchiveLog \
+    && mkdir -p /app/ProdLogs/ArchiveLog /app/data \
     && chown -R appuser:appgroup /app
 
 EXPOSE 8081

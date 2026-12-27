@@ -23,27 +23,57 @@
         <p th:if="${chatbots.isEmpty()}">در حال حاضر هیچ چت‌باتی درخواست دسترسی نمی‌پذیرد.</p>
         <form th:unless="${chatbots.isEmpty()}" th:action="@{/register}" method="post">
             <div class="pcb-field">
-                <label class="pcb-label" for="fullName">نام و نام خانوادگی</label>
+                <label class="pcb-label" for="fullName">نام و نام خانوادگی *</label>
                 <input class="pcb-input" id="fullName" name="fullName" minlength="3" maxlength="150" autocomplete="name" required th:value="${fullName}">
             </div>
             <div class="pcb-field">
-                <label class="pcb-label" for="mobile">شماره تلفن همراه</label>
-                <input type="tel" class="pcb-input mono" dir="ltr" id="mobile" name="mobile" inputmode="tel" maxlength="20"
-                       placeholder="09123456789" autocomplete="tel" required th:value="${mobile}">
-                <span class="pcb-hint">پس از تأیید، با کدی که به همین شماره فرستاده می‌شود وارد می‌شوید.</span>
+                <label class="pcb-label" for="email">ایمیل سازمانی / معتبر *</label>
+                <input type="email" class="pcb-input mono" dir="ltr" id="email" name="email" maxlength="150"
+                       placeholder="name@company.local" title="ایمیل معتبر وارد کنید (مثلاً name@company.local)"
+                       autocomplete="email" required th:value="${email}">
+                <span class="pcb-hint">ایمیل باید با قالب صحیح (مثلاً name@company.local) و یکتا باشد.</span>
             </div>
             <div class="pcb-field">
-                <label class="pcb-label" for="chatbotId">چت‌بات مورد نیاز</label>
+                <label class="pcb-label" for="mobile">شماره تلفن همراه *</label>
+                <input type="tel" class="pcb-input mono" dir="ltr" id="mobile" name="mobile" inputmode="tel" maxlength="14"
+                       pattern="^\s*(\+?98|0098|0)?[9۹][0-9۰-۹\-\s]{9,12}\s*$"
+                       title="شماره تلفن همراه باید ۱۱ رقم باشد و با 09 شروع شود (مثلاً 09112347633)"
+                       placeholder="09112347633" autocomplete="tel" required th:value="${mobile}">
+                <span class="pcb-hint">شماره همراه ۱۱ رقمی با شروع 09 (مثلاً 09112347633) — پس از تأیید به‌عنوان نام کاربری ثبت می‌شود.</span>
+            </div>
+            <div class="pcb-field">
+                <label class="pcb-label" for="chatbotId">سرویس / دستیار مورد نیاز *</label>
                 <select class="pcb-select" id="chatbotId" name="chatbotId" required>
                     <option value="">انتخاب کنید...</option>
-                    <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}"></option>
+                    <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.registrationLabel}"
+                            th:selected="${chatbotId != null and chatbotId == bot.id}"></option>
                 </select>
             </div>
             <div class="pcb-field">
-                <label class="pcb-label" for="note">توضیح برای مدیر (اختیاری)</label>
-                <textarea class="pcb-input" id="note" name="note" rows="3" maxlength="500" placeholder="واحد سازمانی و دلیل نیاز" th:text="${note}"></textarea>
+                <label class="pcb-label" for="note">شرح درخواست (معرفی خود و دلیل نیاز) *</label>
+                <textarea class="pcb-input" id="note" name="note" rows="3" minlength="10" maxlength="500" required
+                          placeholder="سمت، واحد/سازمان و دلیل نیاز به دسترسی را توضیح دهید (حداقل ۱۰ نویسه)" th:text="${note}"></textarea>
             </div>
-            <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-send"></i><span>ثبت درخواست</span></button>
+            <!-- 100% Offline Numeric CAPTCHA before submitting registration -->
+            <div class="pcb-field" th:if="${captchaEnabled}">
+                <label class="pcb-label" for="registerCaptcha">کد امنیتی (عدد تصویر) *</label>
+                <div class="captcha-row">
+                    <div class="captcha-img-wrap">
+                        <img class="captcha-img" data-captcha-img
+                             th:src="@{/captcha/image}"
+                             th:data-src="@{/captcha/image}"
+                             alt="کد امنیتی عددی" width="168" height="52">
+                        <button type="button" class="pcb-btn pcb-btn-icon sm" data-click="refreshCaptcha"
+                                title="تغییر کد امنیتی" aria-label="تغییر کد امنیتی">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+                    </div>
+                    <input type="text" class="pcb-input mono captcha-input" dir="ltr"
+                           id="registerCaptcha" name="captcha" inputmode="numeric"
+                           maxlength="5" autocomplete="off" placeholder="کد ۵ رقمی" required>
+                </div>
+            </div>
+            <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-send"></i><span>ثبت درخواست عضویت</span></button>
             <a class="pcb-btn" th:href="@{/login}">بازگشت به ورود</a>
         </form>
         <a th:if="${chatbots.isEmpty()}" class="pcb-btn" th:href="@{/login}">بازگشت به ورود</a>

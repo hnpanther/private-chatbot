@@ -40,8 +40,14 @@
                     <i class="bi bi-chat-square-dots"></i>
                     <span>محیط گفتگو</span>
                 </a>
+                <a class="topbar-link" th:href="@{/tickets}"
+                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_TICKET_USE')"
+                   data-cmd-nav data-cmd-label="تیکت و پشتیبانی" data-cmd-sub="ثبت و پیگیری تیکت‌های پشتیبانی" data-cmd-icon="bi bi-life-preserver">
+                    <i class="bi bi-life-preserver"></i>
+                    <span>پشتیبانی و تیکت</span>
+                </a>
                 <a class="topbar-link" th:href="@{/admin}"
-                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')"
+                   sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_DEPT_MANAGE_ACCESS','PERM_DEPT_MANAGE_TICKETS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_IMPORT_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','PERM_ADMIN_MANAGE_ACCESS','PERM_ADMIN_MANAGE_CATEGORIES','PERM_ADMIN_MANAGE_TICKETS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS','BOT_MANAGER')"
                    data-cmd-nav data-cmd-label="داشبورد مدیریت" data-cmd-sub="آمار سامانه و مصرف توکن" data-cmd-icon="bi bi-grid-1x2">
                     <i class="bi bi-sliders2"></i>
                     <span>پنل مدیریت</span>
@@ -88,8 +94,13 @@
                         <i class="bi bi-chat-dots"></i>
                         <span>محیط گفتگوها</span>
                     </a>
+                    <a class="pcb-dropdown-item" th:href="@{/tickets}"
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_TICKET_USE')">
+                        <i class="bi bi-life-preserver"></i>
+                        <span>تیکت و پشتیبانی</span>
+                    </a>
                     <a class="pcb-dropdown-item" th:href="@{/admin}"
-                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS')">
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_DEPT_MANAGE_ACCESS','PERM_DEPT_MANAGE_TICKETS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_IMPORT_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','PERM_ADMIN_MANAGE_ACCESS','PERM_ADMIN_MANAGE_CATEGORIES','PERM_ADMIN_MANAGE_TICKETS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS','BOT_MANAGER')">
                         <i class="bi bi-grid-1x2"></i>
                         <span>پنل مدیریت</span>
                     </a>
@@ -167,11 +178,19 @@
     </a>
 
     <a th:href="@{/admin/access}"
-       sec:authorize="hasAnyAuthority('ROLE_ADMIN','BOT_MANAGER')"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_ADMIN_MANAGE_ACCESS','PERM_DEPT_MANAGE_ACCESS','BOT_MANAGER')"
        th:classappend="${activeTab == 'access'} ? 'active' : ''"
        class="admin-nav-item">
         <i class="bi bi-person-check"></i>
-        <span>درخواست‌ها و اعضا</span>
+        <span>درخواست‌ها و دسترسی اعضا</span>
+    </a>
+
+    <a th:href="@{/admin/tickets}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_ADMIN_MANAGE_TICKETS','PERM_DEPT_MANAGE_TICKETS','BOT_MANAGER')"
+       th:classappend="${activeTab == 'tickets'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-life-preserver"></i>
+        <span>تیکت‌های پشتیبانی</span>
     </a>
 
     <a th:href="@{/admin/users}"

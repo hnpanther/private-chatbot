@@ -41,6 +41,8 @@ public class DocumentAdminController {
     private final DocumentCatalogService catalog;
     private final UserService userService;
     private final com.hnp.privatechatbot.service.ChatbotAccessService accessService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.repository.RoleRepository roleRepository;
 
     /** Shown to the browser, so an oversized file is refused before it is sent. */
     @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:50MB}")
@@ -90,6 +92,12 @@ public class DocumentAdminController {
         model.addAttribute("documents", docs);
         model.addAttribute("categories", accessService.categories());
         model.addAttribute("documentCategories", accessService.categoriesByDocument(docs.rows()));
+        model.addAttribute("documentAllowedRoles", accessService.allowedRolesByDocument(docs.rows()));
+        model.addAttribute("documentAllowedUsers", accessService.allowedUsersByDocument(docs.rows()));
+        if (roleRepository != null) {
+            model.addAttribute("roles", roleRepository.findAll().stream()
+                    .filter(r -> !"ROLE_ADMIN".equals(r.getName())).toList());
+        }
         model.addAttribute("chatbots", bots);
         model.addAttribute("isFullAdmin", fullAdmin);
         model.addAttribute("counts", documentService.countDocuments(actor, fullAdmin));
@@ -316,15 +324,15 @@ public class DocumentAdminController {
     @GetMapping("/categories")
     public String categoriesPage(Authentication authentication, Model model) {
         model.addAttribute("categories", accessService.categories());
-        model.addAttribute("mayChange", canEditCatalog(authentication));
+        model.addAttribute("mayChange", canManageCategories(authentication));
         return "admin/document-categories";
     }
 
-    /** Renaming and deleting change the access of users in every chatbot, so they need the full administrator. */
+    /** Renaming and deleting change the access of users in every chatbot, so they need admin/category permission. */
     @PostMapping("/categories/save")
     public String saveCategory(@RequestParam(required = false) Long id, @RequestParam String name,
                                Authentication authentication, RedirectAttributes ra) {
-        if (id != null && !canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
+        if (id != null && !canManageCategories(authentication)) throw new AccessDeniedException("Administrator required");
         try {
             accessService.saveCategory(id, name);
             ra.addFlashAttribute("success", "دسته ذخیره شد.");
@@ -336,7 +344,7 @@ public class DocumentAdminController {
 
     @PostMapping("/categories/{id}/delete")
     public String deleteCategory(@PathVariable long id, Authentication authentication, RedirectAttributes ra) {
-        if (!canEditCatalog(authentication)) throw new AccessDeniedException("Administrator required");
+        if (!canManageCategories(authentication)) throw new AccessDeniedException("Administrator required");
         try {
             accessService.deleteCategory(id);
             ra.addFlashAttribute("success", "دسته حذف شد.");
@@ -344,6 +352,12 @@ public class DocumentAdminController {
             ra.addFlashAttribute("error", e.getMessage());
         }
         return "redirect:/admin/documents/categories";
+    }
+
+    private boolean canManageCategories(Authentication authentication) {
+        return canEditCatalog(authentication) || (authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "PERM_ADMIN_MANAGE_CATEGORIES".equals(a.getAuthority())
+                        || "PERM_ADMIN_MANAGE_ACCESS".equals(a.getAuthority())));
     }
 
     /** Enforce the same document access checks for pause, resume and priority changes. */
@@ -362,13 +376,17 @@ public class DocumentAdminController {
         return "redirect:/admin/documents";
     }
 
-    /** Apply per-chatbot or global scope to the live vector metadata. */
+    /** Apply per-chatbot or global scope to the live vector metadata, plus optional document audience ACL. */
     @PostMapping("/{id}/assign")
     public String updateDocumentAssignments(@PathVariable Long id,
                                             @RequestParam(defaultValue = "false") boolean globalScope,
                                             @RequestParam(required = false) List<Long> chatbotIds,
                                             @RequestParam(defaultValue = "false") boolean withCategories,
                                             @RequestParam(defaultValue = "") List<Long> categoryIds,
+                                            @RequestParam(defaultValue = "false") boolean withAudience,
+                                            @RequestParam(defaultValue = "false") boolean restrictedAudience,
+                                            @RequestParam(defaultValue = "") List<Long> allowedRoleIds,
+                                            @RequestParam(defaultValue = "") String allowedUsers,
                                             Authentication authentication,
                                             RedirectAttributes ra) {
         boolean fullAdmin = isFullAdmin(authentication);
@@ -377,7 +395,12 @@ public class DocumentAdminController {
             // First, because the right to change the categories can end with the new assignment.
             if (withCategories) documentService.setCategories(id, categoryIds, actor, fullAdmin);
             documentService.updateAssignments(id, globalScope, chatbotIds, actor, fullAdmin);
-            ra.addFlashAttribute("success", "تخصیص چت‌بات‌های سند بروزرسانی شد و دسترسی جست‌وجو به‌روز شد.");
+            if (withAudience && fullAdmin) {
+                List<String> usernames = allowedUsers.isBlank() ? List.of()
+                        : List.of(allowedUsers.split("[\\r\\n,،;]+"));
+                accessService.saveDocumentAudience(id, restrictedAudience, allowedRoleIds, usernames);
+            }
+            ra.addFlashAttribute("success", "تخصیص چت‌بات‌ها و محدودهٔ دسترسی سند بروزرسانی شد.");
         } catch (SecurityException e) {
             throw new AccessDeniedException(e.getMessage(), e);
         } catch (Exception e) {

@@ -25,15 +25,16 @@
         <p th:if="${chatbots.isEmpty()}">چت‌بات دیگری برای درخواست وجود ندارد.</p>
         <form th:unless="${chatbots.isEmpty()}" th:action="@{/account/access}" method="post">
             <div class="pcb-field">
-                <label class="pcb-label" for="chatbotId">چت‌بات مورد نیاز</label>
+                <label class="pcb-label" for="chatbotId">سرویس / چت‌بات مورد نیاز *</label>
                 <select class="pcb-select" id="chatbotId" name="chatbotId" required>
                     <option value="">انتخاب کنید...</option>
-                    <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}"></option>
+                    <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.registrationLabel}"></option>
                 </select>
             </div>
             <div class="pcb-field">
-                <label class="pcb-label" for="note">توضیح برای مدیر (اختیاری)</label>
-                <textarea class="pcb-input" id="note" name="note" rows="3" maxlength="500" placeholder="واحد سازمانی و دلیل نیاز" th:text="${note}"></textarea>
+                <label class="pcb-label" for="note">شرح درخواست *</label>
+                <textarea class="pcb-input" id="note" name="note" rows="3" minlength="10" maxlength="500" required
+                          placeholder="واحد سازمانی و دلیل نیاز به دسترسی را بنویسید (حداقل ۱۰ نویسه)" th:text="${note}"></textarea>
             </div>
             <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-send"></i><span>ثبت درخواست</span></button>
         </form>

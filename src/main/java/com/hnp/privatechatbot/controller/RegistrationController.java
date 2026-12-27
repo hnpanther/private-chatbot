@@ -29,26 +29,46 @@ public class RegistrationController {
     private final AccessRequestService requests;
     private final ChatService chatService;
     private final UserService users;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.CaptchaService captchaService;
 
     @GetMapping("/register")
     public String form(Model model) {
         require(requests.isPublicFormOpen());
         model.addAttribute("chatbots", requests.openChatBots());
+        model.addAttribute("captchaEnabled", captchaService != null && captchaService.isEnabled());
         return "auth/register";
     }
 
     @PostMapping("/register")
-    public String submit(@RequestParam String fullName, @RequestParam String mobile, @RequestParam long chatbotId,
-                         @RequestParam(defaultValue = "") String note, HttpServletRequest request, RedirectAttributes flash) {
+    public String submit(@RequestParam String fullName,
+                         @RequestParam(defaultValue = "") String email,
+                         @RequestParam String mobile,
+                         @RequestParam long chatbotId,
+                         @RequestParam(defaultValue = "") String note,
+                         @RequestParam(value = "captcha", required = false) String captcha,
+                         HttpServletRequest request, RedirectAttributes flash) {
         require(requests.isPublicFormOpen());
+        if (captchaService != null && captchaService.isEnabled()
+                && !captchaService.verifyAndConsume(request.getSession(false), captcha)) {
+            flash.addFlashAttribute("errorMsg", "کد امنیتی (عدد تصویر) نادرست یا منقضی شده است. لطفاً دوباره تلاش کنید.");
+            flash.addFlashAttribute("fullName", fullName);
+            flash.addFlashAttribute("email", email);
+            flash.addFlashAttribute("mobile", mobile);
+            flash.addFlashAttribute("chatbotId", chatbotId);
+            flash.addFlashAttribute("note", note);
+            return "redirect:/register";
+        }
         try {
-            requests.submit(chatbotId, fullName, mobile, note, request.getRemoteAddr());
+            requests.submit(chatbotId, fullName, email, mobile, note, request.getRemoteAddr());
             flash.addFlashAttribute("successMsg",
-                    "درخواست شما ثبت شد. پس از تأیید مدیر چت‌بات، با همین شماره همراه و کد یک‌بارمصرف وارد شوید.");
+                    "درخواست شما ثبت شد. پس از تأیید مدیر چت‌بات، با شماره همراه خود به‌عنوان نام کاربری و کد یک‌بارمصرف وارد شوید.");
         } catch (IllegalArgumentException ex) {
             flash.addFlashAttribute("errorMsg", ex.getMessage());
             flash.addFlashAttribute("fullName", fullName);
+            flash.addFlashAttribute("email", email);
             flash.addFlashAttribute("mobile", mobile);
+            flash.addFlashAttribute("chatbotId", chatbotId);
             flash.addFlashAttribute("note", note);
         }
         return "redirect:/register";
