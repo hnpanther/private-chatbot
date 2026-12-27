@@ -118,13 +118,14 @@ public class OtpWebhookClient {
             reqBuilder.header(HEADER_SIGNATURE, "sha256=" + sig);
         }
 
-        HttpClient client = HttpClient.newBuilder()
+        // Force HTTP/1.1 so plain-HTTP webhooks (such as n8n / Node.js / Express) never hang on
+        // Java HttpClient's default HTTP/2 cleartext (h2c) Upgrade headers on POST requests.
+        try (HttpClient client = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(Math.min(5, timeoutSeconds)))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(ProxySelector.of(null))
-                .build();
-
-        try {
+                .build()) {
             HttpResponse<Void> response = client.send(reqBuilder.build(), HttpResponse.BodyHandlers.discarding());
             int status = response.statusCode();
             boolean ok = status >= 200 && status < 300;
@@ -141,8 +142,8 @@ public class OtpWebhookClient {
             log.warn("OTP webhook interrupted: requestId={}, purpose={}", payload.requestId(), payload.purpose());
             return new DeliveryResult(false, 0, "Interrupted");
         } catch (Exception ex) {
-            log.warn("OTP webhook unreachable: requestId={}, purpose={}, error={}",
-                    payload.requestId(), payload.purpose(), ex.getClass().getSimpleName());
+            log.warn("OTP webhook unreachable: requestId={}, purpose={}, error={}, detail={}",
+                    payload.requestId(), payload.purpose(), ex.getClass().getSimpleName(), ex.getMessage());
             return new DeliveryResult(false, 0, ex.getClass().getSimpleName());
         }
     }
