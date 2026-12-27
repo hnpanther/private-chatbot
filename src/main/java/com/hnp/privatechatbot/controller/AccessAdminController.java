@@ -1,7 +1,10 @@
 package com.hnp.privatechatbot.controller;
 
+import com.hnp.privatechatbot.dto.DocumentLimit;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.User;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.DocumentItem;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Person;
 import com.hnp.privatechatbot.service.AccessRequestService;
 import com.hnp.privatechatbot.service.ChatbotAccessService;
 import com.hnp.privatechatbot.service.UserService;
@@ -16,6 +19,7 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Requests for access and members of chatbots. The full administrator sees every chatbot, and a chatbot manager only
@@ -49,6 +53,7 @@ public class AccessAdminController {
             var rows = access.members(shown, q, page);
             model.addAttribute("rows", rows);
             model.addAttribute("memberCategories", access.categoriesByMember(rows.rows()));
+            model.addAttribute("memberDocuments", access.documentsByMember(rows.rows()));
         } else {
             model.addAttribute("rows", requests.requests(shown, status, q, page));
         }
@@ -63,12 +68,25 @@ public class AccessAdminController {
         return "admin/access";
     }
 
+    /** Accounts for the search field of the dialog, as JSON. */
+    @GetMapping("/people")
+    @ResponseBody
+    public List<Person> people(@RequestParam long chatbotId, @RequestParam(defaultValue = "") String q, Authentication authentication) {
+        return allowed(() -> access.findPeople(actor(authentication), chatbotId, q));
+    }
+
+    /** Documents of one chatbot for the search field of the dialog, as JSON. */
+    @GetMapping("/documents")
+    @ResponseBody
+    public List<DocumentItem> documents(@RequestParam long chatbotId, @RequestParam(defaultValue = "") String q, Authentication authentication) {
+        return allowed(() -> access.findDocuments(actor(authentication), chatbotId, q));
+    }
+
     @PostMapping("/requests/{id}/approve")
-    public String approve(@PathVariable long id, @RequestParam boolean allDocuments,
-                          @RequestParam(defaultValue = "") List<Long> categoryIds, @RequestParam(defaultValue = "") String note,
+    public String approve(@PathVariable long id, @ModelAttribute DocumentLimit limit, @RequestParam(defaultValue = "") String note,
                           Authentication authentication, RedirectAttributes ra) {
         return run(ra, "دسترسی فعال شد. شخص بدون حساب قبلی با شماره همراه و کد یک‌بارمصرف وارد می‌شود و حساب موجود با روش همیشگی خود.",
-                () -> requests.approve(actor(authentication), id, allDocuments, categoryIds, note));
+                () -> requests.approve(actor(authentication), id, limit, note));
     }
 
     @PostMapping("/requests/{id}/reject")
@@ -78,24 +96,30 @@ public class AccessAdminController {
     }
 
     @PostMapping("/members/add")
-    public String addMember(@RequestParam long chatbotId, @RequestParam String account, @RequestParam boolean allDocuments,
-                            @RequestParam(defaultValue = "") List<Long> categoryIds,
+    public String addMember(@RequestParam long chatbotId, @RequestParam String account, @ModelAttribute DocumentLimit limit,
                             Authentication authentication, RedirectAttributes ra) {
         return run(ra, "دسترسی کاربر ثبت شد.",
-                () -> access.grantByName(actor(authentication), chatbotId, account, allDocuments, categoryIds));
+                () -> access.grantByName(actor(authentication), chatbotId, account, limit));
     }
 
     @PostMapping("/members/{id}/limit")
-    public String changeLimit(@PathVariable long id, @RequestParam boolean allDocuments,
-                              @RequestParam(defaultValue = "") List<Long> categoryIds,
+    public String changeLimit(@PathVariable long id, @ModelAttribute DocumentLimit limit,
                               Authentication authentication, RedirectAttributes ra) {
         return run(ra, "محدودهٔ اسناد تغییر کرد و از سؤال بعدی اعمال می‌شود.",
-                () -> access.changeLimit(actor(authentication), id, allDocuments, categoryIds));
+                () -> access.changeLimit(actor(authentication), id, limit));
     }
 
     @PostMapping("/members/{id}/remove")
     public String remove(@PathVariable long id, Authentication authentication, RedirectAttributes ra) {
         return run(ra, "دسترسی مستقیم کاربر به چت‌بات برداشته شد.", () -> access.remove(actor(authentication), id));
+    }
+
+    private static <T> T allowed(Supplier<T> search) {
+        try {
+            return search.get();
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        }
     }
 
     private String run(RedirectAttributes ra, String done, Runnable action) {

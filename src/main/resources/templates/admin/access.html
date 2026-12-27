@@ -77,7 +77,7 @@
                             <td th:text="${@shamsi.format(r.createdAt)}"></td>
                             <td>
                                 <button th:if="${r.status == 'PENDING'}" type="button" class="pcb-btn pcb-btn-primary pcb-btn-sm" data-click="review"
-                                        th:data-name="${r.fullName + ' — ' + r.chatbot}"
+                                        th:data-name="${r.fullName + ' — ' + r.chatbot}" th:data-bot="${r.chatbotId}"
                                         th:data-approve="@{/admin/access/requests/{id}/approve(id=${r.id})}"
                                         th:data-reject="@{/admin/access/requests/{id}/reject(id=${r.id})}">بررسی</button>
                                 <th:block th:unless="${r.status == 'PENDING'}">
@@ -106,16 +106,19 @@
                             <td th:text="${m.chatbot}"></td>
                             <td>
                                 <span th:if="${m.allDocuments}" class="pcb-badge pcb-badge-success">همهٔ اسناد</span>
-                                <th:block th:unless="${m.allDocuments}">
+                                <!-- The script reads the single documents of the member from here. -->
+                                <div th:unless="${m.allDocuments}" class="member-limit">
                                     <span th:each="c : ${categories}" th:if="${memberCategories[m.id] != null and memberCategories[m.id].contains(c.id)}"
                                           class="pcb-badge pcb-badge-info" th:text="${c.name}"></span>
-                                </th:block>
+                                    <span th:each="d : ${memberDocuments[m.id]}" class="pcb-badge pcb-badge-neutral" dir="auto"
+                                          th:data-document="${d.id}" th:text="${d.name}"></span>
+                                </div>
                             </td>
                             <td th:text="${m.grantedBy + ' · ' + @shamsi.format(m.createdAt)}"></td>
                             <td>
                                 <div style="display:flex;gap:0.35rem;">
                                     <button type="button" class="pcb-btn pcb-btn-sm" data-click="editLimit"
-                                            th:data-name="${(m.fullName ?: m.username) + ' — ' + m.chatbot}" th:data-all="${m.allDocuments}"
+                                            th:data-name="${(m.fullName ?: m.username) + ' — ' + m.chatbot}" th:data-all="${m.allDocuments}" th:data-bot="${m.chatbotId}"
                                             th:data-categories="${memberCategories[m.id] == null ? '' : #strings.listJoin(memberCategories[m.id], ',')}"
                                             th:data-url="@{/admin/access/members/{id}/limit(id=${m.id})}">محدودهٔ اسناد</button>
                                     <form method="post" style="margin:0;" th:action="@{/admin/access/members/{id}/remove(id=${m.id})}"
@@ -141,7 +144,8 @@
 <!-- One dialog for a request, a new member and a changed limit -->
 <div class="pcb-dialog-backdrop" id="accessDialog">
     <div class="pcb-dialog">
-        <form id="accessForm" method="post" th:data-add="@{/admin/access/members/add}">
+        <form id="accessForm" method="post" th:data-add="@{/admin/access/members/add}"
+              th:data-people="@{/admin/access/people}" th:data-documents="@{/admin/access/documents}">
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
             <div class="pcb-dialog-header">
                 <h2 class="pcb-dialog-title" id="accessTitle"></h2>
@@ -150,24 +154,40 @@
             <div class="pcb-dialog-body">
                 <div id="newMemberFields">
                     <div class="pcb-field">
-                        <label class="pcb-label" for="memberAccount">نام کاربری یا شماره همراه</label>
-                        <input class="pcb-input" dir="ltr" name="account" id="memberAccount" maxlength="150" required>
-                    </div>
-                    <div class="pcb-field">
                         <label class="pcb-label" for="memberBot">چت‌بات</label>
-                        <select class="pcb-select" name="chatbotId" id="memberBot" required>
+                        <select class="pcb-select" name="chatbotId" id="memberBot" data-change="changeBot" required>
                             <option th:each="bot : ${chatbots}" th:value="${bot.id}" th:text="${bot.name}"></option>
                         </select>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="memberAccount">کاربر</label>
+                        <input class="pcb-input" dir="auto" name="account" id="memberAccount" maxlength="150" required autocomplete="off"
+                               placeholder="جستجوی نام، نام کاربری یا شماره همراه..." aria-controls="peopleList">
+                        <div class="picker-list" id="peopleList" hidden></div>
+                        <span class="pcb-hint" id="chosenPerson" role="status"></span>
                     </div>
                 </div>
                 <fieldset style="border:0;margin:0;padding:0;" class="limit-fields">
                     <legend class="pcb-label">اسنادی که در پاسخ‌ها برای این شخص استفاده می‌شود</legend>
                     <label class="pcb-switch-row"><input type="radio" name="allDocuments" value="true" data-change="toggleLimit" checked><span>همهٔ اسناد چت‌بات</span></label>
-                    <label class="pcb-switch-row"><input type="radio" name="allDocuments" value="false" data-change="toggleLimit" th:disabled="${categories.isEmpty()}"><span>فقط اسناد این دسته‌ها</span></label>
-                    <div class="document-type-choices" hidden>
-                        <label th:each="c : ${categories}"><input type="checkbox" name="categoryIds" th:value="${c.id}"><span th:text="${c.name}"></span></label>
+                    <label class="pcb-switch-row"><input type="radio" name="allDocuments" value="false" data-change="toggleLimit"><span>فقط دسته‌ها یا سندهای انتخابی</span></label>
+                    <div id="limitChoices" hidden>
+                        <div class="pcb-field">
+                            <span class="pcb-label">دسته‌ها</span>
+                            <div class="document-type-choices" style="margin-bottom:0;">
+                                <label th:each="c : ${categories}"><input type="checkbox" name="categoryIds" th:value="${c.id}"><span th:text="${c.name}"></span></label>
+                            </div>
+                            <span class="pcb-hint">سندی که بعداً به دسته اضافه شود هم برای این شخص باز می‌شود. <a th:href="@{/admin/documents/categories}">مدیریت دسته‌ها</a></span>
+                        </div>
+                        <div class="pcb-field">
+                            <label class="pcb-label" for="documentSearch">سندهای مشخص</label>
+                            <div class="picked-documents" id="pickedDocuments"></div>
+                            <input class="pcb-input" type="search" dir="auto" id="documentSearch" maxlength="100" autocomplete="off"
+                                   placeholder="جستجوی نام فایل..." aria-controls="documentList">
+                            <div class="picker-list" id="documentList" hidden></div>
+                            <span class="pcb-hint">فقط سندهای همین چت‌بات و سندهای عمومی نشان داده می‌شوند.</span>
+                        </div>
                     </div>
-                    <span class="pcb-hint">سند بدون دسته به کاربر محدود نشان داده نمی‌شود. <a th:href="@{/admin/documents/categories}">مدیریت دسته‌ها</a></span>
                 </fieldset>
 
                 <div class="pcb-field" id="reviewNoteField" style="margin-top:0.9rem;">

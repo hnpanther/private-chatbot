@@ -568,6 +568,35 @@ Free SQL written by the model is out of scope. Besides the security risk, a vali
 - Test injection attempts in parameters and stored text, timeouts, a lost connection and a result above the row limit.
 - The new drivers and settings must work offline. Confirm the driver license before bundling it.
 
+### 13.6. Reports for single persons
+Documents can be given to one member of a chatbot, by category or one by one (Flyway V13 and V15). Reports cannot yet: a report needs an assigned chatbot and an assigned department. A member without a department therefore gets no report, and a member who is limited to some documents still gets every report of the own departments.
+
+**Choice per member.** The access dialog on `/admin/access` gets a second part, "Reports", next to the document limit:
+
+| Choice | Meaning |
+|---|---|
+| By department (default) | The rule of today. Existing members keep it after the update |
+| Only chosen reports | The chosen reports replace the department rule for this person in this chatbot |
+| No reports | For persons who may only read documents |
+
+- Reports are found by title in the dialog, as documents are. Only enabled reports assigned to that chatbot can be chosen.
+- The document limit and the report choice are independent. Changing one never changes the other.
+- Report categories are not needed at first, because the number of reports is small. Add them only when choosing single reports becomes laborious.
+
+**Rows.** Permission to run a report does not decide which rows it returns. `:allowed_departments` is filled from the departments of the user, so it is empty for a person without a department.
+- Store the departments whose rows this person may see with the grant, and require them when a chosen report uses `:allowed_departments`. Never replace an empty list with all departments.
+- `:current_username` stays the signed-in account.
+
+**Who decides.** Only a full administrator gives reports, because the figures come from another system. A chatbot manager sees the choice but cannot change it. Opening this to managers later needs a switch per report.
+
+**Implementation.**
+- Add the choice to `chatbot_members`, and link tables for the reports and row departments of a member, in a new migration.
+- Keep the decision in `ReportAccess.mayUse` and `ReportAccess.serverValues`, which then also need the chatbot. Reports without permission are removed before `ReportPlanner` runs, so the model never learns their titles.
+- Check the permission again right before the query runs. Log the run in `data_report_runs` as today.
+- Administrators keep access to every report. Public chatbots still get none.
+
+**Acceptance gate.** Test a member without a department and with one chosen report, a member whose department allows more reports than were chosen, "No reports", a report with `:allowed_departments` and no stored department, a permission that is removed between two questions, and a report that is disabled or no longer assigned to the chatbot. In each refused case the answer contains neither figures nor the title of the report.
+
 ---
 
 ## Phase 14 — One-Time Password Sign-In
@@ -813,7 +842,7 @@ Findings of a code audit on 2026-12-26 at commit `3d32b77`. They were confirmed 
 - **Delivered:** The database adds the counters. An update followed by an insert was used instead of `ON CONFLICT`, so H2 and PostgreSQL run the same statements.
 
 ### 18.12. Review of `issue.md` (2026-12-27)
-- **Delivered:** the confirmed findings of `issue.md`, access per person with managers, further departments, document categories and self-registration, and indexed keyword search (Flyway V12 to V14).
+- **Delivered:** the confirmed findings of `issue.md`, access per person with managers, further departments, document categories and self-registration, and indexed keyword search (Flyway V12 to V14), and access to single documents (V15).
 - **Open, only for a second application instance:** shared sessions, sign-in locks, request limits and running answers.
 - **Open, for operation:** health and metrics endpoints on an internal port, and a second Tika worker so that a large scan does not delay other files.
 - **Open, for maintenance:** splitting `LlmService`, `KnowledgeDocumentService`, `ChatService` and `ChatAttachmentService`. Do it step by step together with other changes in the same class.

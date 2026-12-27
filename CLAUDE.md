@@ -68,8 +68,9 @@ Authentication mirrors the `file-management` enterprise security architecture:
 
 ### Access to a Chatbot (Flyway V13)
 `ChatbotAccessService` is the only place that decides who may use, manage or review a chatbot. Access comes from the department tree, from `chatbot_departments` (use only, never management) or from `chatbot_members`. `chatbot_managers` gives `BOT_MANAGER` and RAG rights for that chatbot, projected by `ChatbotDelegationService`, without a permission of its own.
-- `allowedDocuments(user, bot)` returns `null` for unlimited access, or the document ids of the permitted categories. Pass it to every retrieval path: `LlmService.retrieveRag`, `ScopedVectorSearch.search` and `CatalogRetrieval.Scope`. An empty set means no document. A new query that feeds an answer must apply it.
-- A document without a category, and a passage without `document_id`, is never shown to a limited member.
+- `allowedDocuments(user, bot)` returns `null` for unlimited access, or the ids of the permitted categories' documents and of single documents (`chatbot_member_documents`, Flyway V15). `DocumentLimit` carries such a choice. Pass it to every retrieval path: `LlmService.retrieveRag`, `ScopedVectorSearch.search` and `CatalogRetrieval.Scope`. An empty set means no document. A new query that feeds an answer must apply it.
+- A document that is neither in a permitted category nor chosen individually, and a passage without `document_id`, is never shown to a limited member.
+- `findPeople` shows a chatbot manager only accounts of the own and the chatbot's departments, and never a mobile number.
 - `AccessRequestService` answers identically for repeated and new numbers. `app.registration.enabled` is checked in every method, and the public form also needs mobile sign-in by OTP. Approval creates the account with `OtpMode.ONLY` or uses the existing account without changing it.
 - `ChatbotAccessRepository` uses JDBC. `RecordUsage` checks its tables.
 
@@ -473,6 +474,7 @@ Three protected `FixedRole` system groups are idempotently seeded and synchroniz
 | GET    | /admin/access                   | Access requests and members (`ROLE_ADMIN` or a chatbot manager) |
 | POST   | /admin/access/requests/{id}/approve, /reject | Decide a request |
 | POST   | /admin/access/members/add, /admin/access/members/{id}/limit, /admin/access/members/{id}/remove | Manage members |
+| GET    | /admin/access/people, /admin/access/documents | JSON suggestions for the access dialog |
 | POST   | /admin/documents/{id}/reindex   | Re-run extraction and vector indexing (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, physical file in `data/`, and DB record |

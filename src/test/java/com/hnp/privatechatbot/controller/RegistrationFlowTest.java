@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.controller;
 
+import com.hnp.privatechatbot.dto.DocumentLimit;
 import com.hnp.privatechatbot.entity.*;
 import com.hnp.privatechatbot.repository.*;
 import com.hnp.privatechatbot.service.*;
@@ -126,6 +127,67 @@ class RegistrationFlowTest {
     }
 
     @Test
+    void singleDocumentsAreGivenToOnePerson() throws Exception {
+        User person = account("reader-" + tag, "ROLE_USER", null);
+        KnowledgeDocument first = document(bot);
+        KnowledgeDocument second = document(bot);
+        KnowledgeDocument grouped = document(bot);
+        KnowledgeDocument foreign = document(other);
+        documentService.setCategories(grouped.getId(), List.of(category), manager, false);
+
+        // The search of the dialog knows only documents of this chatbot.
+        mvc.perform(get("/admin/access/documents").param("chatbotId", "" + bot.getId()).param("q", "file-").with(as(manager)))
+                .andExpect(status().isOk()).andExpect(content().string(containsString(first.getOriginalFilename())))
+                .andExpect(content().string(not(containsString(foreign.getOriginalFilename()))));
+        mvc.perform(get("/admin/access/documents").param("chatbotId", "" + other.getId()).with(as(manager))).andExpect(status().isForbidden());
+
+        var add = post("/admin/access/members/add").param("chatbotId", "" + bot.getId()).param("account", person.getUsername()).param("allDocuments", "false");
+        mvc.perform(add.param("documentIds", "" + foreign.getId()).with(as(manager)).with(csrf())).andExpect(flash().attributeExists("error"));
+        assertThat(chat.getAccessibleChatBots(person)).isEmpty();
+        mvc.perform(post("/admin/access/members/add").param("chatbotId", "" + bot.getId()).param("account", person.getUsername())
+                .param("allDocuments", "false").param("documentIds", "" + first.getId()).with(as(manager)).with(csrf()))
+                .andExpect(flash().attributeExists("success"));
+        assertThat(access.allowedDocuments(person, bot)).containsExactly(first.getId());
+        mvc.perform(get("/admin/access").param("view", "members").with(as(manager))).andExpect(status().isOk())
+                .andExpect(content().string(containsString("data-document=\"" + first.getId() + "\"")));
+
+        // Documents and categories add up.
+        long member = access.members(List.of(bot), person.getUsername(), 0).rows().getFirst().id();
+        access.changeLimit(manager, member, new DocumentLimit(false, List.of(category), List.of(first.getId(), second.getId())));
+        assertThat(access.allowedDocuments(person, bot)).containsExactlyInAnyOrder(first.getId(), second.getId(), grouped.getId());
+        access.changeLimit(manager, member, new DocumentLimit(false, null, List.of(first.getId())));
+        // A deleted document leaves the person limited to nothing instead of opening everything.
+        documents.deleteById(first.getId());
+        assertThat(access.allowedDocuments(person, bot)).isEmpty();
+        access.changeLimit(manager, member, DocumentLimit.all());
+        assertThat(access.allowedDocuments(person, bot)).isNull();
+    }
+
+    @Test
+    void theSearchForPeopleShowsAManagerOnlyTheOwnDepartments() throws Exception {
+        User near = account("near-" + tag, "ROLE_USER", unit);
+        User far = account("far-" + tag, "ROLE_USER", department("Far " + tag));
+        far.setMobile(mobile);
+        users.save(far);
+        User disabled = account("off-" + tag, "ROLE_USER", unit);
+        disabled.setEnabled(false);
+        users.save(disabled);
+        User root = users.findByUsername("admin").orElseThrow();
+        access.grant(root, bot.getId(), near, DocumentLimit.all());
+
+        assertThat(access.findPeople(manager, bot.getId(), tag)).extracting(ChatbotAccessRepository.Person::username).containsExactly(near.getUsername());
+        assertThat(access.findPeople(manager, bot.getId(), tag).getFirst().member()).isTrue();
+        assertThat(access.findPeople(manager, bot.getId(), mobile)).isEmpty();
+        assertThat(access.findPeople(root, bot.getId(), "name " + tag)).extracting(ChatbotAccessRepository.Person::username)
+                .contains(near.getUsername(), far.getUsername()).doesNotContain(disabled.getUsername());
+        assertThat(access.findPeople(root, bot.getId(), mobile)).extracting(ChatbotAccessRepository.Person::username).containsExactly(far.getUsername());
+        mvc.perform(get("/admin/access/people").param("chatbotId", "" + bot.getId()).param("q", tag).with(as(manager)))
+                .andExpect(status().isOk()).andExpect(content().string(not(containsString(mobile))));
+        mvc.perform(get("/admin/access/people").param("chatbotId", "" + other.getId()).with(as(manager))).andExpect(status().isForbidden());
+        mvc.perform(get("/admin/access/people").param("chatbotId", "" + bot.getId()).with(as(near))).andExpect(status().isForbidden());
+    }
+
+    @Test
     void aManagerHasNoPowerOverOtherChatbots() throws Exception {
         User foreign = account("foreign-" + tag, "ROLE_USER", null);
         access.saveSettings(other, List.of(), List.of(foreign.getUsername()));
@@ -164,10 +226,10 @@ class RegistrationFlowTest {
 
         known.setEnabled(false);
         users.save(known);
-        assertThatThrownBy(() -> requests.approve(manager, request.id(), true, List.of(), "")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> requests.approve(manager, request.id(), DocumentLimit.all(), "")).isInstanceOf(IllegalStateException.class);
         known.setEnabled(true);
         users.save(known);
-        requests.approve(manager, request.id(), true, List.of(), "خوش آمدید");
+        requests.approve(manager, request.id(), DocumentLimit.all(), "خوش آمدید");
         User after = users.findById(known.getId()).orElseThrow();
         assertThat(after.getEffectiveOtpMode()).isEqualTo(OtpMode.NONE);
         assertThat(after.getFullName()).isEqualTo(known.getFullName());
@@ -192,7 +254,7 @@ class RegistrationFlowTest {
         assertThatThrownBy(() -> admin.deleteDepartment(child.getId())).isInstanceOf(IllegalStateException.class);
 
         // A limit also applies to somebody whose department already gives access.
-        access.grant(users.findByUsername("admin").orElseThrow(), other.getId(), above, false, List.of(category));
+        access.grant(users.findByUsername("admin").orElseThrow(), other.getId(), above, new DocumentLimit(false, List.of(category), null));
         assertThat(access.allowedDocuments(above, other)).isEmpty();
         access.saveSettings(other, List.of(), List.of());
         assertThat(chat.getAccessibleChatBots(above)).extracting(ChatBot::getId).containsExactly(other.getId());

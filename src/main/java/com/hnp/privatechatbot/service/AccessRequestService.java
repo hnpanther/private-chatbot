@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.dto.DocumentLimit;
 import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.dto.UserCreateRequest;
 import com.hnp.privatechatbot.entity.ChatBot;
@@ -141,16 +142,16 @@ public class AccessRequestService {
      * not changed. A new number gets an account that can only sign in with a one-time code.
      */
     @Transactional
-    public void approve(User actor, long requestId, boolean allDocuments, Collection<Long> categoryIds, String note) {
+    public void approve(User actor, long requestId, DocumentLimit limit, String note) {
         Request request = pendingRequest(actor, requestId);
-        accessService.requireLimit(allDocuments, categoryIds);
+        accessService.requireLimit(request.chatbotId(), limit);
         User person = request.userId() != null
                 ? users.findById(request.userId()).orElseThrow(() -> new IllegalArgumentException("این حساب دیگر وجود ندارد."))
                 : users.findByMobile(request.mobile()).stream().findFirst().orElseGet(() -> register(request));
         if (!person.isEnabled()) {
             throw new IllegalStateException("حساب این شخص غیرفعال است. ابتدا مدیر سامانه باید آن را فعال کند.");
         }
-        accessService.grant(actor, request.chatbotId(), person, allDocuments, categoryIds);
+        accessService.grant(actor, request.chatbotId(), person, limit);
         access.decide(requestId, "APPROVED", person.getId(), actor.getUsername(), limited(note));
         log.info("Access request approved: id={}, userId={}, actor={}", requestId, person.getId(), actor.getUsername());
     }

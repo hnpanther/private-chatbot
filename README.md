@@ -8,7 +8,7 @@ Admins manage users, departments, and chatbots through a dedicated panel.
 
 - **Real-time SSE token streaming** — word-by-word live response generation (`POST /api/chat/stream`) with server-side filtering of `<think>` and `<thought>` reasoning blocks, incremental Markdown/code rendering, **"Stop Generating"** abort control, and per-chatbot / per-turn **Thinking** and **RAG** toggles
 - **In-app RAG Knowledge Base & Sequential Apache Tika 4.1 Queue** — multi-file drag-and-drop upload stored on local disk (`./data`, git-ignored), processed **one file at a time per application instance in priority order** via two-lane Apache Tika 4.1 (`tika-text:9998` + `tika-ocr:9999` Persian/English OCR with reversed/corrupted PDF repair); if Tika is temporarily offline, documents stay `QUEUED` and automatically index as soon as Tika comes back online
-- **Access per person** — A chatbot can have further departments, several managers and single members. A member can be limited to document categories, and people can ask for access themselves.
+- **Access per person** — A chatbot can have further departments, several managers and single members. A member can be limited to document categories or single documents, and people can ask for access themselves.
 - **Hybrid retrieval** — Flyway V14 stores and indexes existing passage text and filenames in PostgreSQL. Keyword search and semantic ranking share the same chatbot permissions and result budget. Phone and identifier lookups use exact local matching and skip embeddings. Newly processed Excel workbooks keep separate rows. Reprocess older workbooks to restore records split across chunk boundaries.
 - **Database reports** — answers from one external read-only PostgreSQL, SQL Server, Oracle or MySQL database through `SELECT` statements approved by an administrator. See [Database reports](#database-reports)
 - **Native thinking controls** — the chatbot default and authorized per-turn override apply to synchronous and streaming requests. Ollama receives a Boolean `think` for switchable Qwen3 and DeepSeek-R1 models. OpenAI-compatible Qwen deployments use `LLM_QWEN_THINKING_MODE`. Fixed Thinking/Instruct variants and unrelated models receive no Qwen extension. Confirm the inference server and chat template support the chosen field.
@@ -322,12 +322,14 @@ A person can use a chatbot through a department or as a member.
 
 **Self-registration:** a visitor opens `/register`, chooses a chatbot and enters a name and mobile number. After approval the person signs in with a one-time code. A signed-in user asks at `/account/access`. The setup is in the [deployment guide](deploy/README.md#6-self-registration).
 
-**Limited documents:** a member gets answers from all documents of the chatbot or only from chosen categories.
+**Limited documents:** a member gets answers from all documents of the chatbot or only from chosen categories and single documents. Both can be combined.
 
 - Categories are defined at `/admin/documents/categories`. A document can have several, set at upload, in the document dialog or for many selected documents.
 - The limit applies to the user in that chatbot, even if a department also gives access. It covers keyword, vector, number, list, count and complete-document answers, and it applies from the next question.
-- A document without a category is never used for a limited member. This includes documents that are open to every chatbot, and passages that belong to no file.
+- A single document is chosen by file name in the access dialog. A later revision is another document and must be chosen as well, so a category suits documents that are revised. After the last chosen document is deleted, the member gets no document.
+- A document without a category is not used for a limited member unless it was chosen individually. This includes documents that are open to every chatbot, and passages that belong to no file.
 - Full administrators and managers of the chatbot are not limited.
+- The dialog finds accounts by name, username or mobile number. A chatbot manager finds only persons of the own departments and of the departments of the chatbot, without mobile numbers, and enters other persons by the exact username or number.
 - Database reports follow their own chatbot and department rules, not the document categories.
 - Text from an earlier answer in the same conversation stays visible after access was reduced.
 
@@ -1446,6 +1448,7 @@ private-chatbot/
 | GET    | /admin/access                   | Access requests and members (`ROLE_ADMIN` or a chatbot manager) |
 | POST   | /admin/access/requests/{id}/approve, /reject | Decide a request |
 | POST   | /admin/access/members/add, /admin/access/members/{id}/limit, /admin/access/members/{id}/remove | Manage members |
+| GET    | /admin/access/people, /admin/access/documents | JSON suggestions for the access dialog, for one `chatbotId` |
 | POST   | /admin/documents/{id}/reindex   | Re-queue document for extraction and embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/reindex-all    | Queue native documents for background re-chunking and re-embedding (`ROLE_ADMIN` only) |
 | POST   | /admin/documents/{id}/delete    | Delete vector chunks, `data/` file, and DB record |

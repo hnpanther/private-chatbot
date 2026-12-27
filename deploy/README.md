@@ -178,9 +178,9 @@ A person asks for access to one chatbot, a manager of that chatbot decides, and 
 1. `REGISTRATION_ENABLED=true`, then a restart.
 2. A working OTP webhook on `/admin/settings`, with sign-in by mobile phone switched on. Without it only signed-in users can send requests, at `/account/access`.
 3. On `/admin/chatbots`, a chatbot with requests switched on. Enter its managers there as well, one username or mobile number per line. Without a manager only full administrators can decide.
-4. Optional: categories on `/admin/documents/categories`, and at least one category for each document that limited persons may use.
+4. Optional: categories on `/admin/documents/categories`, and at least one category for each document that limited persons may use. Single documents can also be chosen for each person.
 
-The manager opens `/admin/access` and chooses all documents or some categories. An approved person without an account gets one with the mobile number as username and without a usable password. A person with an account keeps the usual way to sign in.
+The manager opens `/admin/access` and chooses all documents, or some categories and single documents. An approved person without an account gets one with the mobile number as username and without a usable password. A person with an account keeps the usual way to sign in.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -200,7 +200,7 @@ The number is not verified when the request is sent. The first code proves that 
 
 **Update from a version before December 2026:**
 
-- Migrations V12 to V14 run at the first start. V14 rewrites the table of passages and builds its indexes again, which takes some minutes for every 10,000 passages. Do not stop the application during this time.
+- Migrations V12 to V15 run at the first start. V14 rewrites the table of passages and builds its indexes again, which takes some minutes for every 10,000 passages. Do not stop the application during this time.
 - **`/api/v1/external` is now off.** If n8n or another system uses it, set `EXTERNAL_RAG_API_ENABLED=true`.
 - A chatbot with its own server address no longer sends the global `AI_API_KEY` to it. Enter a key in that chatbot if its server needs one.
 - `ADMIN_MANAGE_USERS` no longer allows changing administrators or giving permissions that the person does not have. Groups are managed only by full administrators.

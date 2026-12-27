@@ -2213,3 +2213,17 @@ body.workspace-body { height: 100dvh; }
 .document-type-form .pcb-input { flex: 1 1 14rem; width: auto; max-width: 26rem; }
 .document-type-choices { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.35rem 0 0.9rem; }
 .document-type-choices label { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.6rem; }
+
+/* Search field with suggestions and the chosen documents of a member */
+.picker-list { max-height: 13rem; overflow-y: auto; margin-top: 0.3rem; padding: 0.3rem; border: 1px solid var(--border-default); border-radius: var(--radius-md); }
+.picker-list[hidden] { display: none; }
+.picker-item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.1rem 0.75rem; width: 100%; min-height: 2.6rem; align-items: center; padding: 0.35rem 0.6rem; border: 0; border-radius: var(--radius-md); background: none; color: var(--text-primary); font: inherit; font-size: 0.84rem; text-align: start; cursor: pointer; }
+.picker-item strong { font-weight: 600; overflow-wrap: anywhere; }
+.picker-item span { color: var(--text-muted); font-size: 0.76rem; }
+.picker-item:hover, .picker-item:focus-visible { background: var(--brand-soft); color: var(--brand); }
+.picker-note { padding: 0.5rem 0.6rem; color: var(--text-muted); font-size: 0.8rem; }
+.picked-documents { display: flex; flex-wrap: wrap; gap: 0.35rem; max-height: 9rem; overflow-y: auto; }
+.picked-documents:not(:empty) { margin-bottom: 0.45rem; }
+.picked-documents .pcb-badge > span, .member-limit .pcb-badge { overflow-wrap: anywhere; }
+.picked-documents button { min-width: 2rem; min-height: 2rem; border: 0; background: none; color: inherit; font-size: 1.1rem; cursor: pointer; }
+.member-limit { display: flex; flex-wrap: wrap; gap: 0.3rem; max-width: 24rem; max-height: 8rem; overflow-y: auto; }

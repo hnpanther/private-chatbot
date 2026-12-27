@@ -1,13 +1,17 @@
 package com.hnp.privatechatbot.service;
 
+import com.hnp.privatechatbot.dto.DocumentLimit;
 import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.entity.*;
 import com.hnp.privatechatbot.repository.ChatBotRepository;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Category;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.DocumentItem;
 import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Member;
+import com.hnp.privatechatbot.repository.ChatbotAccessRepository.Person;
 import com.hnp.privatechatbot.repository.DepartmentRepository;
 import com.hnp.privatechatbot.repository.UserRepository;
+import com.hnp.privatechatbot.util.DepartmentHierarchyUtil;
 import com.hnp.privatechatbot.util.TextSearch;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,7 +24,7 @@ import java.util.stream.Collectors;
 
 /**
  * Access to chatbots beyond the owning department: further departments, managers of one chatbot, and single members
- * with an optional limit to some document categories.
+ * with an optional limit to some document categories and single documents.
  *
  * <p>A manager reviews requests, members and documents of the own chatbots. Settings and conversations stay closed.
  */
@@ -30,6 +34,10 @@ import java.util.stream.Collectors;
 public class ChatbotAccessService {
 
     private static final int MAX_CATEGORY_NAME = 100;
+    /** Suggestions of one search in the access dialog. */
+    private static final int SUGGESTIONS = 20;
+    /** A longer list is a category. */
+    private static final int MAX_SINGLE_DOCUMENTS = 200;
 
     private final ChatbotAccessRepository access;
     private final ChatBotRepository chatBots;
@@ -126,24 +134,53 @@ public class ChatbotAccessService {
         return access.categoriesByMember(members.stream().map(Member::id).toList());
     }
 
+    /** Single documents of each limited member, for the list and the dialog. */
+    public Map<Long, List<DocumentItem>> documentsByMember(Collection<Member> members) {
+        return access.documentsByMember(members.stream().map(Member::id).toList());
+    }
+
+    /** Documents of the chatbot for the access dialog. */
+    @Transactional(readOnly = true)
+    public List<DocumentItem> findDocuments(User actor, long chatbotId, String q) {
+        requireReviewer(actor, chatbotId);
+        return access.findDocuments(chatbotId, q, SUGGESTIONS);
+    }
+
+    /**
+     * Accounts for the access dialog. The full administrator searches all of them. A manager finds only persons of the
+     * own departments and of the departments of the chatbot, and still enters anybody else by the exact name or number.
+     */
+    @Transactional(readOnly = true)
+    public List<Person> findPeople(User actor, long chatbotId, String q) {
+        requireReviewer(actor, chatbotId);
+        return access.findPeople(chatbotId, q, actor.hasRole("ROLE_ADMIN") ? null : searchableDepartments(actor, chatbotId), SUGGESTIONS);
+    }
+
+    private Set<Long> searchableDepartments(User manager, long chatbotId) {
+        Set<Long> ids = new LinkedHashSet<>(access.departmentsByChatbot().getOrDefault(chatbotId, List.of()));
+        chatBots.findById(chatbotId).map(ChatBot::getDepartment).ifPresent(owner -> ids.add(owner.getId()));
+        DepartmentHierarchyUtil.expandWithDescendants(manager.getDepartments(), departments.findAll(), true)
+                .forEach(department -> ids.add(department.getId()));
+        return ids;
+    }
+
     /** Gives an existing account access, or changes its limit. */
     @Transactional
-    public void grant(User actor, long chatbotId, User person, boolean allDocuments, Collection<Long> categoryIds) {
+    public void grant(User actor, long chatbotId, User person, DocumentLimit limit) {
         requireReviewer(actor, chatbotId);
-        requireLimit(allDocuments, categoryIds);
-        access.saveMember(chatbotId, person.getId(), allDocuments, categoryIds, actor.getUsername());
-        log.info("Chatbot access granted: chatbotId={}, userId={}, allDocuments={}, categories={}, actor={}",
-                chatbotId, person.getId(), allDocuments, categoryIds, actor.getUsername());
+        requireLimit(chatbotId, limit);
+        access.saveMember(chatbotId, person.getId(), limit, actor.getUsername());
+        log.info("Chatbot access granted: chatbotId={}, userId={}, {}, actor={}", chatbotId, person.getId(), limit, actor.getUsername());
     }
 
     /** Finds the person by username or mobile number. */
     @Transactional
-    public void grantByName(User actor, long chatbotId, String account, boolean allDocuments, Collection<Long> categoryIds) {
+    public void grantByName(User actor, long chatbotId, String account, DocumentLimit limit) {
         requireReviewer(actor, chatbotId);
-        grant(actor, chatbotId, account(account == null ? "" : account.strip()), allDocuments, categoryIds);
+        grant(actor, chatbotId, account(account == null ? "" : account.strip()), limit);
     }
 
-    /** The whole text must match, so a manager cannot search through the accounts of the organization. */
+    /** The whole text must match. {@link #findPeople} offers the names that this actor may see. */
     private User account(String text) {
         return users.findByUsernameIgnoreCase(text).or(() -> byMobile(text))
                 .orElseThrow(() -> new IllegalArgumentException("حسابی با نام کاربری یا شماره همراه «" + text + "» پیدا نشد."));
@@ -159,13 +196,12 @@ public class ChatbotAccessService {
     }
 
     @Transactional
-    public void changeLimit(User actor, long memberId, boolean allDocuments, Collection<Long> categoryIds) {
+    public void changeLimit(User actor, long memberId, DocumentLimit limit) {
         Member member = member(memberId);
         requireReviewer(actor, member.chatbotId());
-        requireLimit(allDocuments, categoryIds);
-        access.saveMember(member.chatbotId(), member.userId(), allDocuments, categoryIds, actor.getUsername());
-        log.info("Chatbot access changed: memberId={}, allDocuments={}, categories={}, actor={}", memberId, allDocuments,
-                categoryIds, actor.getUsername());
+        requireLimit(member.chatbotId(), limit);
+        access.saveMember(member.chatbotId(), member.userId(), limit, actor.getUsername());
+        log.info("Chatbot access changed: memberId={}, {}, actor={}", memberId, limit, actor.getUsername());
     }
 
     /** Ends the own access. Access through a department stays. */
@@ -181,11 +217,17 @@ public class ChatbotAccessService {
         return access.member(id).orElseThrow(() -> new IllegalArgumentException("این دسترسی دیگر وجود ندارد."));
     }
 
-    void requireLimit(boolean allDocuments, Collection<Long> categoryIds) {
-        if (!allDocuments && categoryIds.isEmpty()) {
-            throw new IllegalArgumentException("برای دسترسی محدود، حداقل یک دستهٔ سند را انتخاب کنید.");
+    void requireLimit(long chatbotId, DocumentLimit limit) {
+        if (!limit.allDocuments() && limit.categoryIds().isEmpty() && limit.documentIds().isEmpty()) {
+            throw new IllegalArgumentException("برای دسترسی محدود، حداقل یک دسته یا یک سند را انتخاب کنید.");
         }
-        requireCategories(categoryIds);
+        if (limit.documentIds().size() > MAX_SINGLE_DOCUMENTS) {
+            throw new IllegalArgumentException("حداکثر ۲۰۰ سند را می‌توان جداگانه انتخاب کرد. برای تعداد بیشتر یک دسته بسازید.");
+        }
+        requireCategories(limit.categoryIds());
+        if (!access.areDocumentsOf(chatbotId, limit.documentIds())) {
+            throw new IllegalArgumentException("یکی از سندهای انتخاب‌شده حذف شده یا به این چت‌بات اختصاص ندارد.");
+        }
     }
 
     // ── Categories ────────────────────────────────────────────────────────────

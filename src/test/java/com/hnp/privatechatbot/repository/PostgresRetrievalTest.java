@@ -205,7 +205,7 @@ class PostgresRetrievalTest {
         person.setPassword("x");
         person.setFullName("کاربر محدود");
         people.save(person);
-        links.saveMember(bot.getId(), person.getId(), false, List.of(category), "test");
+        links.saveMember(bot.getId(), person.getId(), new com.hnp.privatechatbot.dto.DocumentLimit(false, List.of(category), null), "test");
         Set<Long> allowed = access.allowedDocuments(person, bot);
         assertThat(allowed).containsExactly(open);
 
@@ -222,6 +222,14 @@ class PostgresRetrievalTest {
         assertThat(vectors.search(bot, "سقف خرید", Set.of(), .6, 20, false, Set.of())).isEmpty();
         // One hit must be the permitted one, although other passages are equally close.
         assertThat(vectors.search(bot, "سقف خرید", Set.of(), .6, 1, false, allowed)).extracting(Document::getText).containsExactly("سقف خرید عمومی هفتاد میلیون");
+
+        // A single document works like a category with one document.
+        links.saveMember(bot.getId(), person.getId(), new com.hnp.privatechatbot.dto.DocumentLimit(false, null, List.of(secret)), "test");
+        assertThat(access.allowedDocuments(person, bot)).containsExactly(secret);
+        assertThat(llm.retrieveRag(bot, List.of(), "سقف خرید چقدر است؟", access.allowedDocuments(person, bot)).contextText())
+                .contains("نود").doesNotContain("هفتاد");
+        assertThat(access.findPeople(people.findByUsername("admin").orElseThrow(), bot.getId(), person.getUsername())).hasSize(1);
+        assertThat(links.findDocuments(bot.getId(), "ims ۳۰۲", 20)).hasSize(1);
 
         db.update("DELETE FROM vector_store WHERE content = 'سقف خرید بدون سند'");
         documents.deleteDocument(open, null, true);

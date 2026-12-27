@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.repository;
 
+import com.hnp.privatechatbot.dto.DocumentLimit;
 import com.hnp.privatechatbot.util.TextSearch;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,7 +11,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 /**
- * Links between chatbots, departments, managers, members, document categories and access requests (Flyway V13).
+ * Links between chatbots, departments, managers, members, document categories and access requests (Flyway V13, V15).
  * They are plain link tables, so saving a chatbot or document from a form can never clear them by accident.
  */
 @Repository
@@ -21,6 +22,12 @@ public class ChatbotAccessRepository {
 
     /** Category that groups documents. A document can have several. */
     public record Category(long id, String name, int documents, int members) {}
+
+    /** Document in the access dialog. */
+    public record DocumentItem(long id, String name) {}
+
+    /** Account in the access dialog. {@code member} tells that saving replaces an existing limit. */
+    public record Person(String username, String fullName, boolean member) {}
 
     /** One person with own access to a chatbot. */
     public record Member(long id, long chatbotId, String chatbot, long userId, String username, String fullName,
@@ -88,20 +95,22 @@ public class ChatbotAccessRepository {
         List<Long> limited = db.queryForList("SELECT id FROM chatbot_members WHERE chatbot_id = ? AND user_id = ? AND NOT all_documents",
                 Long.class, chatbotId, userId);
         return limited.isEmpty() ? null : new HashSet<>(db.queryForList("""
-                SELECT DISTINCT l.document_id FROM document_category_links l
+                SELECT l.document_id FROM document_category_links l
                 JOIN chatbot_member_categories c ON c.category_id = l.category_id WHERE c.member_id = ?
-                """, Long.class, limited.getFirst()));
+                UNION SELECT document_id FROM chatbot_member_documents WHERE member_id = ?
+                """, Long.class, limited.getFirst(), limited.getFirst()));
     }
 
     /** Creates or updates the access of one person, so approving twice cannot create two rows. */
-    public void saveMember(long chatbotId, long userId, boolean allDocuments, Collection<Long> categoryIds, String actor) {
+    public void saveMember(long chatbotId, long userId, DocumentLimit limit, String actor) {
         if (db.update("UPDATE chatbot_members SET all_documents = ?, granted_by = ? WHERE chatbot_id = ? AND user_id = ?",
-                allDocuments, actor, chatbotId, userId) == 0) {
+                limit.allDocuments(), actor, chatbotId, userId) == 0) {
             db.update("INSERT INTO chatbot_members (chatbot_id, user_id, all_documents, granted_by, created_at) VALUES (?,?,?,?,?)",
-                    chatbotId, userId, allDocuments, actor, LocalDateTime.now());
+                    chatbotId, userId, limit.allDocuments(), actor, LocalDateTime.now());
         }
         long id = db.queryForObject("SELECT id FROM chatbot_members WHERE chatbot_id = ? AND user_id = ?", Long.class, chatbotId, userId);
-        replace("chatbot_member_categories", "member_id", "category_id", id, allDocuments ? List.of() : categoryIds);
+        replace("chatbot_member_categories", "member_id", "category_id", id, limit.categoryIds());
+        replace("chatbot_member_documents", "member_id", "document_id", id, limit.documentIds());
     }
 
     public Optional<Member> member(long id) {
@@ -128,6 +137,65 @@ public class ChatbotAccessRepository {
 
     public Map<Long, List<Long>> categoriesByMember(Collection<Long> memberIds) {
         return grouped("SELECT member_id, category_id FROM chatbot_member_categories WHERE member_id IN ", memberIds);
+    }
+
+    /** Single documents of each member that still belong to the chatbot of the member. */
+    public Map<Long, List<DocumentItem>> documentsByMember(Collection<Long> memberIds) {
+        Map<Long, List<DocumentItem>> result = new LinkedHashMap<>();
+        if (memberIds.isEmpty()) return result;
+        db.query("SELECT l.member_id, d.id, d.original_filename FROM chatbot_member_documents l"
+                + " JOIN chatbot_members m ON m.id = l.member_id JOIN knowledge_documents d ON d.id = l.document_id"
+                + " WHERE l.member_id IN (" + marks(memberIds.size()) + ") AND " + IN_CHATBOT.formatted("m.chatbot_id")
+                + " ORDER BY 1, 3, 2", rs -> {
+            result.computeIfAbsent(rs.getLong(1), key -> new ArrayList<>()).add(new DocumentItem(rs.getLong(2), rs.getString(3)));
+        }, memberIds.toArray());
+        return result;
+    }
+
+    /** A document open to every chatbot, or assigned to the given one. */
+    private static final String IN_CHATBOT = """
+            (d.global_scope OR EXISTS (SELECT 1 FROM knowledge_document_chatbots a WHERE a.document_id = d.id AND a.chatbot_id = %s))""";
+
+    /** Documents of a chatbot whose file name contains every word. */
+    public List<DocumentItem> findDocuments(long chatbotId, String search, int limit) {
+        List<Object> values = new ArrayList<>(List.of(chatbotId));
+        String where = containing(TextSearch.sql("d.original_filename"), search, values);
+        values.add(limit);
+        return db.query("SELECT d.id, d.original_filename FROM knowledge_documents d WHERE " + IN_CHATBOT.formatted("?") + where
+                + " ORDER BY d.original_filename, d.id LIMIT ?", (rs, i) -> new DocumentItem(rs.getLong(1), rs.getString(2)), values.toArray());
+    }
+
+    /** True when every id is a document of this chatbot. */
+    public boolean areDocumentsOf(long chatbotId, Collection<Long> documentIds) {
+        Set<Long> wanted = new LinkedHashSet<>(documentIds);
+        if (wanted.isEmpty()) return true;
+        List<Object> values = new ArrayList<>(List.of(chatbotId));
+        values.addAll(wanted);
+        return db.queryForObject("SELECT count(*) FROM knowledge_documents d WHERE " + IN_CHATBOT.formatted("?")
+                + " AND d.id IN (" + marks(wanted.size()) + ")", Long.class, values.toArray()) == wanted.size();
+    }
+
+    /**
+     * Enabled accounts whose name contains every word.
+     *
+     * @param departmentIds only accounts of these departments, or null for every account. A mobile number is searched
+     *                      only without this restriction
+     */
+    public List<Person> findPeople(long chatbotId, String search, Collection<Long> departmentIds, int limit) {
+        if (departmentIds != null && departmentIds.isEmpty()) return List.of();
+        List<Object> values = new ArrayList<>(List.of(chatbotId));
+        String where = "";
+        if (departmentIds != null) {
+            where = " AND EXISTS (SELECT 1 FROM user_departments ud WHERE ud.user_id = u.id AND ud.department_id IN ("
+                    + marks(departmentIds.size()) + "))";
+            values.addAll(departmentIds);
+        }
+        where += containing(TextSearch.sql("concat(u.full_name, ' ', u.username"
+                + (departmentIds == null ? ", ' ', coalesce(u.mobile, '')" : "") + ")"), search, values);
+        values.add(limit);
+        return db.query("SELECT u.username, u.full_name, EXISTS (SELECT 1 FROM chatbot_members m WHERE m.user_id = u.id AND m.chatbot_id = ?)"
+                + " FROM users u WHERE u.enabled" + where + " ORDER BY u.full_name, u.username LIMIT ?",
+                (rs, i) -> new Person(rs.getString(1), rs.getString(2), rs.getBoolean(3)), values.toArray());
     }
 
     // ── Categories ────────────────────────────────────────────────────────────
@@ -237,11 +305,17 @@ public class ChatbotAccessRepository {
             sql += " AND r.status = ?";
             values.add(status);
         }
+        return sql + containing(text, search, values);
+    }
+
+    /** One condition for each word of the search text. */
+    private static String containing(String text, String search, List<Object> values) {
+        StringBuilder sql = new StringBuilder();
         for (String pattern : TextSearch.patterns(search)) {
-            sql += " AND " + text + " LIKE ? ESCAPE '\\'";
+            sql.append(" AND ").append(text).append(" LIKE ? ESCAPE '\\'");
             values.add(pattern);
         }
-        return sql;
+        return sql.toString();
     }
 
     private Set<Long> ids(String sql, Collection<Long> values) {
