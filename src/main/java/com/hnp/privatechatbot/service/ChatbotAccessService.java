@@ -49,6 +49,10 @@ public class ChatbotAccessService {
     private final DepartmentRepository departments;
     private final RoleRepository roleRepository;
 
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatbotDelegationService delegationService;
+
     /** Chatbot-scoped categories and documents returned to the access picker UI. */
     public record ScopeOptions(List<ScopedCategory> categories, List<DocumentItem> documents) {}
 
@@ -99,7 +103,7 @@ public class ChatbotAccessService {
                 .sorted(Comparator.comparing(ChatBot::getName)).toList();
     }
 
-    /** True when {@code user} is a department manager whose hierarchy owns or shares {@code bot}. */
+    /** True when {@code user} is a department manager whose hierarchy owns {@code bot}. */
     @Transactional(readOnly = true)
     public boolean isDepartmentManagerOf(User user, ChatBot bot) {
         if (user == null || bot == null || bot.getId() == null) return false;
@@ -110,7 +114,104 @@ public class ChatbotAccessService {
         if (!deptMgrRole || user.getDepartments() == null || user.getDepartments().isEmpty()) {
             return false;
         }
+        if (bot.getDepartment() != null && bot.getDepartment().getId() != null) {
+            Long ownerDeptId = bot.getDepartment().getId();
+            if (user.getDepartments().stream().anyMatch(d -> d != null && ownerDeptId.equals(d.getId()))) {
+                return true;
+            }
+        }
         return departmentManagedChatbotIds(user).contains(bot.getId());
+    }
+
+    /**
+     * Returns true when {@code role} is {@code ROLE_DEPT_ADMIN} or a custom department-manager group
+     * (carries {@code DEPT_MANAGE_*} capabilities without global {@code ROLE_ADMIN} / {@code ADMIN_ALL_DEPARTMENTS}).
+     */
+    public static boolean isDepartmentManagerRole(Role role) {
+        if (role == null) return false;
+        if ("ROLE_ADMIN".equals(role.getName())) return false;
+        Set<Permission> perms = role.getEffectivePermissions();
+        if (perms.contains(Permission.ADMIN_ALL_DEPARTMENTS)) return false;
+        if ("ROLE_DEPT_ADMIN".equals(role.getName())) return true;
+        return perms.contains(Permission.DEPT_MANAGE_CHATBOTS)
+                || perms.contains(Permission.DEPT_MANAGE_DOCUMENTS)
+                || perms.contains(Permission.DEPT_MANAGE_ACCESS)
+                || perms.contains(Permission.DEPT_MANAGE_TICKETS);
+    }
+
+    /**
+     * Returns true when {@code user} acts in a managerial/admin capacity for {@code bot}:
+     * full system admin, department manager of {@code bot}'s owning department hierarchy,
+     * explicit {@code chatbot_managers}, or a per-chatbot {@code ChatbotRoleGrant}.
+     * Returns {@code false} when a department manager of unit A uses unit B's chatbot as a regular user.
+     */
+    @Transactional(readOnly = true)
+    public boolean isManagerOf(User user, ChatBot bot) {
+        if (user == null || bot == null) return false;
+        if (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
+            return true;
+        }
+        if (isDepartmentManagerOf(user, bot)) {
+            return true;
+        }
+        if (user.getId() != null && bot.getId() != null) {
+            if (access.managedChatbots(user.getId()).contains(bot.getId())) {
+                return true;
+            }
+            if (delegationService != null && delegationService.allDelegatedChatbots(user).stream()
+                    .anyMatch(b -> bot.getId().equals(b.getId()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Resolves effective {@link Permission}s for {@code user} in the context of a specific {@code bot}.
+     *
+     * <p>When a department manager of one department chats with a chatbot they do NOT manage
+     * (for instance, accessing another department's chatbot as a regular user), their department-manager
+     * role contributes only {@link FixedRole#ROLE_USER} chat permissions on that chatbot so elevated
+     * manager capabilities (RAG citations, deep reasoning toggle, private attachments, advanced tools)
+     * never leak outside their managed chatbots. Any separate non-department-manager custom group keeps its rights.
+     */
+    @Transactional(readOnly = true)
+    public Set<Permission> effectivePermissionsForChatBot(User user, ChatBot bot) {
+        if (user == null) return EnumSet.noneOf(Permission.class);
+        if (bot == null || isManagerOf(user, bot)) {
+            Set<Permission> all = EnumSet.noneOf(Permission.class);
+            if (user.getRoles() != null) {
+                for (Role role : user.getRoles()) {
+                    if (role != null) all.addAll(role.getEffectivePermissions());
+                }
+            }
+            return all;
+        }
+        Set<Permission> scoped = EnumSet.noneOf(Permission.class);
+        Set<Permission> regularBaseline = FixedRole.ROLE_USER.getPermissions();
+        if (user.getRoles() != null) {
+            for (Role role : user.getRoles()) {
+                if (role == null) continue;
+                Set<Permission> rolePerms = role.getEffectivePermissions();
+                if (isDepartmentManagerRole(role)) {
+                    for (Permission p : rolePerms) {
+                        if (regularBaseline.contains(p)) {
+                            scoped.add(p);
+                        }
+                    }
+                } else {
+                    scoped.addAll(rolePerms);
+                }
+            }
+        }
+        return scoped;
+    }
+
+    /** Chatbot-scoped permission check: department-manager chat rights apply only on chatbots the user manages. */
+    @Transactional(readOnly = true)
+    public boolean hasPermissionForChatBot(User user, ChatBot bot, Permission permission) {
+        if (user == null || permission == null) return false;
+        return effectivePermissionsForChatBot(user, bot).contains(permission);
     }
 
     private Set<Long> departmentManagedChatbotIds(User user) {

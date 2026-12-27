@@ -29,18 +29,62 @@
             </div>
         </div>
 
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <!-- ROLE_ADMIN-only tab switch between active conversations and user-deleted archived conversations -->
+        <div th:if="${canViewArchive}" class="access-tabs" role="tablist" aria-label="بخش مکالمات">
+            <a th:href="@{/admin/chats(view='active')}" class="access-tab"
+               th:classappend="${view != 'archived'} ? ' active' : ''">
+                <i class="bi bi-chat-dots"></i>
+                <span>مکالمات فعال</span>
+            </a>
+            <a th:href="@{/admin/chats(view='archived')}" class="access-tab"
+               th:classappend="${view == 'archived'} ? ' active' : ''">
+                <i class="bi bi-archive"></i>
+                <span>آرشیو حذف‌شده‌ها</span>
+                <span class="pcb-badge pcb-badge-muted" th:text="${archivedCount}">0</span>
+            </a>
+        </div>
+
+        <div th:if="${canViewArchive and view == 'archived'}" class="pcb-alert pcb-alert-info" style="margin-bottom:0.9rem;">
+            <div class="pcb-alert-content">
+                <i class="bi bi-shield-lock"></i>
+                <span>
+                    این بخش فقط برای <strong>مدیر سیستم</strong> قابل مشاهده است. سیاست فعلی نگهداری آرشیو:
+                    <strong th:if="${chatArchiveRetentionDays == 0}">حذف فوری (بدون آرشیو)</strong>
+                    <strong th:if="${chatArchiveRetentionDays == -1}">نگهداری دائمی (بدون پاک‌سازی خودکار)</strong>
+                    <strong th:if="${chatArchiveRetentionDays > 0}" th:text="'حداکثر ' + ${chatArchiveRetentionDays} + ' روز (پاک‌سازی شبانه)'"></strong>
+                    &mdash;
+                    <a th:href="@{/admin/settings#chat-archive-settings}" style="color:inherit;text-decoration:underline;">تغییر در تنظیمات</a>
+                </span>
+            </div>
+        </div>
+
         <!-- Inspected Session Transcript Card -->
         <div th:if="${inspectedSession != null}" class="pcb-card" style="margin-bottom:1.25rem;padding:1.2rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-subtle);padding-bottom:0.75rem;margin-bottom:1rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border-subtle);padding-bottom:0.75rem;margin-bottom:1rem;gap:0.75rem;flex-wrap:wrap;">
                 <div>
-                    <strong th:text="${inspectedSession.title}"></strong>
-                    <div style="font-size:0.78rem;color:var(--text-muted);">
+                    <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                        <strong th:text="${inspectedSession.title}"></strong>
+                        <span th:if="${inspectedSession.archived}" class="pcb-badge pcb-badge-danger">آرشیو حذف‌شده</span>
+                    </div>
+                    <div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.2rem;">
                         کاربر: <span class="mono" th:text="${inspectedSession.user.username}"></span> •
                         چت‌بات: <span th:text="${inspectedSession.chatBot.name}"></span> •
                         واحد: <span th:text="${inspectedSession.chatBot.department.fullHierarchyName}"></span>
+                        <span th:if="${inspectedSession.archived}">
+                            • زمان حذف: <span th:text="${@shamsi.format(inspectedSession.archivedAt)}"></span>
+                        </span>
                     </div>
                 </div>
-                <a th:href="@{/admin/chats(q=${sessions.query}, botId=${botId}, page=${sessions.page})}" class="pcb-btn pcb-btn-sm">بستن پیش‌نمایش</a>
+                <a th:href="@{/admin/chats(view=${view}, q=${sessions.query}, botId=${botId}, page=${sessions.page})}" class="pcb-btn pcb-btn-sm">بستن پیش‌نمایش</a>
             </div>
             <div style="max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:0.75rem;">
                 <div th:each="m : ${inspectedMessages}"
@@ -72,6 +116,7 @@
         <div class="pcb-card">
             <div class="pcb-card-header">
                 <form method="get" id="listFilter" th:action="@{/admin/chats}" class="list-filter">
+                    <input type="hidden" name="view" th:value="${view}">
                     <th:block th:replace="~{fragments/pager :: search(${sessions}, 'عنوان مکالمه، کاربر، چت‌بات یا واحد...')}"></th:block>
                     <select name="botId" class="pcb-select" aria-label="چت‌بات" data-change="submitListFilter">
                         <option value="">همهٔ چت‌بات‌ها</option>
@@ -88,7 +133,7 @@
                             <th>عنوان مکالمه</th>
                             <th>کاربر</th>
                             <th>چت‌بات / واحد</th>
-                            <th>آخرین فعالیت</th>
+                            <th th:text="${view == 'archived' ? 'زمان حذف (آرشیو)' : 'آخرین فعالیت'}">آخرین فعالیت</th>
                             <th>عملیات</th>
                         </tr>
                     </thead>
@@ -100,17 +145,41 @@
                                 <span class="pcb-badge pcb-badge-brand" th:text="${s.chatBot.name}"></span>
                                 <span class="pcb-badge pcb-badge-success" th:text="${s.chatBot.department.fullHierarchyName}"></span>
                             </td>
-                            <td style="font-size:0.78rem;color:var(--text-muted);" th:text="${@shamsi.format(s.updatedAt)}"></td>
+                            <td style="font-size:0.78rem;color:var(--text-muted);">
+                                <span th:if="${view != 'archived'}" th:text="${@shamsi.format(s.updatedAt)}"></span>
+                                <th:block th:if="${view == 'archived'}">
+                                    <div th:text="${@shamsi.format(s.archivedAt)}"></div>
+                                    <div th:if="${s.archivedBy != null}" style="font-size:0.72rem;" th:text="'توسط ' + ${s.archivedBy}"></div>
+                                </th:block>
+                            </td>
                             <td>
-                                <a th:href="@{/admin/chats(sessionId=${s.id}, q=${sessions.query}, botId=${botId}, page=${sessions.page})}" class="pcb-btn pcb-btn-sm">
-                                    <i class="bi bi-eye"></i>
-                                    <span>مشاهده پیام‌ها</span>
-                                </a>
+                                <div class="action-group">
+                                    <a th:href="@{/admin/chats(view=${view}, sessionId=${s.id}, q=${sessions.query}, botId=${botId}, page=${sessions.page})}" class="pcb-btn pcb-btn-sm">
+                                        <i class="bi bi-eye"></i>
+                                        <span>مشاهده پیام‌ها</span>
+                                    </a>
+                                    <form th:if="${canViewArchive and view == 'archived'}"
+                                          th:action="@{/admin/chats/{id}/purge(id=${s.id})}" method="post"
+                                          style="display:inline;"
+                                          data-confirm-submit="این مکالمه آرشیوشده به همراه تمام پیام‌ها و پیوست‌های آن برای همیشه پاک شود؟ این عملیات قابل بازگشت نیست.">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <input type="hidden" name="q" th:value="${sessions.query}">
+                                        <input type="hidden" name="botId" th:if="${botId != null}" th:value="${botId}">
+                                        <input type="hidden" name="page" th:value="${sessions.page}">
+                                        <button type="submit" class="pcb-btn pcb-btn-sm pcb-btn-danger">
+                                            <i class="bi bi-trash3"></i>
+                                            <span>حذف دائمی</span>
+                                        </button>
+                                    </form>
+                                </div>
                             </td>
                         </tr>
                         <tr th:if="${sessions.rows.isEmpty()}" data-empty-row>
                             <td colspan="5" style="text-align:center;padding:3rem 1rem;color:var(--text-muted);">
-                                <span th:text="${sessions.query.isEmpty() and botId == null ? 'هنوز مکالمه‌ای در سامانه ثبت نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
+                                <span th:if="${view == 'archived'}"
+                                      th:text="${sessions.query.isEmpty() and botId == null ? 'هیچ مکالمه حذف‌شده‌ای در آرشیو وجود ندارد' : 'موردی با این جستجو در آرشیو پیدا نشد'}"></span>
+                                <span th:if="${view != 'archived'}"
+                                      th:text="${sessions.query.isEmpty() and botId == null ? 'هنوز مکالمه‌ای در سامانه ثبت نشده است' : 'موردی با این جستجو پیدا نشد'}"></span>
                             </td>
                         </tr>
                     </tbody>

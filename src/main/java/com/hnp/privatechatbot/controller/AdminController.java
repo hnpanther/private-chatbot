@@ -311,15 +311,11 @@ public class AdminController {
             if (deptBotAdmin) {
                 Set<Department> allowedDepts = resolveActorDepartments(authentication);
                 for (Department d : allowedDepts) deptMap.put(d.getId(), d);
+                // Only chatbots owned by the manager's department tree are manageable;
+                // further-department links (chatbot_departments) grant chat use only, never management.
                 for (ChatBot b : adminService.getChatBotsForDepartments(allowedDepts)) {
                     botMap.put(b.getId(), b);
                     fullDeptBotIds.add(b.getId());
-                }
-                if (accessService != null) {
-                    for (ChatBot b : accessService.chatBotsOfFurtherDepartments(allowedDepts)) {
-                        botMap.putIfAbsent(b.getId(), b);
-                        fullDeptBotIds.add(b.getId());
-                    }
                 }
             }
             if (chatbotDelegationService != null && authentication != null && authentication.getName() != null) {
@@ -531,10 +527,9 @@ public class AdminController {
         Set<Long> allowedIds = allowedDepts.stream().map(Department::getId).collect(Collectors.toSet());
         ChatBot existing = adminService.getChatBotById(chatbotId)
                 .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
+        // Further-department links (chatbot_departments) grant chat use only, never management.
         boolean ownsPrimary = existing.getDepartment() != null && allowedIds.contains(existing.getDepartment().getId());
-        boolean ownsFurther = accessService != null
-                && accessService.departmentsByChatbot().getOrDefault(chatbotId, List.of()).stream().anyMatch(allowedIds::contains);
-        if (!ownsPrimary && !ownsFurther) {
+        if (!ownsPrimary) {
             throw new AccessDeniedException("شما مجوز مدیریت چت‌بات خارج از واحد سازمانی خود را ندارید");
         }
     }

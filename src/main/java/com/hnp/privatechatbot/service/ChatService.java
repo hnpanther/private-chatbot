@@ -54,6 +54,12 @@ public class ChatService {
     private SpreadsheetAnalysisService spreadsheetAnalysisService;
     private ReportAnswerService reportAnswerService;
     private WholeDocumentReader wholeDocumentReader;
+    private AppSettingService appSettingService;
+
+    @Autowired(required = false)
+    public void setAppSettingService(AppSettingService appSettingService) {
+        this.appSettingService = appSettingService;
+    }
 
     @Autowired(required = false)
     public void setChatAttachmentService(ChatAttachmentService chatAttachmentService) {
@@ -299,7 +305,7 @@ public class ChatService {
         });
         ChatBot chatBot = turn.chatBot();
         List<ChatMessage> history = turn.history();
-        Boolean allowedThinkingOverride = canToggleThinking(user) ? thinkingOverride : null;
+        Boolean allowedThinkingOverride = canToggleThinking(user, chatBot) ? thinkingOverride : null;
 
         long llmStart = System.currentTimeMillis();
         OpenedEvidence opened = openEvidence(user, chatBot, sessionId, history, userMessage,
@@ -343,7 +349,7 @@ public class ChatService {
                 session.setTitle(truncate(userMessage, 60));
             }
             persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, prompt, rag));
-            List<RagCitationDto> visible = visibleCitations(user, citations);
+            List<RagCitationDto> visible = visibleCitations(user, chatBot, citations);
             return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
         });
     }
@@ -388,8 +394,8 @@ public class ChatService {
                                              Long sessionId,
                                              String userMessage,
                                              boolean regenerateLast) {
-        if (regenerateLast) requireAdvancedTools(user);
         ChatBot chatBot = authorizedBot(user, chatbotId);
+        if (regenerateLast) requireAdvancedTools(user, chatBot);
         ChatSession session = sessionId == null
                 ? newSession(user, chatBot, userMessage)
                 : ownedSession(user, sessionId, chatbotId);
@@ -501,8 +507,8 @@ public class ChatService {
         if (newTitle == null || newTitle.isBlank()) {
             throw new IllegalArgumentException("Session title cannot be empty");
         }
-        requireAdvancedTools(user);
         ChatSession session = getSession(sessionId, user);
+        requireAdvancedTools(user, session.getChatBot());
         session.setTitle(truncate(newTitle.trim(), 120));
         session.setUpdatedAt(LocalDateTime.now());
         return sessionRepository.save(session);
@@ -511,8 +517,8 @@ public class ChatService {
     /** Toggles the pinned status of an existing conversation owned by the user. */
     @Transactional
     public ChatSession togglePinSession(Long sessionId, User user) {
-        requireAdvancedTools(user);
         ChatSession session = getSession(sessionId, user);
+        requireAdvancedTools(user, session.getChatBot());
         session.setPinned(!session.isPinned());
         return sessionRepository.save(session);
     }
@@ -575,7 +581,8 @@ public class ChatService {
         String blocks = RichReply.displayBlocks(message.getSession().getChatBot(), message);
         java.util.Map<Integer, byte[]> allowedImages =
                 (visualImages != null && !visualImages.isEmpty()
-                        && user.hasPermission(com.hnp.privatechatbot.entity.Permission.CHAT_DOWNLOAD_VISUAL))
+                        && hasPermissionForChatBot(user, message.getSession().getChatBot(),
+                                com.hnp.privatechatbot.entity.Permission.CHAT_DOWNLOAD_VISUAL))
                         ? visualImages
                         : java.util.Collections.emptyMap();
         return replyExportService.render(message.getId(), format, blockIndex, visible, blocks, allowedImages);
@@ -584,8 +591,8 @@ public class ChatService {
     /** Exports an entire conversation session into a clean, RTL-friendly Markdown transcript. */
     @Transactional(readOnly = true)
     public String exportSessionMarkdown(Long sessionId, User user, ShamsiDateUtil shamsi) {
-        requireAdvancedTools(user);
         ChatSession session = getSession(sessionId, user);
+        requireAdvancedTools(user, session.getChatBot());
         List<ChatMessage> messages = messageRepository.findBySessionOrderByCreatedAtAsc(session);
 
         StringBuilder md = new StringBuilder();
@@ -607,7 +614,7 @@ public class ChatService {
             md.append(roleHeader).append(time).append("\n\n");
             md.append(msg.getDisplayContent() != null ? msg.getDisplayContent() : "").append("\n\n");
 
-            List<RagCitationDto> citations = presentCitations(user, msg.getRagSources());
+            List<RagCitationDto> citations = presentCitations(user, session.getChatBot(), msg.getRagSources());
             if (!citations.isEmpty()) {
                 md.append("> **منابع بازیابی‌شده (RAG):** ");
                 for (int i = 0; i < citations.size(); i++) {
@@ -626,16 +633,66 @@ public class ChatService {
         return md.toString();
     }
 
+    /**
+     * Deletes a user's conversation according to the configured archive retention policy:
+     * <ul>
+     *   <li>{@code 0}: hard-deletes the session, its messages, and its private attachments immediately.</li>
+     *   <li>{@code -1} or {@code >= 1}: soft-deletes the session into the {@code ROLE_ADMIN}-only archive
+     *       so it disappears from the user's workspace while remaining auditable until purged.</li>
+     * </ul>
+     */
     @Transactional
     public void deleteSession(Long sessionId, User user) {
         log.info("Deleting session id={} for user={}", sessionId, user.getUsername());
         ChatSession session = sessionRepository.findByIdAndUser(sessionId, user)
                 .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
+        int retentionDays = appSettingService != null ? appSettingService.getChatArchiveRetentionDays() : 0;
+        if (retentionDays == 0) {
+            if (chatAttachmentService != null) {
+                chatAttachmentService.deleteForSession(session);
+            }
+            messageRepository.deleteBySession(session);
+            if (session.getMessages() != null) {
+                session.getMessages().clear();
+            }
+            sessionRepository.delete(session);
+            log.info("Session permanently deleted immediately (archive retention=0): id={}, user={}",
+                    sessionId, user.getUsername());
+            return;
+        }
+        session.setArchivedAt(LocalDateTime.now());
+        session.setArchivedBy(user.getUsername());
+        session.setPinned(false);
+        sessionRepository.save(session);
+        log.info("Session archived (soft-deleted): id={}, user={}, retentionDays={}",
+                sessionId, user.getUsername(), retentionDays);
+    }
+
+    /**
+     * Permanently deletes a single already-archived conversation together with its messages and private attachments.
+     * Used by the nightly retention job and by {@code ROLE_ADMIN} manual archive cleanup.
+     *
+     * @return {@code true} if the archived session existed and was deleted, {@code false} if already gone
+     */
+    @Transactional
+    public boolean permanentlyDeleteArchivedSession(Long sessionId, String actor) {
+        ChatSession session = sessionRepository.findById(sessionId).orElse(null);
+        if (session == null) {
+            return false;
+        }
+        if (!session.isArchived()) {
+            throw new IllegalStateException("تنها مکالمات موجود در آرشیو حذف‌شده‌ها قابل پاک‌سازی دائمی هستند");
+        }
         if (chatAttachmentService != null) {
             chatAttachmentService.deleteForSession(session);
         }
+        messageRepository.deleteBySession(session);
+        if (session.getMessages() != null) {
+            session.getMessages().clear();
+        }
         sessionRepository.delete(session);
-        log.info("Session deleted: id={}", sessionId);
+        log.info("Archived session permanently purged: id={}, actor={}", sessionId, actor);
+        return true;
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -680,10 +737,19 @@ public class ChatService {
                 user.getDepartments(), departmentRepository.findAll(), true);
     }
 
+    /** Chatbot-aware permission evaluation: department-manager chat rights apply only on managed chatbots. */
+    public boolean hasPermissionForChatBot(User user, ChatBot bot, Permission permission) {
+        if (user == null || permission == null) return false;
+        if (chatbotAccessService != null && bot != null) {
+            return chatbotAccessService.hasPermissionForChatBot(user, bot, permission);
+        }
+        return user.hasPermission(permission);
+    }
+
     /** Export, rename, pin and regenerate are offered only with this permission, so the server asks for it as well. */
-    private static void requireAdvancedTools(User user) {
-        if (!user.hasPermission(Permission.CHAT_ADVANCED_TOOLS)) {
-            throw new SecurityException("گروه شما اجازهٔ استفاده از این ابزار را ندارد.");
+    private void requireAdvancedTools(User user, ChatBot bot) {
+        if (!hasPermissionForChatBot(user, bot, Permission.CHAT_ADVANCED_TOOLS)) {
+            throw new SecurityException("گروه شما اجازهٔ استفاده از این ابزار را در این چت‌بات ندارد.");
         }
     }
 
@@ -777,11 +843,11 @@ public class ChatService {
                 ? LlmService.RagRetrievalResult.withFiles(allowed == null ? llmService.retrieveRag(chatBot, history, question)
                         : llmService.retrieveRag(chatBot, history, question, allowed), inline)
                 : LlmService.RagRetrievalResult.empty();
+        boolean canViewSources = hasPermissionForChatBot(user, chatBot, Permission.CHAT_VIEW_CITATIONS);
         if (org && !filesPresent && wholeDocumentReader != null) {
-            rag = wholeDocumentReader.read(chatBot, history, question, rag,
-                    !user.hasPermission(Permission.CHAT_VIEW_CITATIONS), progress);
+            rag = wholeDocumentReader.read(chatBot, history, question, rag, !canViewSources, progress);
         }
-        if (rag != null && !user.hasPermission(Permission.CHAT_VIEW_CITATIONS)) {
+        if (rag != null && !canViewSources) {
             rag = rag.withoutSources();
         }
         AttachmentTooLargeException tooBig = oversized
@@ -881,11 +947,16 @@ public class ChatService {
 
     /** Saved citations, with private previews removed once their file is gone. */
     public List<RagCitationDto> presentCitations(User user, String storedJson) {
+        return presentCitations(user, null, storedJson);
+    }
+
+    /** Chatbot-scoped saved citations, respecting department-manager vs regular-user role boundaries per bot. */
+    public List<RagCitationDto> presentCitations(User user, ChatBot bot, String storedJson) {
         List<RagCitationDto> stored = RagCitationDto.fromJson(storedJson);
         if (chatAttachmentService != null) {
             stored = chatAttachmentService.availableCitations(user, stored, false);
         }
-        return visibleCitations(user, stored);
+        return visibleCitations(user, bot, stored);
     }
 
     /** Enforce current privileges for every transport, including previously saved answers. */
@@ -897,8 +968,19 @@ public class ChatService {
                 .toList();
     }
 
-    private boolean canToggleThinking(User user) {
-        return user != null && (user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_THINKING_TOGGLE));
+    /** Chatbot-scoped citation filter: hides RAG sources when a department manager uses another department's bot as a regular user. */
+    public List<RagCitationDto> visibleCitations(User user, ChatBot bot, List<RagCitationDto> citations) {
+        if (user == null || citations == null || citations.isEmpty()) return List.of();
+        if (user.hasRole("ROLE_ADMIN")) return citations;
+        if (!hasPermissionForChatBot(user, bot, Permission.CHAT_VIEW_CITATIONS)) return List.of();
+        return citations.stream().map(c -> new RagCitationDto(c.source(), c.location(), c.snippet(), c.documentId()))
+                .toList();
+    }
+
+    /** Chatbot-scoped deep-reasoning toggle check (also used by {@code ChatApiController} SSE streaming). */
+    public boolean canToggleThinking(User user, ChatBot bot) {
+        return user != null && (user.hasRole("ROLE_ADMIN")
+                || hasPermissionForChatBot(user, bot, Permission.CHAT_THINKING_TOGGLE));
     }
 
     /** File text goes to the model. The saved bubble stays the user's question. */

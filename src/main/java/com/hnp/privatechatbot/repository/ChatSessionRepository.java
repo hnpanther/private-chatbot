@@ -13,25 +13,41 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 /** Data access for {@link ChatSession} entities. */
 public interface ChatSessionRepository extends JpaRepository<ChatSession, Long>, JpaSpecificationExecutor<ChatSession> {
 
-    /** Sessions for a user within a specific chatbot, newest first (legacy ordering). */
-    List<ChatSession> findByUserAndChatBotOrderByUpdatedAtDesc(User user, ChatBot chatBot);
+    /** Active (non-archived) sessions for a user within a specific chatbot, newest first (legacy ordering). */
+    @Query("SELECT s FROM ChatSession s WHERE s.user = :user AND s.chatBot = :chatBot AND s.archivedAt IS NULL ORDER BY s.updatedAt DESC")
+    List<ChatSession> findByUserAndChatBotOrderByUpdatedAtDesc(@Param("user") User user, @Param("chatBot") ChatBot chatBot);
 
-    /** Sessions for a user within a specific chatbot, pinned conversations first then newest activity. */
-    List<ChatSession> findByUserAndChatBotOrderByPinnedDescUpdatedAtDesc(User user, ChatBot chatBot);
+    /** Active (non-archived) sessions for a user within a specific chatbot, pinned first then newest activity. */
+    @Query("SELECT s FROM ChatSession s WHERE s.user = :user AND s.chatBot = :chatBot AND s.archivedAt IS NULL ORDER BY s.pinned DESC, s.updatedAt DESC")
+    List<ChatSession> findByUserAndChatBotOrderByPinnedDescUpdatedAtDesc(@Param("user") User user, @Param("chatBot") ChatBot chatBot);
 
-    /** All sessions for a user across all chatbots. */
-    List<ChatSession> findByUserOrderByUpdatedAtDesc(User user);
+    /** All active (non-archived) sessions for a user across all chatbots. */
+    @Query("SELECT s FROM ChatSession s WHERE s.user = :user AND s.archivedAt IS NULL ORDER BY s.updatedAt DESC")
+    List<ChatSession> findByUserOrderByUpdatedAtDesc(@Param("user") User user);
 
-    /** Ownership-checked lookup — prevents one user reading another's session. */
-    Optional<ChatSession> findByIdAndUser(Long id, User user);
+    /** Ownership-checked lookup of an active (non-archived) session — prevents reading archived or others' sessions. */
+    @Query("SELECT s FROM ChatSession s WHERE s.id = :id AND s.user = :user AND s.archivedAt IS NULL")
+    Optional<ChatSession> findByIdAndUser(@Param("id") Long id, @Param("user") User user);
 
     List<ChatSession> findByChatBot(ChatBot chatBot);
+
+    /** Counts user-deleted sessions currently residing in the ROLE_ADMIN archive. */
+    long countByArchivedAtIsNotNull();
+
+    /** IDs of all archived sessions, oldest deleted first (used when retention is switched to 0). */
+    @Query("SELECT s.id FROM ChatSession s WHERE s.archivedAt IS NOT NULL ORDER BY s.archivedAt ASC")
+    List<Long> findAllArchivedIds();
+
+    /** IDs of archived sessions deleted at or before {@code cutoff}, oldest deleted first. */
+    @Query("SELECT s.id FROM ChatSession s WHERE s.archivedAt IS NOT NULL AND s.archivedAt <= :cutoff ORDER BY s.archivedAt ASC")
+    List<Long> findArchivedIdsBefore(@Param("cutoff") LocalDateTime cutoff);
 
     /**
      * User, chatbot and department are loaded here because the audit view renders after the transaction
@@ -42,22 +58,39 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, Long>,
     Page<ChatSession> findAll(Specification<ChatSession> filter, Pageable pageable);
 
     /**
-     * One page of the audit list, newest activity first. The text is searched in the title, user, chatbot
-     * and department.
+     * One page of the active (non-archived) audit list, newest activity first. The text is searched
+     * in the title, user, chatbot and department.
      *
      * @param chatbotIds chatbots the auditor may read, or null for a global auditor
      * @param botId      only this chatbot, or null for all permitted chatbots
      */
     default Page<ChatSession> searchForAudit(String q, java.util.Collection<Long> chatbotIds, Long botId,
                                              Pageable pageable) {
+        return searchForAudit(q, chatbotIds, botId, false, pageable);
+    }
+
+    /**
+     * One page of the audit list, filtered strictly to either active sessions ({@code archivedOnly=false})
+     * or user-deleted archived sessions ({@code archivedOnly=true}, restricted to {@code ROLE_ADMIN} by callers).
+     */
+    default Page<ChatSession> searchForAudit(String q, java.util.Collection<Long> chatbotIds, Long botId,
+                                             boolean archivedOnly, Pageable pageable) {
         return findAll((session, query, cb) -> {
             if (query.getResultType() != Long.class) {
-                query.orderBy(cb.desc(session.get("updatedAt")), cb.desc(session.get("id")));
+                if (archivedOnly) {
+                    query.orderBy(cb.desc(session.get("archivedAt")), cb.desc(session.get("id")));
+                } else {
+                    query.orderBy(cb.desc(session.get("updatedAt")), cb.desc(session.get("id")));
+                }
             }
             var user = session.join("user");
             var bot = session.join("chatBot");
             var filter = TextSearch.matches(cb, q, List.of(session.get("title"), user.get("username"),
                     user.get("fullName"), bot.get("name"), bot.join("department").get("name")));
+            var archivePredicate = archivedOnly
+                    ? cb.isNotNull(session.get("archivedAt"))
+                    : cb.isNull(session.get("archivedAt"));
+            filter = cb.and(filter, archivePredicate);
             if (chatbotIds != null) {
                 filter = cb.and(filter, bot.get("id").in(chatbotIds));
             }
@@ -83,6 +116,7 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, Long>,
             SELECT DISTINCT s FROM ChatSession s
             LEFT JOIN s.messages m
             WHERE s.user = :user
+              AND s.archivedAt IS NULL
               AND (:chatBot IS NULL OR s.chatBot = :chatBot)
               AND (LOWER(s.title) LIKE LOWER(CONCAT('%', :query, '%'))
                    OR LOWER(m.content) LIKE LOWER(CONCAT('%', :query, '%')))

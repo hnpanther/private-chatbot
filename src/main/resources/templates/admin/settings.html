@@ -75,6 +75,37 @@
             </form>
         </div>
 
+        <!-- Deleted Chat Session Archive Retention Policy -->
+        <div id="chat-archive-settings" class="pcb-card" style="max-width:680px;padding:1.4rem;margin-top:1rem;">
+            <h2 style="margin:0 0 0.4rem 0;font-size:1rem;font-weight:700;">
+                <i class="bi bi-archive" style="color:var(--brand);"></i>
+                <span>آرشیو مکالمات حذف‌شده کاربران</span>
+            </h2>
+            <p style="margin:0 0 1.1rem 0;font-size:0.82rem;color:var(--text-muted);">
+                وقتی کاربری مکالمه‌ای را حذف می‌کند، از پنل خودش ناپدید می‌شود و به <strong>آرشیو اختصاصی مدیر سیستم</strong> (در بخش نظارت بر مکالمات) منتقل می‌گردد. جاب زمان‌بندی‌شده هر شب مکالمات منقضی‌شده آرشیو را پاک‌سازی می‌کند.
+            </p>
+            <form th:action="@{/admin/settings/chat-archive}" method="post">
+                <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                <div class="pcb-field">
+                    <label class="pcb-label" for="chatArchiveRetentionDays">مدت نگهداری آرشیو مکالمات حذف‌شده (روز)</label>
+                    <input type="number" min="-1" max="3650" step="1" class="pcb-input mono" dir="ltr"
+                           id="chatArchiveRetentionDays" name="chatArchiveRetentionDays" required
+                           th:value="${chatArchiveRetentionDays != null ? chatArchiveRetentionDays : 30}">
+                    <span class="pcb-hint">
+                        <code>0</code> = حذف فوری و دائمی هنگام حذف توسط کاربر (بدون آرشیو) &bull;
+                        <code>-1</code> = نگهداری دائمی بدون پاک‌سازی خودکار &bull;
+                        <code>1</code> تا <code>3650</code> = حداکثر تعداد روز نگهداری تا پاک‌سازی شبانه (مثلاً <code>1</code> یا <code>30</code>)
+                    </span>
+                </div>
+                <div style="margin-top:0.8rem;display:flex;justify-content:flex-end;">
+                    <button type="submit" class="pcb-btn pcb-btn-primary">
+                        <i class="bi bi-check2-circle"></i>
+                        <span>ذخیره سیاست آرشیو مکالمات</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+
         <div class="pcb-card" style="max-width:680px;padding:1.4rem;margin-top:1rem;">
             <h2 style="margin:0 0 0.4rem 0;font-size:1rem;font-weight:700;">نام و لوگوی سامانه</h2>
             <p style="margin:0 0 1.2rem 0;font-size:0.82rem;color:var(--text-muted);">

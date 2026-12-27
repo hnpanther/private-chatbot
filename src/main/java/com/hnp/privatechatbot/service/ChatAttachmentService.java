@@ -123,9 +123,9 @@ public class ChatAttachmentService {
      */
     public ChatAttachment upload(User user, Long chatbotId, Long sessionId, String draftKey, MultipartFile file)
             throws StorageUnavailableException {
-        ChatAttachmentPolicyService.Policy policy = requireUpload(user);
-        String draft = normalizeDraft(draftKey);
         ChatBot bot = authorizedBot(user, chatbotId);
+        ChatAttachmentPolicyService.Policy policy = requireUpload(user, bot);
+        String draft = normalizeDraft(draftKey);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("فایل خالی است");
         }
@@ -249,11 +249,12 @@ public class ChatAttachmentService {
     /** Opens the stored bytes only for the owner and only when the matching download permission is granted. */
     public Download openDownload(User user, String id) throws StorageUnavailableException {
         ChatAttachment row = ownedActive(user, id);
+        ChatAttachmentPolicyService.Policy policy = policies.resolveForChatBot(user, row.getChatBot());
         if (row.getFormat() != null && row.getFormat().isImage()) {
-            if (!user.hasPermission(Permission.CHAT_DOWNLOAD_IMAGE)) {
+            if (!policy.canDownloadImage()) {
                 throw new SecurityException("دانلود تصویر برای گروه شما فعال نیست");
             }
-        } else if (!user.hasPermission(Permission.CHAT_DOWNLOAD_ATTACHMENT)) {
+        } else if (!policy.canDownload()) {
             throw new SecurityException("دانلود فایل پیوست برای گروه شما فعال نیست");
         }
         try {
@@ -270,10 +271,10 @@ public class ChatAttachmentService {
      * Local thumbnail for the owner. The pixels are re-encoded, so the response has no camera metadata.
      */
     public Download openThumbnail(User user, String id) throws StorageUnavailableException {
-        if (!policies.resolve(user).canViewThumbnail()) {
+        ChatAttachment row = ownedImage(user, id);
+        if (!policies.resolveForChatBot(user, row.getChatBot()).canViewThumbnail()) {
             throw new SecurityException("دیدن تصویر کوچک برای گروه شما فعال نیست");
         }
-        ChatAttachment row = ownedImage(user, id);
         try {
             byte[] png = workingCopy(row, 256);
             return new Download(row.getDisplayName(), "image/png", new ByteArrayInputStream(png), png.length);
@@ -287,10 +288,10 @@ public class ChatAttachmentService {
     /** OCR text the owner is allowed to inspect. Storage keys are not included. */
     @Transactional(readOnly = true)
     public String ocrText(User user, String id) {
-        if (!policies.resolve(user).canViewOcr()) {
+        ChatAttachment row = ownedImage(user, id);
+        if (!policies.resolveForChatBot(user, row.getChatBot()).canViewOcr()) {
             throw new SecurityException("دیدن متن تصویر برای گروه شما فعال نیست");
         }
-        ChatAttachment row = ownedImage(user, id);
         if (row.getState() != AttachmentState.READY) {
             throw new IllegalArgumentException("متن تصویر هنوز آماده نشده است");
         }
@@ -302,7 +303,7 @@ public class ChatAttachmentService {
      * Metadata-free PNG copies for a declared vision model. An empty list means this turn stays on OCR text.
      */
     public List<Media> visionMedia(User user, ChatBot bot, Long sessionId, Collection<String> attachmentIds) {
-        if (user == null || bot == null || !policies.resolve(user).canUseVision() || !visionDeclared(effectiveModel(bot))) {
+        if (user == null || bot == null || !policies.resolveForChatBot(user, bot).canUseVision() || !visionDeclared(effectiveModel(bot))) {
             return List.of();
         }
         LinkedHashMap<String, ChatAttachment> files = new LinkedHashMap<>();
@@ -387,8 +388,8 @@ public class ChatAttachmentService {
 
     @Transactional
     public void delete(User user, String id) {
-        requireUpload(user);
         ChatAttachment row = ownedActive(user, id);
+        requireUpload(user, row.getChatBot());
         row.setState(AttachmentState.DELETING);
         row.setUpdatedAt(LocalDateTime.now());
         attachmentRepository.save(row);
@@ -479,7 +480,7 @@ public class ChatAttachmentService {
         if (rows.isEmpty()) {
             return;
         }
-        ChatAttachmentPolicyService.Policy policy = requireUpload(user);
+        ChatAttachmentPolicyService.Policy policy = requireUpload(user, rows.getFirst().getChatBot());
         if (rows.size() > policy.maxFilesPerMessage()) {
             throw new IllegalArgumentException("تعداد فایل‌های این پیام از حد مجاز گذشته است");
         }
@@ -800,8 +801,8 @@ public class ChatAttachmentService {
         if (ids == null || ids.isEmpty()) {
             return List.of();
         }
-        ChatAttachmentPolicyService.Policy policy = requireUpload(user);
         ChatBot bot = authorizedBot(user, chatbotId);
+        ChatAttachmentPolicyService.Policy policy = requireUpload(user, bot);
         List<ChatAttachment> rows = attachmentRepository.findByOwnerAndIdIn(user, ids);
         if (rows.size() != ids.size()) {
             throw new IllegalArgumentException("یک یا چند فایل پیدا نشد");
@@ -865,10 +866,10 @@ public class ChatAttachmentService {
         return attachmentRepository.existsInSession(user, session, sha256, ACTIVE);
     }
 
-    private ChatAttachmentPolicyService.Policy requireUpload(User user) {
-        ChatAttachmentPolicyService.Policy policy = policies.resolve(user);
+    private ChatAttachmentPolicyService.Policy requireUpload(User user, ChatBot bot) {
+        ChatAttachmentPolicyService.Policy policy = policies.resolveForChatBot(user, bot);
         if (!policy.canUpload()) {
-            throw new SecurityException("ارسال فایل برای گروه شما فعال نیست");
+            throw new SecurityException("ارسال فایل برای گروه شما در این چت‌بات فعال نیست");
         }
         return policy;
     }

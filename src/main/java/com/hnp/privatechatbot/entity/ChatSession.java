@@ -37,6 +37,19 @@ public class ChatSession {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt = LocalDateTime.now();
 
+    /** Timestamp when the owner soft-deleted this conversation into the admin-only archive; null while active. */
+    @Column(name = "archived_at")
+    private LocalDateTime archivedAt;
+
+    /** Username of the actor who deleted (archived) this conversation; null while active. */
+    @Column(name = "archived_by", length = 150)
+    private String archivedBy;
+
+    /** Returns true when this conversation was deleted by its owner and resides in the admin-only archive. */
+    public boolean isArchived() {
+        return archivedAt != null;
+    }
+
     @lombok.ToString.Exclude
     @lombok.EqualsAndHashCode.Exclude
     @ManyToOne(fetch = FetchType.LAZY)

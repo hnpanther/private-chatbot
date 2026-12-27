@@ -185,6 +185,8 @@ class FeedbackControllerTest {
         assertThat(row.getAnswer()).contains("۵");
 
         chatService.deleteSession(session.getId(), owner);
+        // With archive retention enabled (default 30 days), the session is archived first and purged permanently below.
+        chatService.permanentlyDeleteArchivedSession(session.getId(), "admin");
         assertThat(feedback.count()).isZero();
     }
 

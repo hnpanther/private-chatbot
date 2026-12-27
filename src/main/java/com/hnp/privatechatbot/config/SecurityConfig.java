@@ -186,6 +186,8 @@ public class SecurityConfig {
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_API_KEYS")
                 .requestMatchers("/admin/settings/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_SETTINGS")
+                // Archived deleted conversations and permanent purge are strictly reserved for full administrators.
+                .requestMatchers("/admin/chats/*/purge").hasRole("ADMIN")
                 .requestMatchers("/admin/chats/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_AUDIT_CHATS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS)

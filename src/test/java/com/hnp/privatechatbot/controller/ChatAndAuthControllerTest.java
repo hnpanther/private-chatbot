@@ -110,6 +110,7 @@ class ChatAndAuthControllerTest {
         Department hr = new Department();
         hr.setId(10L);
         hr.setName("HR");
+        alice.setDepartments(Set.of(hr));
 
         ChatBot bot = new ChatBot();
         bot.setId(5L);
@@ -135,6 +136,7 @@ class ChatAndAuthControllerTest {
         Department hr = new Department();
         hr.setId(10L);
         hr.setName("HR");
+        alice.setDepartments(Set.of(hr));
 
         ChatBot bot = new ChatBot();
         bot.setId(5L);
@@ -186,8 +188,8 @@ class ChatAndAuthControllerTest {
         when(chatService.getUserSessions(alice, bot)).thenReturn(List.of(session));
         when(chatService.getSession(42L, alice)).thenReturn(session);
         when(chatService.getSessionMessages(session)).thenReturn(List.of(userMsg, aiMsg));
-        when(chatService.presentCitations(any(), any())).thenAnswer(invocation ->
-                ChatService.visibleCitations(invocation.getArgument(0), RagCitationDto.fromJson(invocation.getArgument(1))));
+        when(chatService.presentCitations(any(), any(), any())).thenAnswer(invocation ->
+                ChatService.visibleCitations(invocation.getArgument(0), RagCitationDto.fromJson(invocation.getArgument(2))));
 
         mockMvc.perform(get("/chat/5").param("sessionId", "42"))
                 .andExpect(status().isOk())

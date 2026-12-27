@@ -14,6 +14,7 @@ import com.hnp.privatechatbot.repository.ChatSessionRepository;
 import com.hnp.privatechatbot.service.AdminService;
 import com.hnp.privatechatbot.service.AppSettingService;
 import com.hnp.privatechatbot.service.ChatAttachmentService;
+import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.ChatbotDelegationService;
 import com.hnp.privatechatbot.service.OtpAuthService;
 import com.hnp.privatechatbot.service.OtpWebhookClient;
@@ -77,6 +78,9 @@ public class AccessAndSettingsAdminController {
 
     @Autowired(required = false)
     private PublicChatService publicChatService;
+
+    @Autowired(required = false)
+    private ChatService chatService;
 
     // ── Groups / Roles Management (/admin/roles) ──────────────────────────────
 
@@ -194,6 +198,7 @@ public class AccessAndSettingsAdminController {
     public String settingsPage(Model model) {
         model.addAttribute("globalDailyLimit", appSettingService.getGlobalDailyTokenLimit());
         model.addAttribute("globalMonthlyLimit", appSettingService.getGlobalMonthlyTokenLimit());
+        model.addAttribute("chatArchiveRetentionDays", appSettingService.getChatArchiveRetentionDays());
         model.addAttribute("brand", appSettingService.brand());
         model.addAttribute("otp", appSettingService.getOtpWebhookSettings());
         model.addAttribute("publicChatFeatureAllowed", appSettingService.isPublicChatFeatureAllowed());
@@ -295,6 +300,30 @@ public class AccessAndSettingsAdminController {
         return "redirect:/admin/settings";
     }
 
+    /** Saves retention days for user-deleted conversations kept in the ROLE_ADMIN archive. */
+    @PostMapping("/settings/chat-archive")
+    public String saveChatArchiveSettings(@RequestParam int chatArchiveRetentionDays,
+                                          Authentication authentication,
+                                          RedirectAttributes ra) {
+        String actor = authentication != null ? authentication.getName() : "admin";
+        try {
+            appSettingService.updateChatArchiveRetentionDays(chatArchiveRetentionDays, actor);
+            String msg;
+            if (chatArchiveRetentionDays == 0) {
+                msg = "ذخیره شد: مکالمات حذف‌شده توسط کاربران بلافاصله به‌طور کامل پاک می‌شوند (بدون آرشیو).";
+            } else if (chatArchiveRetentionDays == -1) {
+                msg = "ذخیره شد: مکالمات حذف‌شده به‌صورت دائمی در آرشیو مدیر سیستم نگهداری می‌شوند (بدون پاک‌سازی خودکار).";
+            } else {
+                msg = "ذخیره شد: مکالمات حذف‌شده حداکثر " + chatArchiveRetentionDays
+                        + " روز در آرشیو مدیر سیستم نگهداری شده و هر شب توسط جاب پاک‌سازی می‌شوند.";
+            }
+            ra.addFlashAttribute("success", msg);
+        } catch (IllegalArgumentException ex) {
+            ra.addFlashAttribute("error", ex.getMessage());
+        }
+        return "redirect:/admin/settings";
+    }
+
     /** Stores the product name, tagline, and optional login mark. */
     @PostMapping("/settings/brand")
     public String saveBrand(@RequestParam(required = false) String brandTitle,
@@ -322,10 +351,16 @@ public class AccessAndSettingsAdminController {
 
     @GetMapping("/chats")
     public String auditChatsPage(@RequestParam(required = false) Long sessionId,
+                                 @RequestParam(defaultValue = "active") String view,
                                  @RequestParam(defaultValue = "") String q,
                                  @RequestParam(required = false) Long botId,
                                  @RequestParam(defaultValue = "0") int page,
                                  Model model, Authentication authentication) {
+        boolean isAdmin = isFullSystemAdmin(authentication);
+        boolean archivedView = "archived".equalsIgnoreCase(view);
+        if (archivedView && !isAdmin) {
+            throw new AccessDeniedException("مشاهده آرشیو مکالمات حذف‌شده فقط در اختیار مدیر سیستم است");
+        }
         boolean globalAudit = hasGlobalChatAuditAuthority(authentication);
         java.util.Set<Long> scopedBotIds = Collections.emptySet();
 
@@ -342,8 +377,14 @@ public class AccessAndSettingsAdminController {
         }
         java.util.Set<Long> permittedBotIds = globalAudit ? null : scopedBotIds;
         model.addAttribute("sessions", PageView.load(q, page,
-                pageable -> sessionRepository.searchForAudit(q, permittedBotIds, botId, pageable)));
+                pageable -> archivedView
+                        ? sessionRepository.searchForAudit(q, permittedBotIds, botId, true, pageable)
+                        : sessionRepository.searchForAudit(q, permittedBotIds, botId, pageable)));
         model.addAttribute("botId", botId);
+        model.addAttribute("view", archivedView ? "archived" : "active");
+        model.addAttribute("canViewArchive", isAdmin);
+        model.addAttribute("archivedCount", isAdmin ? sessionRepository.countByArchivedAtIsNotNull() : 0L);
+        model.addAttribute("chatArchiveRetentionDays", isAdmin ? appSettingService.getChatArchiveRetentionDays() : 0);
         // A delegated auditor is offered only the chatbots of the grant.
         List<com.hnp.privatechatbot.entity.ChatBot> bots = adminService == null ? List.of() : adminService.getAllChatBots();
         model.addAttribute("chatbots", bots.stream()
@@ -354,6 +395,9 @@ public class AccessAndSettingsAdminController {
         if (sessionId != null) {
             inspectedSession = sessionRepository.findForAuditById(sessionId).orElse(null);
             if (inspectedSession != null) {
+                if (inspectedSession.isArchived() && !isAdmin) {
+                    throw new AccessDeniedException("مشاهده مکالمات آرشیوشده فقط در اختیار مدیر سیستم است");
+                }
                 if (!globalAudit && (inspectedSession.getChatBot() == null
                         || !scopedBotIds.contains(inspectedSession.getChatBot().getId()))) {
                     throw new AccessDeniedException("شما مجوز مشاهده گفتگوهای این چت‌بات را ندارید");
@@ -366,8 +410,7 @@ public class AccessAndSettingsAdminController {
         model.addAttribute("scopedChatAudit", !globalAudit);
         // Audit access alone does not grant the administrator's retrieval diagnostics.
         Map<Long, List<RagCitationDto>> evidence = new LinkedHashMap<>();
-        if (authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
+        if (isAdmin) {
             for (ChatMessage message : inspectedMessages) {
                 var sources = attachments.availableCitations(null, RagCitationDto.fromJson(message.getRagSources()), true);
                 if (!sources.isEmpty()) evidence.put(message.getId(), sources);
@@ -376,6 +419,41 @@ public class AccessAndSettingsAdminController {
         model.addAttribute("auditSources", evidence);
         model.addAttribute("inspectedMessages", inspectedMessages);
         return "admin/chats";
+    }
+
+    /** Permanently deletes one archived conversation and its private attachments (ROLE_ADMIN only). */
+    @PostMapping("/chats/{id}/purge")
+    public String purgeArchivedSession(@PathVariable Long id,
+                                       @RequestParam(required = false) String q,
+                                       @RequestParam(required = false) Long botId,
+                                       @RequestParam(defaultValue = "0") int page,
+                                       Authentication authentication,
+                                       RedirectAttributes ra) {
+        if (!isFullSystemAdmin(authentication)) {
+            throw new AccessDeniedException("پاک‌سازی دائمی آرشیو مکالمات فقط در اختیار مدیر سیستم است");
+        }
+        String actor = authentication != null ? authentication.getName() : "admin";
+        try {
+            boolean deleted = chatService != null && chatService.permanentlyDeleteArchivedSession(id, actor);
+            if (deleted) {
+                ra.addFlashAttribute("success", "مکالمه آرشیوشده به همراه پیام‌ها و فایل‌های پیوست آن به‌طور کامل حذف شد.");
+            } else {
+                ra.addFlashAttribute("error", "این مکالمه پیش‌تر حذف شده است.");
+            }
+        } catch (IllegalStateException ex) {
+            ra.addFlashAttribute("error", ex.getMessage());
+        }
+        ra.addAttribute("view", "archived");
+        if (q != null && !q.isBlank()) {
+            ra.addAttribute("q", q);
+        }
+        if (botId != null) {
+            ra.addAttribute("botId", botId);
+        }
+        if (page > 0) {
+            ra.addAttribute("page", page);
+        }
+        return "redirect:/admin/chats";
     }
 
     /** Lists every user's private files and the conversation each one belongs to. */
@@ -467,6 +545,11 @@ public class AccessAndSettingsAdminController {
             ra.addFlashAttribute("error", ex.getMessage());
         }
         return "redirect:/admin/attachments";
+    }
+
+    private static boolean isFullSystemAdmin(Authentication auth) {
+        return auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 
     private static boolean hasGlobalChatAuditAuthority(Authentication auth) {

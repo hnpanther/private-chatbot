@@ -23,12 +23,15 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
             JOIN FETCH m.session s
             JOIN FETCH s.user
             JOIN FETCH s.chatBot
-            WHERE m.id = :id AND s.user = :user
+            WHERE m.id = :id AND s.user = :user AND s.archivedAt IS NULL
             """)
     Optional<ChatMessage> findOwnedByUser(@Param("id") Long id, @Param("user") User user);
 
     /** All messages in a session in chronological order — used when rendering the chat view. */
     List<ChatMessage> findBySessionOrderByCreatedAtAsc(ChatSession session);
+
+    /** Removes all messages belonging to a session before permanently deleting the session row. */
+    void deleteBySession(ChatSession session);
 
     /**
      * The N most-recent messages in a session (newest first).

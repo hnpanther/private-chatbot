@@ -29,6 +29,7 @@ public class AppSettingService {
     public static final String KEY_GLOBAL_DAILY_TOKEN_LIMIT = "quota.global.daily-tokens";
     public static final String KEY_GLOBAL_MONTHLY_TOKEN_LIMIT = "quota.global.monthly-tokens";
     public static final String KEY_ATTACHMENT_RETENTION_DAYS = "attachments.retention-days";
+    public static final String KEY_CHAT_ARCHIVE_RETENTION_DAYS = "chat.archive.retention-days";
     /** Ten years. Larger values are almost certainly a typing mistake. */
     public static final int MAX_RETENTION_DAYS = 3_650;
     public static final String KEY_BRAND_TITLE = "brand.title";
@@ -76,6 +77,14 @@ public class AppSettingService {
 
     @Value("${app.chat.attachment.retention-days:0}")
     private int defaultAttachmentRetentionDays = 0;
+
+    /**
+     * Default retention period (in days) for user-deleted conversations kept in the admin-only archive:
+     * {@code 0} = hard-delete immediately on user delete; {@code -1} = retain indefinitely (never purge);
+     * {@code N >= 1} = keep up to N days and permanently purge expired entries in the nightly job.
+     */
+    @Value("${app.chat.archive.retention-days:30}")
+    private int defaultChatArchiveRetentionDays = 30;
 
     @Value("${app.storage.data-dir:./data}")
     private String dataDir = "./data";
@@ -168,6 +177,34 @@ public class AppSettingService {
         }
         upsert(KEY_ATTACHMENT_RETENTION_DAYS, String.valueOf(days), actorUsername);
         log.info("Updated attachment retention by {}: days={}", actorUsername, days);
+    }
+
+    /**
+     * Retention policy in days for deleted conversations archived for {@code ROLE_ADMIN} review:
+     * {@code 0} deletes immediately, {@code -1} retains forever, and {@code 1..3650} purges nightly after N days.
+     */
+    @Transactional(readOnly = true)
+    public int getChatArchiveRetentionDays() {
+        long days = repository.findBySettingKey(KEY_CHAT_ARCHIVE_RETENTION_DAYS)
+                .map(s -> parseLongOrDefault(s.getSettingValue(), defaultChatArchiveRetentionDays))
+                .orElse((long) defaultChatArchiveRetentionDays);
+        if (days < 0) {
+            return -1;
+        }
+        return (int) Math.clamp(days, 0, MAX_RETENTION_DAYS);
+    }
+
+    /**
+     * Updates the archived conversation retention policy from {@code /admin/settings}.
+     * Rejects invalid numbers below {@code -1} or above {@value #MAX_RETENTION_DAYS}.
+     */
+    @Transactional
+    public void updateChatArchiveRetentionDays(int days, String actorUsername) {
+        if (days < -1 || days > MAX_RETENTION_DAYS) {
+            throw new IllegalArgumentException("مدت نگهداری آرشیو باید ۱- (نامحدود)، ۰ (حذف فوری) یا عددی بین ۱ تا ۳۶۵۰ روز باشد");
+        }
+        upsert(KEY_CHAT_ARCHIVE_RETENTION_DAYS, String.valueOf(days), actorUsername);
+        log.info("Updated chat archive retention by {}: days={}", actorUsername, days);
     }
 
     /** Current product name, tagline, and official company name. Missing values stay at the built-in Persian defaults. */

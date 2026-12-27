@@ -10,6 +10,7 @@ import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatAttachmentPolicyService;
 import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.ChatService;
+import com.hnp.privatechatbot.service.ChatbotAccessService;
 import com.hnp.privatechatbot.service.FeedbackService;
 import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.UserService;
@@ -48,6 +49,9 @@ public class ChatController {
     private final ChatAttachmentService attachments;
     private final FeedbackService feedbackService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatbotAccessService chatbotAccessService;
+
     /** A deleted conversation or a chatbot of another department is a missing page, not a failure of the application. */
     @ExceptionHandler(IllegalArgumentException.class)
     public void notFound(IllegalArgumentException ex, HttpServletResponse response) throws IOException {
@@ -63,7 +67,7 @@ public class ChatController {
         List<ChatBot> chatBots = chatService.getAccessibleChatBots(user);
         model.addAttribute("chatBots", chatBots);
         model.addAttribute("currentUser", user);
-        populateCapabilityFlags(user, model);
+        populateCapabilityFlags(user, null, model);
         return "chat/index";
     }
 
@@ -94,7 +98,7 @@ public class ChatController {
             var displayBlocks = new HashMap<Long, String>();
             var displayCitations = new HashMap<Long, String>();
             for (var message : messages) {
-                var visible = chatService.presentCitations(user, message.getRagSources());
+                var visible = chatService.presentCitations(user, selectedBot, message.getRagSources());
                 if (!visible.isEmpty()) displayCitations.put(message.getId(), RagCitationDto.toJson(visible));
                 displayBlocks.put(message.getId(), RichReply.displayBlocks(activeSession.getChatBot(), message));
             }
@@ -110,21 +114,23 @@ public class ChatController {
         model.addAttribute("sessionsWithFiles", attachments.sessionIdsWithFiles(user, selectedBot));
         model.addAttribute("activeSession", activeSession);
         model.addAttribute("currentUser", user);
-        populateCapabilityFlags(user, model);
+        populateCapabilityFlags(user, selectedBot, model);
         return "chat/index";
     }
 
-    private void populateCapabilityFlags(User user, Model model) {
+    private void populateCapabilityFlags(User user, ChatBot selectedBot, Model model) {
         boolean isAdmin = user.hasRole("ROLE_ADMIN");
-        model.addAttribute("canViewCitations", isAdmin || user.hasPermission(Permission.CHAT_VIEW_CITATIONS));
-        model.addAttribute("canToggleThinking", isAdmin || user.hasPermission(Permission.CHAT_THINKING_TOGGLE));
-        model.addAttribute("canUseAdvancedTools", isAdmin || user.hasPermission(Permission.CHAT_ADVANCED_TOOLS));
-        model.addAttribute("canGiveFeedback", user.hasPermission(Permission.CHAT_FEEDBACK));
+        model.addAttribute("canViewCitations", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_VIEW_CITATIONS));
+        model.addAttribute("canToggleThinking", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_THINKING_TOGGLE));
+        model.addAttribute("canUseAdvancedTools", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_ADVANCED_TOOLS));
+        model.addAttribute("canGiveFeedback", hasPermissionForBot(user, selectedBot, Permission.CHAT_FEEDBACK));
         model.addAttribute("feedbackReasons", FeedbackReason.values());
-        model.addAttribute("canCopyReply", isAdmin || user.hasPermission(Permission.CHAT_COPY_REPLY));
-        model.addAttribute("canCopyCode", isAdmin || user.hasPermission(Permission.CHAT_COPY_CODE));
-        model.addAttribute("canDownloadVisual", isAdmin || user.hasPermission(Permission.CHAT_DOWNLOAD_VISUAL));
-        ChatAttachmentPolicyService.Policy files = attachmentPolicy.resolve(user);
+        model.addAttribute("canCopyReply", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_COPY_REPLY));
+        model.addAttribute("canCopyCode", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_COPY_CODE));
+        model.addAttribute("canDownloadVisual", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_DOWNLOAD_VISUAL));
+        ChatAttachmentPolicyService.Policy files = selectedBot != null
+                ? attachmentPolicy.resolveForChatBot(user, selectedBot)
+                : attachmentPolicy.resolve(user);
         model.addAttribute("canAttachFile", files.canUpload());
         model.addAttribute("canDownloadAttachment", files.canDownload());
         model.addAttribute("canDownloadImage", files.canDownloadImage());
@@ -134,6 +140,13 @@ public class ChatController {
         model.addAttribute("attachmentFormats", files.formats());
         model.addAttribute("attachmentMaxFiles", files.maxFilesPerMessage());
         model.addAttribute("attachmentExtensions", extensions(files.formats()));
+    }
+
+    private boolean hasPermissionForBot(User user, ChatBot bot, Permission permission) {
+        if (chatbotAccessService != null && bot != null) {
+            return chatbotAccessService.hasPermissionForChatBot(user, bot, permission);
+        }
+        return user.hasPermission(permission);
     }
 
     /** JPEG also accepts the {@code jpg} filename alias. */

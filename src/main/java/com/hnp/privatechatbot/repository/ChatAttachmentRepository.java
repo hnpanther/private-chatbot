@@ -21,7 +21,16 @@ import java.util.Optional;
 public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, String>,
         JpaSpecificationExecutor<ChatAttachment> {
 
-    Optional<ChatAttachment> findByIdAndOwner(String id, User owner);
+    /** Owner-scoped lookup excluding attachments that belong to soft-deleted (archived) conversations. */
+    @Query("""
+            select a from ChatAttachment a
+            join fetch a.chatBot b
+            left join fetch b.department
+            left join a.session s
+            where a.id = :id and a.owner = :owner
+              and (s is null or s.archivedAt is null)
+            """)
+    Optional<ChatAttachment> findByIdAndOwner(@Param("id") String id, @Param("owner") User owner);
 
     List<ChatAttachment> findByOwnerAndChatBotAndDraftKeyAndSessionIsNullAndStateInOrderByCreatedAtAsc(
             User owner, ChatBot chatBot, String draftKey, Collection<AttachmentState> states);
@@ -31,14 +40,20 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
 
     @Query("""
             select a from ChatAttachment a
-            where a.owner = :owner and a.session.id = :sessionId and a.state in :states
+            where a.owner = :owner and a.session.id = :sessionId and a.session.archivedAt is null and a.state in :states
             order by a.createdAt asc
             """)
     List<ChatAttachment> findReadyInSession(@Param("owner") User owner,
                                             @Param("sessionId") Long sessionId,
                                             @Param("states") Collection<AttachmentState> states);
 
-    List<ChatAttachment> findByOwnerAndIdIn(User owner, Collection<String> ids);
+    @Query("""
+            select a from ChatAttachment a
+            left join a.session s
+            where a.owner = :owner and a.id in :ids
+              and (s is null or s.archivedAt is null)
+            """)
+    List<ChatAttachment> findByOwnerAndIdIn(@Param("owner") User owner, @Param("ids") Collection<String> ids);
 
     /** Model name stored on the chatbot that owns this file. Blank when the row is gone. */
     @Query("select a.chatBot.llmModel from ChatAttachment a where a.id = :id")
@@ -81,7 +96,7 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
     @Query("""
             select distinct a.session.id from ChatAttachment a
             where a.owner = :owner and a.chatBot = :chatBot
-              and a.session is not null and a.state in :states
+              and a.session is not null and a.session.archivedAt is null and a.state in :states
             """)
     List<Long> findSessionIdsWithFiles(@Param("owner") User owner,
                                       @Param("chatBot") ChatBot chatBot,
@@ -89,7 +104,9 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
 
     @Query("""
             select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a
+            left join a.session s
             where a.owner = :owner and a.state in :states
+              and (s is null or s.archivedAt is null)
             """)
     long sumBytes(@Param("owner") User owner, @Param("states") Collection<AttachmentState> states);
 

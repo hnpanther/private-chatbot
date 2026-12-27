@@ -185,6 +185,8 @@ For a production server start with the [deployment guide](deploy/README.md). It 
 | `LLM_QWEN_THINKING_MODE` | `CHAT_TEMPLATE` | For switchable Qwen3 and Qwen3.5 models on OpenAI-compatible endpoints, send `chat_template_kwargs.enable_thinking` per request. Use `TOP_LEVEL` for gateways expecting `enable_thinking` directly, or `DISABLED` to omit both fields. |
 | `LLM_MAX_CONCURRENT_REQUESTS` | `16` | Per-instance limit shared by REST and SSE chat turns, including retrieval. Excess requests and overlapping turns on the same conversation receive HTTP 429 with Retry-After. Size this for the local model server. |
 | `CHAT_HISTORY_LIMIT`    | `20`                                             | Maximum number of prior messages included in each LLM request |
+| `CHAT_ARCHIVE_RETENTION_DAYS` | `30` | Retention policy (days) for user-deleted conversations kept in the `ROLE_ADMIN`-only archive: `0` = delete immediately, `-1` = retain indefinitely, `1..3650` = keep up to N days and purge nightly. `/admin/settings` overrides this default |
+| `CHAT_ARCHIVE_PURGE_CRON` | `0 0 3 * * *` | Cron schedule for the nightly archived-conversation purge job (in `APP_TIME_ZONE`) |
 | `APP_STORAGE_TYPE` | `filesystem` | `filesystem` keeps files under `./data`. `s3` uses an S3-compatible bucket. Copy existing files to the bucket before switching |
 | `APP_STORAGE_S3_ENDPOINT` | *(empty)* | Internal endpoint, such as `https://minio.example.local:9000` |
 | `APP_STORAGE_S3_BUCKET` | *(empty)* | Existing bucket. The application does not create it |
@@ -370,7 +372,7 @@ On startup, three protected system groups are automatically seeded and synchroni
   2. **Edit Operational Chatbot Settings:** Update the chatbot's `systemPrompt`, `description`, `icon`, and feature switches (`ragEnabled`, `thinkingEnabled`, charts/tables/diagrams, active toggle) at `/admin/chatbots`, while chatbot creation, deletion, department ownership, `ragFilterKey`, and LLM endpoint/provider/key remain locked.
   3. **Audit Chatbot Conversations:** View user conversations and transcripts exclusively for that chatbot at `/admin/chats`.
 - **Searchable admin lists:** Every list has a server-side search box and pages of 25 rows. The document list can also be filtered by chatbot, including shared documents, and by state. Arabic and Persian letters and digits match each other.
-- **Chat Monitoring & Audit (`/admin/chats`):** Administrators (and any custom group granted global `ADMIN_AUDIT_CHATS` or per-chatbot audit access) can review and inspect user conversation transcripts and per-message token metrics at **`/admin/chats`**.
+- **Chat Monitoring, Audit & Deleted Archive (`/admin/chats`):** Administrators (and any custom group granted global `ADMIN_AUDIT_CHATS` or per-chatbot audit access) can review and inspect active user conversation transcripts and per-message token metrics at **`/admin/chats`**. When a user deletes a conversation, it disappears immediately from their workspace and (unless archive retention is set to `0`) moves into a dedicated **Deleted Archive** (`/admin/chats?view=archived`) visible strictly to **`ROLE_ADMIN`**. Retention is configured in **`/admin/settings`** (`0` = immediate permanent deletion, `-1` = keep indefinitely, `1..3650` = retain up to N days with automatic nightly purge including private attachments).
 
 ### 3. Hierarchical 3-Tier Token Quotas (`User → Group → Global`)
 

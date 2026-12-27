@@ -1,10 +1,13 @@
 package com.hnp.privatechatbot.service;
 
 import com.hnp.privatechatbot.entity.AttachmentFormat;
+import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import java.util.EnumSet;
@@ -24,6 +27,10 @@ public class ChatAttachmentPolicyService {
     private final long maxStoragePerUser;
     private final int draftTtlHours;
 
+    @Lazy
+    @Autowired(required = false)
+    private ChatbotAccessService chatbotAccessService;
+
     public ChatAttachmentPolicyService(
             @Value("${app.chat.attachment.max-file-bytes:20971520}") long defaultMaxBytes,
             @Value("${app.chat.attachment.hard-max-bytes:52428800}") long hardMaxBytes,
@@ -40,15 +47,42 @@ public class ChatAttachmentPolicyService {
     }
 
     public Policy resolve(User user) {
-        boolean download = user != null && user.hasPermission(Permission.CHAT_DOWNLOAD_ATTACHMENT);
-        boolean attachImage = user != null && user.hasPermission(Permission.CHAT_ATTACH_IMAGE);
-        boolean downloadImage = user != null && user.hasPermission(Permission.CHAT_DOWNLOAD_IMAGE);
-        boolean thumbnail = user != null && user.hasPermission(Permission.CHAT_VIEW_IMAGE_THUMBNAIL);
-        boolean viewOcr = user != null && user.hasPermission(Permission.CHAT_VIEW_OCR_TEXT);
-        boolean useOcr = user != null && user.hasPermission(Permission.CHAT_USE_IMAGE_OCR);
-        boolean useVision = user != null && user.hasPermission(Permission.CHAT_USE_IMAGE_VISION);
-        boolean attachFile = user != null && user.hasPermission(Permission.CHAT_ATTACH_FILE);
-        if (user == null || user.getRoles() == null || (!attachFile && !attachImage)) {
+        return resolveInternal(user, false);
+    }
+
+    /**
+     * Resolves attachment/image permissions specifically for {@code bot}.
+     * When a department manager uses another department's chatbot as a regular user (not managing it),
+     * department-manager roles do not grant private file/image upload or download rights on that chatbot.
+     */
+    public Policy resolveForChatBot(User user, ChatBot bot) {
+        if (user == null || bot == null || chatbotAccessService == null || chatbotAccessService.isManagerOf(user, bot)) {
+            return resolveInternal(user, false);
+        }
+        return resolveInternal(user, true);
+    }
+
+    private Policy resolveInternal(User user, boolean excludeDeptManagerRoles) {
+        if (user == null || user.getRoles() == null) {
+            return new Policy(false, false, 0, EnumSet.noneOf(AttachmentFormat.class),
+                    maxFilesPerMessage, maxFilesPerSession, maxStoragePerUser, draftTtlHours,
+                    false, false, false, false, false, false);
+        }
+        Set<Permission> effectivePerms = EnumSet.noneOf(Permission.class);
+        for (Role role : user.getRoles()) {
+            if (role == null) continue;
+            if (excludeDeptManagerRoles && ChatbotAccessService.isDepartmentManagerRole(role)) continue;
+            effectivePerms.addAll(role.getEffectivePermissions());
+        }
+        boolean download = effectivePerms.contains(Permission.CHAT_DOWNLOAD_ATTACHMENT);
+        boolean attachImage = effectivePerms.contains(Permission.CHAT_ATTACH_IMAGE);
+        boolean downloadImage = effectivePerms.contains(Permission.CHAT_DOWNLOAD_IMAGE);
+        boolean thumbnail = effectivePerms.contains(Permission.CHAT_VIEW_IMAGE_THUMBNAIL);
+        boolean viewOcr = effectivePerms.contains(Permission.CHAT_VIEW_OCR_TEXT);
+        boolean useOcr = effectivePerms.contains(Permission.CHAT_USE_IMAGE_OCR);
+        boolean useVision = effectivePerms.contains(Permission.CHAT_USE_IMAGE_VISION);
+        boolean attachFile = effectivePerms.contains(Permission.CHAT_ATTACH_FILE);
+        if (!attachFile && !attachImage) {
             return new Policy(false, download, 0, EnumSet.noneOf(AttachmentFormat.class),
                     maxFilesPerMessage, maxFilesPerSession, maxStoragePerUser, draftTtlHours,
                     false, downloadImage, thumbnail, viewOcr, useOcr, useVision);
@@ -60,6 +94,9 @@ public class ChatAttachmentPolicyService {
         boolean allImages = false;
         for (Role role : user.getRoles()) {
             if (role == null) {
+                continue;
+            }
+            if (excludeDeptManagerRoles && ChatbotAccessService.isDepartmentManagerRole(role)) {
                 continue;
             }
             boolean files = role.getEffectivePermissions().contains(Permission.CHAT_ATTACH_FILE);

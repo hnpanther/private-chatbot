@@ -11,6 +11,7 @@ import com.hnp.privatechatbot.service.AttachmentTooLargeException;
 import com.hnp.privatechatbot.service.ChatAttachmentService;
 import com.hnp.privatechatbot.service.ChatCapacity;
 import com.hnp.privatechatbot.service.ChatStream;
+import com.hnp.privatechatbot.service.ChatbotAccessService;
 import com.hnp.privatechatbot.service.RichReply;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.LlmService;
@@ -79,6 +80,8 @@ public class ChatApiController {
     private final ChatAttachmentService chatAttachmentService;
     private final ShamsiDateUtil shamsiDateUtil;
     private SpreadsheetAnalysisService spreadsheetAnalysisService;
+    @Autowired(required = false)
+    private ChatbotAccessService chatbotAccessService;
 
     /** Virtual-thread executor driving non-blocking SSE stream orchestration. */
     private final ExecutorService streamExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -225,7 +228,7 @@ public class ChatApiController {
             emitter.onCompletion(stop::tryEmitEmpty);
             emitter.onTimeout(stop::tryEmitEmpty);
             emitter.onError(error -> stop.tryEmitEmpty());
-            Boolean thinking = user.hasRole("ROLE_ADMIN") || user.hasPermission(Permission.CHAT_THINKING_TOGGLE)
+            Boolean thinking = canToggleThinkingForBot(user, turn.chatBot())
                     ? request.getThinkingEnabled() : null;
             streamExecutor.execute(() -> {
                 try (reservation) {
@@ -306,7 +309,7 @@ public class ChatApiController {
         if (opened.privateCitations() != null && !opened.privateCitations().isEmpty()) {
             citations.addAll(0, opened.privateCitations());
         }
-        var visible = ChatService.visibleCitations(user, citations);
+        var visible = visibleCitationsForBot(user, turn.chatBot(), citations);
         if (!visible.isEmpty() && !sendSseEvent(emitter, "citations", Map.of("citations", visible))) {
             return;
         }
@@ -655,6 +658,27 @@ public class ChatApiController {
         User user = userService.findByUsername(principal.getUsername());
         chatService.deleteSession(sessionId, user);
         return ResponseEntity.noContent().build();
+    }
+
+    private boolean canToggleThinkingForBot(User user, com.hnp.privatechatbot.entity.ChatBot bot) {
+        if (user == null) return false;
+        if (user.hasRole("ROLE_ADMIN")) return true;
+        if (chatbotAccessService != null && bot != null) {
+            return chatbotAccessService.hasPermissionForChatBot(user, bot, Permission.CHAT_THINKING_TOGGLE);
+        }
+        return user.hasPermission(Permission.CHAT_THINKING_TOGGLE);
+    }
+
+    private List<RagCitationDto> visibleCitationsForBot(User user, com.hnp.privatechatbot.entity.ChatBot bot,
+                                                        List<RagCitationDto> citations) {
+        if (user == null || citations == null || citations.isEmpty()) return List.of();
+        if (user.hasRole("ROLE_ADMIN")) return citations;
+        boolean allowed = (chatbotAccessService != null && bot != null)
+                ? chatbotAccessService.hasPermissionForChatBot(user, bot, Permission.CHAT_VIEW_CITATIONS)
+                : user.hasPermission(Permission.CHAT_VIEW_CITATIONS);
+        if (!allowed) return List.of();
+        return citations.stream().map(c -> new RagCitationDto(c.source(), c.location(), c.snippet(), c.documentId()))
+                .toList();
     }
 
     private boolean sendSseEvent(SseEmitter emitter, String eventName, Object payload) {
