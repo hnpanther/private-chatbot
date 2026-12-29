@@ -115,6 +115,11 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
      * conversation title. A blank text matches all rows.
      */
     default Page<ChatAttachment> searchForAdmin(String q, Pageable pageable) {
+        return searchForAdmin(q, true, pageable);
+    }
+
+    /** @param archived false leaves out files of conversations that their owner deleted */
+    default Page<ChatAttachment> searchForAdmin(String q, boolean archived, Pageable pageable) {
         return findAll((file, query, cb) -> {
             if (query.getResultType() != Long.class) {
                 query.orderBy(cb.desc(file.get("createdAt")), cb.desc(file.get("id")));
@@ -122,8 +127,9 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
             var owner = file.join("owner");
             // A draft has no conversation yet and must still be listed.
             var session = file.join("session", jakarta.persistence.criteria.JoinType.LEFT);
-            return TextSearch.matches(cb, q, List.of(file.get("displayName"), owner.get("username"),
+            var filter = TextSearch.matches(cb, q, List.of(file.get("displayName"), owner.get("username"),
                     owner.get("fullName"), file.join("chatBot").get("name"), session.get("title")));
+            return archived ? filter : cb.and(filter, cb.isNull(session.get("archivedAt")));
         }, pageable);
     }
 

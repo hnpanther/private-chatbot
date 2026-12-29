@@ -102,6 +102,10 @@ public class AccessRequestService {
         if (mobile == null) {
             throw new IllegalArgumentException("شماره تلفن همراه معتبر را وارد کنید.");
         }
+        // Before every answer that depends on stored data, so an address cannot test many numbers or emails.
+        if (!perAddress.allow(address, requestsPerHour)) {
+            throw new IllegalArgumentException("تعداد درخواست‌ها بیش از حد مجاز است. بعداً دوباره تلاش کنید.");
+        }
         // Block public self-registration if the mobile number already belongs to any user or an approved request.
         if (!users.findByMobile(mobile).isEmpty() || access.hasApprovedRequestForMobile(mobile)) {
             throw new IllegalArgumentException(
@@ -111,9 +115,6 @@ public class AccessRequestService {
         String email = validateRegistrationEmail(rawEmail, mobile, requireEmailAndNote);
         String cleanNote = requireEmailAndNote ? requiredNote(note) : limited(note);
         ChatBot bot = openChatBot(chatbotId);
-        if (!perAddress.allow(address, requestsPerHour)) {
-            throw new IllegalArgumentException("تعداد درخواست‌ها بیش از حد مجاز است. بعداً دوباره تلاش کنید.");
-        }
         store(bot, null, name, email, mobile, cleanNote);
     }
 
@@ -165,8 +166,9 @@ public class AccessRequestService {
     }
 
     /**
-     * Gives access. A known mobile number adds the chatbot to that account, whose sign-in method, groups and state are
-     * not changed. A new number gets an account that can only sign in with a one-time code.
+     * Gives access. The request of a signed-in person adds the chatbot to that account, whose sign-in method, groups and
+     * state are not changed. A public request gets a new account that can only sign in with a one-time code, and is
+     * refused when its mobile number has an account by now. That person asks again after signing in.
      */
     @Transactional
     public void approve(User actor, long requestId, DocumentLimit limit, String note) {

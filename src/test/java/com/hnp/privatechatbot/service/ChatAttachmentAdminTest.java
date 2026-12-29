@@ -50,7 +50,7 @@ class ChatAttachmentAdminTest {
 
     @Test
     void listingKeepsTheConversationAndStillShowsAnUnsentDraft() {
-        when(attachmentRepository.searchForAdmin(eq(""), any(Pageable.class)))
+        when(attachmentRepository.searchForAdmin(eq(""), eq(true), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(boundFile(), draftFile())));
         when(attachmentRepository.count()).thenReturn(2L);
         when(attachmentRepository.sumAllBytes()).thenReturn(3000L);

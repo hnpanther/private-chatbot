@@ -3,10 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.PcbUI.bindBulkSelect('attachmentsTable', 'attachmentBulkForm');
     const retentionForm = document.getElementById('retentionForm');
     retentionForm?.addEventListener('submit', (event) => {
-        if (retentionForm.dataset.pcbConfirmed === '1') {
-            delete retentionForm.dataset.pcbConfirmed;
-            return;
-        }
+        if (retentionForm.dataset.pcbConfirmed === '1') return;
         const days = Number(document.getElementById('retentionDays').value);
         if (days > 0) {
             event.preventDefault();
@@ -14,9 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 + ' روز از بارگذاری آن‌ها گذشته برای همیشه حذف می‌شوند. ادامه می‌دهید؟';
             window.PcbUI.confirm(msg, { title: 'تأیید پاک‌سازی خودکار', confirmLabel: 'بله، ذخیره و اعمال شود', danger: true })
                 .then((ok) => {
-                    if (!ok) return;
-                    retentionForm.dataset.pcbConfirmed = '1';
-                    retentionForm.requestSubmit();
+                    if (ok) window.PcbUI.submitConfirmed(retentionForm);
                 });
         }
     });

@@ -20,9 +20,9 @@ public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback
 
     List<MessageFeedback> findBySessionIdAndMessageIdIsNotNull(Long sessionId);
 
-    long countByHelpful(boolean helpful);
+    long countByHelpfulAndSessionArchivedAtIsNull(boolean helpful);
 
-    long countByHelpfulAndReviewed(boolean helpful, boolean reviewed);
+    long countByHelpfulAndReviewedAndSessionArchivedAtIsNull(boolean helpful, boolean reviewed);
 
     /** The review view runs without a database session, so its associations are loaded here. */
     @Override
@@ -31,7 +31,8 @@ public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback
 
     /**
      * Review queue, newest first. Null filters match everything. The text is searched in the question,
-     * answer, comment, review note and user.
+     * answer, comment, review note and user. A conversation that its owner deleted is visible only in the archive of
+     * the full administrator, so its copies are left out here.
      */
     default Page<MessageFeedback> searchQueue(String q, Boolean helpful, Boolean reviewed, Long botId,
                                               Pageable pageable) {
@@ -43,6 +44,7 @@ public interface MessageFeedbackRepository extends JpaRepository<MessageFeedback
             var user = session.join("user");
             var filter = TextSearch.matches(cb, q, List.of(row.get("question"), row.get("answer"),
                     row.get("comment"), row.get("reviewNote"), user.get("username"), user.get("fullName")));
+            filter = cb.and(filter, cb.isNull(session.get("archivedAt")));
             if (helpful != null) {
                 filter = cb.and(filter, cb.equal(row.get("helpful"), helpful));
             }

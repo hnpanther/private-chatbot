@@ -120,14 +120,17 @@ public class ChatController {
 
     private void populateCapabilityFlags(User user, ChatBot selectedBot, Model model) {
         boolean isAdmin = user.hasRole("ROLE_ADMIN");
-        model.addAttribute("canViewCitations", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_VIEW_CITATIONS));
-        model.addAttribute("canToggleThinking", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_THINKING_TOGGLE));
-        model.addAttribute("canUseAdvancedTools", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_ADVANCED_TOOLS));
-        model.addAttribute("canGiveFeedback", hasPermissionForBot(user, selectedBot, Permission.CHAT_FEEDBACK));
+        // Resolved once, because every evaluation reads the managers and departments of the chatbot.
+        java.util.Set<Permission> granted = chatbotAccessService != null && selectedBot != null
+                ? chatbotAccessService.effectivePermissionsForChatBot(user, selectedBot) : user.getEffectivePermissions();
+        model.addAttribute("canViewCitations", isAdmin || granted.contains(Permission.CHAT_VIEW_CITATIONS));
+        model.addAttribute("canToggleThinking", isAdmin || granted.contains(Permission.CHAT_THINKING_TOGGLE));
+        model.addAttribute("canUseAdvancedTools", isAdmin || granted.contains(Permission.CHAT_ADVANCED_TOOLS));
+        model.addAttribute("canGiveFeedback", granted.contains(Permission.CHAT_FEEDBACK));
         model.addAttribute("feedbackReasons", FeedbackReason.values());
-        model.addAttribute("canCopyReply", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_COPY_REPLY));
-        model.addAttribute("canCopyCode", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_COPY_CODE));
-        model.addAttribute("canDownloadVisual", isAdmin || hasPermissionForBot(user, selectedBot, Permission.CHAT_DOWNLOAD_VISUAL));
+        model.addAttribute("canCopyReply", isAdmin || granted.contains(Permission.CHAT_COPY_REPLY));
+        model.addAttribute("canCopyCode", isAdmin || granted.contains(Permission.CHAT_COPY_CODE));
+        model.addAttribute("canDownloadVisual", isAdmin || granted.contains(Permission.CHAT_DOWNLOAD_VISUAL));
         ChatAttachmentPolicyService.Policy files = selectedBot != null
                 ? attachmentPolicy.resolveForChatBot(user, selectedBot)
                 : attachmentPolicy.resolve(user);
@@ -140,13 +143,6 @@ public class ChatController {
         model.addAttribute("attachmentFormats", files.formats());
         model.addAttribute("attachmentMaxFiles", files.maxFilesPerMessage());
         model.addAttribute("attachmentExtensions", extensions(files.formats()));
-    }
-
-    private boolean hasPermissionForBot(User user, ChatBot bot, Permission permission) {
-        if (chatbotAccessService != null && bot != null) {
-            return chatbotAccessService.hasPermissionForChatBot(user, bot, permission);
-        }
-        return user.hasPermission(permission);
     }
 
     /** JPEG also accepts the {@code jpg} filename alias. */

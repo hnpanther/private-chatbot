@@ -255,7 +255,9 @@ public class UserService implements UserDetailsService {
 
         String previousMobile = user.getMobile();
         String previousEmail = user.getEmail();
-        String normalizedEmail = normalizeAndValidateEmail(req.getEmail(), user.getId());
+        // An address stored before these rules, such as admin@localhost, must not block other changes of the account.
+        String normalizedEmail = previousEmail != null && previousEmail.equals(req.getEmail()) ? previousEmail
+                : normalizeAndValidateEmail(req.getEmail(), user.getId());
 
         user.setFullName(req.getFullName());
         user.setEmail(normalizedEmail);

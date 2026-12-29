@@ -56,6 +56,9 @@ public class ReportAnswerService {
     private final LlmService llmService;
     private final ShamsiDateUtil shamsi;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.ChatbotAccessService chatbotAccessService;
+
     /**
      * Returns null when no permitted report fits, so the ordinary answer path continues. A chatbot without
      * reports costs one short query here, and nothing at all while the report database is disabled.
@@ -94,7 +97,9 @@ public class ReportAnswerService {
     /** Without {@code CHAT_VIEW_CITATIONS}, neither the user nor the model receives the name of the report. */
     private LlmService.RagRetrievalResult run(User user, ChatBot bot, DataReport report, ReportPlanner.Choice choice,
                                               Collection<Department> scope, String conversation) {
-        boolean named = user.hasPermission(Permission.CHAT_VIEW_CITATIONS);
+        // A department manager is an ordinary user in the chatbots of other departments.
+        boolean named = chatbotAccessService == null ? user.hasPermission(Permission.CHAT_VIEW_CITATIONS)
+                : chatbotAccessService.hasPermissionForChatBot(user, bot, Permission.CHAT_VIEW_CITATIONS);
         String name = named ? "گزارش «" + report.getTitle() + "»" : "این درخواست";
         ReportValues values = ReportValues.read(choice.report().parameters(), choice.values(), conversation);
         if (!values.questions().isEmpty()) {

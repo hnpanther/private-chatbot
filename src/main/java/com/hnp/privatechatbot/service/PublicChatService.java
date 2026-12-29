@@ -60,6 +60,9 @@ public class PublicChatService {
     private final LlmService llmService;
     private final ChatCapacity chatCapacity;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatbotAccessService chatbotAccessService;
+
     /** Dedicated in-flight counter isolating public concurrency from internal staff capacity. */
     private final AtomicInteger publicInFlight = new AtomicInteger(0);
 
@@ -290,7 +293,9 @@ public class PublicChatService {
         try {
             LlmService.RagRetrievalResult rag = DocumentsOnlyPolicy.smallTalk(bot, message);
             if (rag == null) {
-                rag = DocumentsOnlyPolicy.enforce(bot, llmService.retrieveRag(bot, historySnapshot, message), false);
+                java.util.Set<Long> open = chatbotAccessService == null ? null : chatbotAccessService.publicDocuments(bot);
+                rag = DocumentsOnlyPolicy.enforce(bot, open == null ? llmService.retrieveRag(bot, historySnapshot, message)
+                        : llmService.retrieveRag(bot, historySnapshot, message, open), false);
             }
             List<RagCitationDto> publicCitations = sanitizePublicCitations(bot, rag);
             if (!bot.isPublicShowSources() && rag != null) {

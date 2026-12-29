@@ -279,6 +279,15 @@ public class ChatbotAccessRepository {
         return count != null && count > 0;
     }
 
+    /** True when one of these groups was given all documents of this chatbot on the access page. */
+    public boolean hasUnrestrictedRole(long chatbotId, Collection<Long> roleIds) {
+        if (roleIds.isEmpty()) return false;
+        List<Object> params = new ArrayList<>(roleIds);
+        params.add(chatbotId);
+        return db.queryForObject("SELECT count(*) FROM chatbot_role_limits WHERE all_documents = TRUE AND role_id IN ("
+                + marks(roleIds.size()) + ") AND chatbot_id = ?", Long.class, params.toArray()) > 0;
+    }
+
     /** Creates or updates the access of one person, so approving twice cannot create two rows. */
     public void saveMember(long chatbotId, long userId, DocumentLimit limit, String actor) {
         saveMember(chatbotId, userId, limit, true, actor);
@@ -294,6 +303,14 @@ public class ChatbotAccessRepository {
         long id = db.queryForObject("SELECT id FROM chatbot_members WHERE chatbot_id = ? AND user_id = ?", Long.class, chatbotId, userId);
         replace("chatbot_member_categories", "member_id", "category_id", id, limit.categoryIds());
         replace("chatbot_member_documents", "member_id", "document_id", id, limit.documentIds());
+    }
+
+    /** Blocks a person. The categories and documents of an existing row stay, so a later release restores the same limit. */
+    public void blockMember(long chatbotId, long userId, String actor) {
+        if (db.update("UPDATE chatbot_members SET access_enabled = FALSE, granted_by = ? WHERE chatbot_id = ? AND user_id = ?",
+                actor, chatbotId, userId) == 0) {
+            saveMember(chatbotId, userId, DocumentLimit.all(), false, actor);
+        }
     }
 
     /** Toggles {@code access_enabled} for an existing chatbot member row and returns the new state. */

@@ -152,6 +152,13 @@ class FeedbackControllerTest {
 
         rate(owner, reply.getId(), "{\"helpful\":false,\"reason\":\"OUTDATED\"}", 200);
         assertThat(feedback.findById(id).orElseThrow().isReviewed()).isFalse();
+
+        // A conversation that its owner deleted is visible only in the archive of the full administrator.
+        session.setArchivedAt(LocalDateTime.now());
+        sessions.save(session);
+        mvc.perform(get("/admin/feedback").with(reviewer)).andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("سپرده چقدر است؟"))));
+        assertThat(feedback.countByHelpfulAndSessionArchivedAtIsNull(false)).isZero();
     }
 
     @Test

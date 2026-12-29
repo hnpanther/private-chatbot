@@ -106,8 +106,9 @@ public class FeedbackService {
         }
         return new Queue(rows.getContent().stream().map(this::toItem).toList(),
                 rows.getTotalElements(), current, rows.getTotalPages(),
-                feedbackRepository.countByHelpful(true), feedbackRepository.countByHelpful(false),
-                feedbackRepository.countByHelpfulAndReviewed(false, false));
+                feedbackRepository.countByHelpfulAndSessionArchivedAtIsNull(true),
+                feedbackRepository.countByHelpfulAndSessionArchivedAtIsNull(false),
+                feedbackRepository.countByHelpfulAndReviewedAndSessionArchivedAtIsNull(false, false));
     }
 
     /** Marks an item as reviewed, or returns it to the queue. The note is kept in both cases. */

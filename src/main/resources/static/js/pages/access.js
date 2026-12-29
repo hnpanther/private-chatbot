@@ -383,7 +383,8 @@ function toggleMemberAccessMode() {
     const fs = document.getElementById('limitFieldset');
     if (fs) {
         fs.hidden = blocking;
-        fs.querySelectorAll('input').forEach(i => { if (blocking) i.disabled = true; });
+        // Enabled again as well, otherwise the choice of documents is missing from every later submit.
+        fs.querySelectorAll('input').forEach(i => { i.disabled = blocking; });
     }
     if (!blocking) toggleLimit();
 }

@@ -91,12 +91,20 @@ public class ChatbotAccessService {
                 .sorted(Comparator.comparing(ChatBot::getName)).toList();
     }
 
+    /**
+     * Chatbots where this person is named as a manager. {@link ChatbotDelegationService} turns each of them into the
+     * right to manage documents, so chatbots from a department permission must never be added here.
+     */
     @Transactional(readOnly = true)
     public List<ChatBot> managedChatBots(User user) {
+        return managedChatBots(user, null);
+    }
+
+    /** The own chatbots, and those of the department tree when the person holds {@code departmentPermission}. */
+    private List<ChatBot> managedChatBots(User user, Permission departmentPermission) {
         if (user == null || user.getId() == null) return List.of();
         Set<Long> ids = new LinkedHashSet<>(access.managedChatbots(user.getId()));
-        if (user.hasRole("ROLE_DEPT_ADMIN") || user.hasPermission(Permission.DEPT_MANAGE_ACCESS)
-                || user.hasPermission(Permission.DEPT_MANAGE_TICKETS)) {
+        if (departmentPermission != null && (user.hasRole("ROLE_DEPT_ADMIN") || user.hasPermission(departmentPermission))) {
             ids.addAll(departmentManagedChatbotIds(user));
         }
         return ids.isEmpty() ? List.of() : chatBots.findAllById(ids).stream()
@@ -229,14 +237,24 @@ public class ChatbotAccessService {
         return botIds;
     }
 
-    /** Chatbots whose requests, members, and tickets this person may review: all for full admins. */
+    /** Chatbots whose requests and members this person may review: all for full admins. */
     @Transactional(readOnly = true)
     public List<ChatBot> reviewableChatBots(User actor) {
         if (actor.hasRole("ROLE_ADMIN") || actor.hasPermission(Permission.ADMIN_MANAGE_ACCESS)
                 || actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
             return chatBots.findAll().stream().sorted(Comparator.comparing(ChatBot::getName)).toList();
         }
-        return managedChatBots(actor);
+        return managedChatBots(actor, Permission.DEPT_MANAGE_ACCESS);
+    }
+
+    /** Chatbots whose support tickets this person may answer. The right to manage access does not include them. */
+    @Transactional(readOnly = true)
+    public List<ChatBot> ticketChatBots(User actor) {
+        if (actor.hasRole("ROLE_ADMIN") || actor.hasPermission(Permission.ADMIN_MANAGE_TICKETS)
+                || actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
+            return chatBots.findAll().stream().sorted(Comparator.comparing(ChatBot::getName)).toList();
+        }
+        return managedChatBots(actor, Permission.DEPT_MANAGE_TICKETS);
     }
 
     /** Throws {@link SecurityException} for a chatbot outside {@link #reviewableChatBots}. */
@@ -245,7 +263,7 @@ public class ChatbotAccessService {
                 || actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
             return;
         }
-        boolean allowed = managedChatBots(actor).stream().anyMatch(b -> b.getId().equals(chatbotId));
+        boolean allowed = reviewableChatBots(actor).stream().anyMatch(b -> b.getId().equals(chatbotId));
         if (!allowed) {
             throw new SecurityException("شما مدیر این چت‌بات نیستید.");
         }
@@ -286,7 +304,8 @@ public class ChatbotAccessService {
                 : access.allowedDocumentsForRoles(bot.getId(), roleIds);
 
         Set<Long> deptAllowed = null;
-        if (userAllowed == null && !explicitUnrestrictedUser
+        // All documents given to a group are not taken away by a limited department.
+        if (userAllowed == null && !explicitUnrestrictedUser && !access.hasUnrestrictedRole(bot.getId(), roleIds)
                 && user.getDepartments() != null && !user.getDepartments().isEmpty()) {
             Set<Long> effectiveDeptIds = DepartmentHierarchyUtil
                     .expandWithDescendants(user.getDepartments(), departments.findAll(), true)
@@ -328,6 +347,19 @@ public class ChatbotAccessService {
         return result;
     }
 
+    /**
+     * Documents that a visitor of the public page may read, or {@code null} when no document of this chatbot is
+     * restricted. Nobody is signed in there, so a document with a restricted audience is always left out.
+     */
+    @Transactional(readOnly = true)
+    public Set<Long> publicDocuments(ChatBot bot) {
+        Set<Long> restricted = access.restrictedDocumentIds(bot.getId());
+        if (restricted.isEmpty()) return null;
+        Set<Long> open = new HashSet<>(access.allEnabledDocumentIds(bot.getId()));
+        open.removeAll(restricted);
+        return open;
+    }
+
     // ── Settings of a chatbot (full administrator) ────────────────────────────
 
     public Map<Long, List<Long>> departmentsByChatbot() {
@@ -342,7 +374,13 @@ public class ChatbotAccessService {
     @Transactional
     public void saveSettings(ChatBot bot, Collection<Long> departmentIds, Collection<String> managerNames) {
         Set<Long> further = new LinkedHashSet<>(departmentIds);
-        further.remove(bot.getDepartment().getId());
+        // The owner needs no row. An existing one limits its documents and is changed only on the access page.
+        long owner = bot.getDepartment().getId();
+        if (access.departmentsByChatbot().getOrDefault(bot.getId(), List.of()).contains(owner)) {
+            further.add(owner);
+        } else {
+            further.remove(owner);
+        }
         if (departments.findAllById(further).size() != further.size()) {
             throw new IllegalArgumentException("واحد سازمانی انتخاب‌شده پیدا نشد.");
         }
@@ -452,7 +490,8 @@ public class ChatbotAccessService {
         Member member = member(memberId);
         requireReviewer(actor, member.chatbotId());
         requireLimit(member.chatbotId(), limit);
-        access.saveMember(member.chatbotId(), member.userId(), limit, actor.getUsername());
+        // A new limit must not open the chatbot to a blocked person.
+        access.saveMember(member.chatbotId(), member.userId(), limit, member.accessEnabled(), actor.getUsername());
         log.info("Chatbot access changed: memberId={}, {}, actor={}", memberId, limit, actor.getUsername());
     }
 
@@ -476,7 +515,7 @@ public class ChatbotAccessService {
         return next;
     }
 
-    /** Grants or explicitly blocks a user's access to a chatbot by username or mobile number. */
+    /** Grants or explicitly blocks a user's access to a chatbot. A block keeps the document limit for a later release. */
     @Transactional
     public void grantByName(User actor, long chatbotId, String account, DocumentLimit limit, boolean accessEnabled) {
         requireReviewer(actor, chatbotId);
@@ -484,8 +523,11 @@ public class ChatbotAccessService {
             requireLimit(chatbotId, limit);
         }
         User person = account(account == null ? "" : account.strip());
-        access.saveMember(chatbotId, person.getId(), accessEnabled ? limit : new DocumentLimit(true, List.of(), List.of()),
-                accessEnabled, actor.getUsername());
+        if (accessEnabled) {
+            access.saveMember(chatbotId, person.getId(), limit, actor.getUsername());
+        } else {
+            access.blockMember(chatbotId, person.getId(), actor.getUsername());
+        }
         log.info("Chatbot access saved: chatbotId={}, userId={}, enabled={}, actor={}",
                 chatbotId, person.getId(), accessEnabled, actor.getUsername());
     }
@@ -588,6 +630,9 @@ public class ChatbotAccessService {
                     validUsers.add(account(trimmed).getId());
                 }
             }
+        }
+        if (roleRepository.findAllById(validRoles).size() != validRoles.size()) {
+            throw new IllegalArgumentException("گروه دسترسی انتخاب‌شده یافت نشد.");
         }
         if (restricted && validRoles.isEmpty() && validUsers.isEmpty()) {
             throw new IllegalArgumentException("برای محدود کردن سند، حداقل یک گروه یا یک کاربر مجاز را مشخص کنید.");

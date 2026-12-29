@@ -230,7 +230,7 @@ The number is not verified when the request is sent. The first code proves that 
 
 **Update from a version before December 2026:**
 
-- Migrations V12 to V15 run at the first start. V14 rewrites the table of passages and builds its indexes again, which takes some minutes for every 10,000 passages. Do not stop the application during this time.
+- Migrations V12 to V18 run at the first start. V14 rewrites the table of passages and builds its indexes again, which takes some minutes for every 10,000 passages. Do not stop the application during this time.
 - **`/api/v1/external` is now off.** If n8n or another system uses it, set `EXTERNAL_RAG_API_ENABLED=true`.
 - A chatbot with its own server address no longer sends the global `AI_API_KEY` to it. Enter a key in that chatbot if its server needs one.
 - `ADMIN_MANAGE_USERS` no longer allows changing administrators or giving permissions that the person does not have. Groups are managed only by full administrators.

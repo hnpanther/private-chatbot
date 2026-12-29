@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!-- Document categories (/admin/documents/categories). They limit what single users may read in a chatbot. -->
-<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -21,7 +22,8 @@
                 <h1 class="page-title"><i class="bi bi-bookmarks" style="color:var(--brand);"></i><span>دسته‌های سند</span></h1>
                 <p class="page-subtitle">هر سند می‌تواند چند دسته داشته باشد. دسترسی یک کاربر را می‌توان به چند دسته از اسناد چت‌بات محدود کرد.</p>
             </div>
-            <a class="pcb-btn" th:href="@{/admin/documents}">بازگشت به اسناد</a>
+            <a class="pcb-btn" th:href="@{/admin/documents}"
+               sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS','BOT_GRANT_MANAGE_RAG')">بازگشت به اسناد</a>
         </div>
 
         <div th:if="${success}" class="pcb-alert pcb-alert-success">

@@ -69,7 +69,7 @@ public class SupportTicketService {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        String number = "TK-" + now.format(NUMBER_DATE) + "-" + String.format("%04d", RANDOM.nextInt(10_000));
+        String number = ticketNumber(now);
         long id = tickets.createTicket(number, user.getId(), chatbotId, cleanSubject, cleanCategory, cleanPriority, now);
         tickets.addMessage(id, user.getId(), false, cleanBody, now);
         log.info("Support ticket created: id={}, number={}, user={}, chatbotId={}", id, number, user.getUsername(), chatbotId);
@@ -124,7 +124,7 @@ public class SupportTicketService {
 
     @Transactional(readOnly = true)
     public List<ChatBot> manageableChatBots(User actor) {
-        return accessService.reviewableChatBots(actor);
+        return accessService.ticketChatBots(actor);
     }
 
     @Transactional(readOnly = true)
@@ -183,7 +183,7 @@ public class SupportTicketService {
         if (isGlobalTicketManager(actor)) {
             return null;
         }
-        return accessService.reviewableChatBots(actor).stream().map(ChatBot::getId).toList();
+        return accessService.ticketChatBots(actor).stream().map(ChatBot::getId).toList();
     }
 
     private void requireAdminTicketAccess(User actor, TicketSummary summary) {
@@ -193,13 +193,25 @@ public class SupportTicketService {
         if (summary.chatbotId() == null) {
             throw new SecurityException("تیکت‌های عمومی سامانه فقط توسط مدیر کل قابل بررسی است.");
         }
-        accessService.requireReviewer(actor, summary.chatbotId());
+        if (accessService.ticketChatBots(actor).stream().noneMatch(bot -> bot.getId().equals(summary.chatbotId()))) {
+            throw new SecurityException("شما مجوز بررسی تیکت‌های این چت‌بات را ندارید.");
+        }
     }
 
     private static void requireCanUseTickets(User user) {
         if (user == null || (!user.hasRole("ROLE_ADMIN") && !user.hasPermission(Permission.TICKET_USE))) {
             throw new SecurityException("گروه دسترسی شما مجوز ثبت تیکت پشتیبانی را ندارد.");
         }
+    }
+
+    /** Four random digits repeat within a day, so a used number is drawn again and becomes longer when needed. */
+    private String ticketNumber(LocalDateTime now) {
+        String day = "TK-" + now.format(NUMBER_DATE) + "-";
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String number = day + String.format(Locale.ROOT, "%04d", RANDOM.nextInt(10_000));
+            if (!tickets.numberExists(number)) return number;
+        }
+        return day + String.format(Locale.ROOT, "%09d", RANDOM.nextInt(1_000_000_000));
     }
 
     private TicketSummary loadTicket(long ticketId) {

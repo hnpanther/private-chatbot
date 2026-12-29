@@ -216,6 +216,22 @@
         <span>مدیریت کاربران</span>
     </a>
 
+    <!-- The next two entries are for groups without the page that normally links to them. -->
+    <a th:href="@{/admin/users/import}"
+       sec:authorize="hasAuthority('PERM_ADMIN_IMPORT_USERS') and !hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_USERS')"
+       th:classappend="${activeTab == 'user-import'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-file-earmark-spreadsheet"></i>
+        <span>ورود گروهی کاربران</span>
+    </a>
+    <a th:href="@{/admin/documents/categories}"
+       sec:authorize="hasAnyAuthority('PERM_ADMIN_MANAGE_CATEGORIES','PERM_ADMIN_MANAGE_ACCESS') and !hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_DOCUMENTS','BOT_GRANT_MANAGE_RAG')"
+       th:classappend="${activeTab == 'documents'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-bookmarks"></i>
+        <span>دسته‌های سند</span>
+    </a>
+
     <a th:href="@{/admin/roles}"
        sec:authorize="hasAuthority('ROLE_ADMIN')"
        th:classappend="${activeTab == 'roles'} ? 'active' : ''"

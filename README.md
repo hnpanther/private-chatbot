@@ -1473,6 +1473,7 @@ private-chatbot/
 | GET    | /admin/users                    | User management, per-user token quota overrides, and bulk Excel import |
 | POST   | /admin/users/create             | Create a user |
 | GET    | /admin/users/import-template    | Download sample offline Excel (`.xlsx`) template for bulk user import |
+| GET    | /admin/users/import             | Import form for groups with `ADMIN_IMPORT_USERS` but without the account list |
 | POST   | /admin/users/import             | Bulk import users from `.xlsx` (`ROLE_ADMIN`, `ADMIN_MANAGE_USERS`, or `ADMIN_IMPORT_USERS`) |
 | POST   | /admin/users/{id}/update        | Update user roles, departments, login type, and token limits |
 | POST   | /admin/users/{id}/toggle        | Enable/disable a user |

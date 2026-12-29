@@ -68,6 +68,9 @@ class PublicChatbotSecurityAndLimitsTest {
     private PublicChatUsageRepository usageRepository;
 
     @Autowired
+    private com.hnp.privatechatbot.repository.KnowledgeDocumentRepository documentRepository;
+
+    @Autowired
     private AppSettingService appSettingService;
 
     @Autowired
@@ -116,6 +119,31 @@ class PublicChatbotSecurityAndLimitsTest {
         usageRepository.deleteAll();
         appSettingService.updatePublicChatSettings(
                 true, 8000L, 200000L, 50000L, 20, 3, 2000, 1024, 6, "test");
+    }
+
+    /** Nobody is signed in on the public page, so a document with a restricted audience never reaches it. */
+    @Test
+    void publicPageNeverSearchesDocumentsWithARestrictedAudience() throws Exception {
+        com.hnp.privatechatbot.entity.KnowledgeDocument open = publicDocument("open.pdf", false);
+        com.hnp.privatechatbot.entity.KnowledgeDocument secret = publicDocument("secret.pdf", true);
+        try {
+            when(llmService.retrieveRag(any(), anyList(), anyString(), any()))
+                    .thenReturn(new LlmService.RagRetrievalResult("[منبع: open.pdf | p.1]\nمتن", List.of()));
+            publicChatService.sendSync("public-support-a", "session-restricted", "سلام، مهلت چقدر است؟", "10.9.8.7");
+            org.mockito.Mockito.verify(llmService).retrieveRag(any(), anyList(), anyString(), org.mockito.ArgumentMatchers.eq(Set.of(open.getId())));
+            org.mockito.Mockito.verify(llmService, org.mockito.Mockito.never()).retrieveRag(any(), anyList(), anyString());
+        } finally {
+            documentRepository.deleteAllById(List.of(open.getId(), secret.getId()));
+        }
+    }
+
+    private com.hnp.privatechatbot.entity.KnowledgeDocument publicDocument(String name, boolean restricted) {
+        var doc = new com.hnp.privatechatbot.entity.KnowledgeDocument();
+        doc.setOriginalFilename(name);
+        doc.setStoredPath("documents/none/" + java.util.UUID.randomUUID());
+        doc.setRestrictedAudience(restricted);
+        doc.setAssignedChatBots(new java.util.HashSet<>(Set.of(publicBotA)));
+        return documentRepository.save(doc);
     }
 
     @Test

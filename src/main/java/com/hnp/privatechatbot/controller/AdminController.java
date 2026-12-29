@@ -132,6 +132,19 @@ public class AdminController {
                 .body(bytes);
     }
 
+    /** Import form for a group that may import accounts but not open the account list. */
+    @GetMapping("/users/import")
+    public String userImportPage() {
+        return "admin/user-import";
+    }
+
+    /** The account list, or the import form when this person may not open the list. */
+    private static String afterImport(Authentication authentication) {
+        boolean list = authentication.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority())
+                || "PERM_ADMIN_MANAGE_USERS".equals(a.getAuthority()));
+        return list ? "redirect:/admin/users" : "redirect:/admin/users/import";
+    }
+
     /** Bulk-imports user accounts from an uploaded Excel (.xlsx) file. */
     @PostMapping("/users/import")
     public String importUsersFromExcel(@RequestParam("file") org.springframework.web.multipart.MultipartFile file,
@@ -139,7 +152,7 @@ public class AdminController {
                                        RedirectAttributes ra) {
         if (userExcelImportService == null) {
             ra.addFlashAttribute("error", "سرویس ورود گروهی اکسل فعال نیست.");
-            return "redirect:/admin/users";
+            return afterImport(authentication);
         }
         try {
             var report = userExcelImportService.importUsers(file, authentication.getName());
@@ -160,7 +173,7 @@ public class AdminController {
             log.warn("Excel import error: {}", e.getMessage());
             ra.addFlashAttribute("error", e.getMessage());
         }
-        return "redirect:/admin/users";
+        return afterImport(authentication);
     }
 
     /** Updates an existing user's profile, optional password, roles, and departments. */

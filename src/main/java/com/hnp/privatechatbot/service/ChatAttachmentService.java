@@ -403,14 +403,20 @@ public class ChatAttachmentService {
      */
     @Transactional(readOnly = true)
     public AdminAttachmentListing listForAdmin(String query, int page) {
+        return listForAdmin(query, page, true);
+    }
+
+    /** @param archived true only for the full administrator, who alone may see conversations deleted by their owner */
+    @Transactional(readOnly = true)
+    public AdminAttachmentListing listForAdmin(String query, int page, boolean archived) {
         String q = com.hnp.privatechatbot.util.TextSearch.clean(query);
         int safePage = Math.max(page, 0);
         Page<ChatAttachment> result = attachmentRepository.searchForAdmin(
-                q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
+                q, archived, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
         if (result.getTotalPages() > 0 && safePage >= result.getTotalPages()) {
             safePage = result.getTotalPages() - 1;
             result = attachmentRepository.searchForAdmin(
-                    q, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
+                    q, archived, PageRequest.of(safePage, ADMIN_PAGE_SIZE));
         }
         List<AdminAttachmentRow> rows = new ArrayList<>();
         for (ChatAttachment row : result.getContent()) {

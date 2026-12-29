@@ -341,6 +341,97 @@ class RegistrationFlowTest {
                 .with(csrf()));
     }
 
+    @Test
+    void blockingKeepsTheLimitAndANewLimitDoesNotUnblock() {
+        User root = userService.findByUsername("admin");
+        User person = account("limited-" + tag, "ROLE_USER", null);
+        KnowledgeDocument doc = document(bot);
+        document(bot);
+        access.grant(root, bot.getId(), person, new DocumentLimit(false, List.of(), List.of(doc.getId())));
+        long row = access.members(List.of(bot), person.getUsername(), 0).rows().getFirst().id();
+
+        access.grantByName(root, bot.getId(), person.getUsername(), DocumentLimit.all(), false);
+        assertThat(chat.getAccessibleChatBots(person)).isEmpty();
+        access.changeLimit(root, row, new DocumentLimit(false, List.of(), List.of(doc.getId())));
+        assertThat(chat.getAccessibleChatBots(person)).isEmpty();
+        assertThat(access.toggleMemberAccess(root, row)).isTrue();
+        assertThat(access.allowedDocuments(person, bot)).containsExactly(doc.getId());
+    }
+
+    @Test
+    void chatbotFormKeepsTheLimitOfTheOwningDepartmentAndAGroupWithAllDocumentsWins() {
+        User root = userService.findByUsername("admin");
+        User person = account("unit-" + tag, "ROLE_USER", unit);
+        KnowledgeDocument doc = document(bot);
+        document(bot);
+        access.saveDepartmentAccess(root, bot.getId(), unit.getId(), new DocumentLimit(false, List.of(), List.of(doc.getId())));
+        access.saveSettings(bot, List.of(), List.of());
+        assertThat(access.allowedDocuments(person, bot)).containsExactly(doc.getId());
+
+        long role = roles.findByName("ROLE_USER").orElseThrow().getId();
+        access.saveRoleLimit(root, bot.getId(), role, DocumentLimit.all());
+        assertThat(access.allowedDocuments(person, bot)).isNull();
+        access.deleteRoleLimit(root, access.roleLimits(List.of(bot), "", 0).rows().getFirst().id());
+    }
+
+    /** A background job may save a copy of the document that it read before the audience was restricted. */
+    @Test
+    void savingAnOlderCopyKeepsTheRestrictedAudience() {
+        KnowledgeDocument old = document(bot);
+        access.saveDocumentAudience(old.getId(), true, List.of(), List.of(manager.getUsername()));
+        old.setChunkCount(3);
+        documents.save(old);
+        assertThat(documents.findById(old.getId()).orElseThrow().isRestrictedAudience()).isTrue();
+        assertThatThrownBy(() -> access.saveDocumentAudience(old.getId(), true, List.of(999_999L), List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /** The right to answer tickets of a department opens neither its access page nor its documents. */
+    @Test
+    void ticketPermissionOpensOnlyTickets() throws Exception {
+        Role group = new Role("ROLE_TICKETS_" + tag, "Tickets only");
+        group.setPermissions(java.util.EnumSet.of(Permission.CHAT_USE, Permission.DEPT_MANAGE_TICKETS));
+        roles.save(group);
+        User person = account("tickets-" + tag, "ROLE_USER", unit);
+        person.setRoles(new HashSet<>(Set.of(group)));
+        users.save(person);
+
+        assertThat(userService.loadUserByUsername(person.getUsername()).getAuthorities()).extracting(Object::toString)
+                .doesNotContain("BOT_MANAGER", "BOT_GRANT_MANAGE_RAG");
+        assertThat(access.ticketChatBots(person)).extracting(ChatBot::getId).contains(bot.getId());
+        assertThat(access.reviewableChatBots(person)).isEmpty();
+        mvc.perform(get("/admin/tickets").with(as(person))).andExpect(status().isOk());
+        mvc.perform(get("/admin/tickets/999999").with(as(person))).andExpect(status().isNotFound());
+        mvc.perform(get("/admin/access").with(as(person))).andExpect(status().isForbidden());
+        mvc.perform(get("/admin/documents").with(as(person))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void anActionReturnsToTheSearchOfTheSameTabOnly() throws Exception {
+        User root = userService.findByUsername("admin");
+        access.grant(root, bot.getId(), account("state-" + tag, "ROLE_USER", null), DocumentLimit.all());
+        long row = access.members(List.of(bot), tag, 0).rows().getFirst().id();
+        mvc.perform(post("/admin/access/members/" + row + "/toggle").param("listState", "?view=members&q=" + tag)
+                .with(as(root)).with(csrf())).andExpect(redirectedUrlPattern("/admin/access?*q=" + tag + "*view=members"));
+        mvc.perform(post("/admin/access/members/" + row + "/toggle").param("listState", "?view=requests&q=" + tag)
+                .with(as(root)).with(csrf())).andExpect(redirectedUrl("/admin/access?view=members"));
+    }
+
+    @Test
+    void importPermissionAloneOpensTheImportPageButNotTheAccountList() throws Exception {
+        Role group = new Role("ROLE_IMPORT_" + tag, "Import only");
+        group.setPermissions(java.util.EnumSet.of(Permission.CHAT_USE, Permission.ADMIN_IMPORT_USERS));
+        roles.save(group);
+        User person = account("import-" + tag, "ROLE_USER", null);
+        person.setRoles(new HashSet<>(Set.of(group)));
+        users.save(person);
+        mvc.perform(get("/admin/users/import").with(as(person))).andExpect(status().isOk())
+                .andExpect(content().string(containsString("excelUsersFile")));
+        mvc.perform(get("/admin/users").with(as(person))).andExpect(status().isForbidden());
+        mvc.perform(multipart("/admin/users/import").file("file", new byte[0]).with(as(person)).with(csrf()))
+                .andExpect(redirectedUrl("/admin/users/import"));
+    }
+
     /** The authorities of a real sign-in, including those of a chatbot manager. */
     private RequestPostProcessor as(User person) {
         return user(userService.loadUserByUsername(person.getUsername()));

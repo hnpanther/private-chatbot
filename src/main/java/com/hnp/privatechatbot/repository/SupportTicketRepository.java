@@ -90,6 +90,10 @@ public class SupportTicketRepository {
             rs.getString("body"),
             rs.getObject("created_at", LocalDateTime.class));
 
+    public boolean numberExists(String ticketNumber) {
+        return db.queryForObject("SELECT count(*) FROM support_tickets WHERE ticket_number = ?", Long.class, ticketNumber) > 0;
+    }
+
     /** Inserts a new ticket and returns its generated ID. */
     public long createTicket(String ticketNumber, long userId, Long chatbotId, String subject,
                              String category, String priority, LocalDateTime now) {

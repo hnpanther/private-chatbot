@@ -35,8 +35,8 @@
             </div>
             <div class="pcb-field">
                 <label class="pcb-label" for="mobile">شماره تلفن همراه *</label>
-                <input type="tel" class="pcb-input mono" dir="ltr" id="mobile" name="mobile" inputmode="tel" maxlength="14"
-                       pattern="^\s*(\+?98|0098|0)?[9۹][0-9۰-۹\-\s]{9,12}\s*$"
+                <input type="tel" class="pcb-input mono" dir="ltr" id="mobile" name="mobile" inputmode="tel" maxlength="20"
+                       pattern="\s*\+?[0-9۰-۹\-\s]{10,18}"
                        title="شماره تلفن همراه باید ۱۱ رقم باشد و با 09 شروع شود (مثلاً 09112347633)"
                        placeholder="09112347633" autocomplete="tel" required th:value="${mobile}">
                 <span class="pcb-hint">شماره همراه ۱۱ رقمی با شروع 09 (مثلاً 09112347633) — پس از تأیید به‌عنوان نام کاربری ثبت می‌شود.</span>

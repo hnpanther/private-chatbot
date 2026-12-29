@@ -35,9 +35,10 @@ public class ListStateInterceptor implements HandlerInterceptor, WebMvcConfigure
     @Override
     public void postHandle(HttpServletRequest request, HttpServletResponse response, Object handler,
                            ModelAndView view) {
-        if (view == null || view.getViewName() == null || !LISTS.contains(view.getViewName())) {
-            return;
-        }
+        if (view == null || view.getViewName() == null) return;
+        // The access page adds the tab that shows the result, for example "redirect:/admin/access?view=members".
+        String[] redirect = view.getViewName().split("\\?view=", 2);
+        if (!LISTS.contains(redirect[0])) return;
         String state = request.getParameter("listState");
         if (state == null || !state.startsWith("?") || state.length() > MAX_LENGTH) {
             return;
@@ -46,6 +47,8 @@ public class ListStateInterceptor implements HandlerInterceptor, WebMvcConfigure
         MultiValueMap<String, String> given;
         try {
             given = UriComponentsBuilder.newInstance().query(state.substring(1)).build().getQueryParams();
+            // The search of another tab does not fit the tab with the result.
+            if (redirect.length == 2 && !redirect[1].equals(given.getFirst("view"))) return;
             FILTERS.stream().sorted().forEach(name -> {
                 String value = given.getFirst(name);
                 if (value != null && !value.isBlank()) {
@@ -60,7 +63,7 @@ public class ListStateInterceptor implements HandlerInterceptor, WebMvcConfigure
         }
         String query = target.build(true).toUriString();
         if (!query.isEmpty()) {
-            view.setViewName(view.getViewName() + query);
+            view.setViewName(redirect[0] + query);
         }
     }
 }

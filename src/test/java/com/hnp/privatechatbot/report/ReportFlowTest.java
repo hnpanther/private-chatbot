@@ -147,6 +147,13 @@ class ReportFlowTest {
         assertThat(hidden.appendix()).contains("> فیلترها: ", "زمان دریافت").doesNotContain(title, "گزارش");
         assertThat(hidden.contextText()).contains(LlmService.HIDDEN_SOURCE_RULE).doesNotContain(title);
         assertThat(ChatService.visibleCitations(seller, hidden.citations())).isEmpty();
+        // A manager of another department is an ordinary user of this chatbot.
+        Department owner = bot.getDepartment();
+        bot.setDepartment(hr);
+        bots.save(bot);
+        assertThat(answers.answer(manager, bot, List.of(), "فروش مهر").appendix()).doesNotContain(title);
+        bot.setDepartment(owner);
+        bots.save(bot);
         var shown = answers.answer(manager, bot, List.of(), "فروش مهر");
         assertThat(shown.appendix()).contains("> گزارش: " + title);
         assertThat(shown.contextText()).contains(title).doesNotContain(LlmService.HIDDEN_SOURCE_RULE);
@@ -154,7 +161,7 @@ class ReportFlowTest {
         plan("{\"report\": %d, \"values\": {}}");
         assertThat(answers.answer(seller, bot, List.of(), "فروش").directAnswer()).contains("از تاریخ").doesNotContain(title, "گزارش");
         assertThat(answers.answer(manager, bot, List.of(), "فروش").directAnswer()).contains(title);
-        assertThat(runs.findAll()).hasSize(2).allSatisfy(run -> assertThat(run.getReportTitle()).isEqualTo(title));
+        assertThat(runs.findAll()).hasSize(3).allSatisfy(run -> assertThat(run.getReportTitle()).isEqualTo(title));
     }
 
     @Test

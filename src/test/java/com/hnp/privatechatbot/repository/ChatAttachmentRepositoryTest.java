@@ -95,6 +95,17 @@ class ChatAttachmentRepositoryTest {
                 .containsExactly("bound-search");
     }
 
+    /** Only the full administrator may see files of a conversation that its owner deleted. */
+    @Test
+    void archivedConversationsAreLeftOutOnRequest() {
+        bound.getSession().setArchivedAt(LocalDateTime.now());
+        em.flush();
+        assertThat(attachmentRepository.searchForAdmin("", true, PageRequest.of(0, 20)).getContent())
+                .extracting(ChatAttachment::getId).contains("bound-search", "draft-search");
+        assertThat(attachmentRepository.searchForAdmin("", false, PageRequest.of(0, 20)).getContent())
+                .extracting(ChatAttachment::getId).contains("draft-search").doesNotContain("bound-search");
+    }
+
     private static ChatAttachment file(String id, String name, User owner, ChatBot bot) {
         ChatAttachment row = new ChatAttachment();
         row.setId(id);

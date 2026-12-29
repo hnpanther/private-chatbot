@@ -220,6 +220,19 @@
         });
     }
 
+    /**
+     * Sends a form whose question was answered with yes. The mark is removed only after every submit listener has
+     * seen it, because several of them ask for a confirmation. The next submit of the form asks again.
+     */
+    function submitConfirmed(form, submitter) {
+        form.dataset.pcbConfirmed = '1';
+        try {
+            if (submitter) form.requestSubmit(submitter); else form.requestSubmit();
+        } finally {
+            delete form.dataset.pcbConfirmed;
+        }
+    }
+
     // ── 3. Offline Clipboard Helper ──────────────────────────────────────────
 
     async function copyToClipboard(text) {
@@ -686,22 +699,13 @@
                 return;
             }
             const reversible = event.submitter?.hasAttribute('data-reversible');
-            if (reversible || form.dataset.pcbConfirmed === '1') {
-                delete form.dataset.pcbConfirmed;
-                return;
-            }
+            if (reversible || form.dataset.pcbConfirmed === '1') return;
             event.preventDefault();
             const submitter = event.submitter;
             const text = form.dataset.confirm.replace('{n}', count.toLocaleString('fa-IR'));
             confirmDialog(text, { title: 'تأیید حذف دسته‌جمعی', confirmLabel: 'بله، حذف شود', danger: true })
                 .then((ok) => {
-                    if (!ok) return;
-                    form.dataset.pcbConfirmed = '1';
-                    if (submitter && typeof form.requestSubmit === 'function') {
-                        form.requestSubmit(submitter);
-                    } else {
-                        form.submit();
-                    }
+                    if (ok) submitConfirmed(form, submitter);
                 });
         });
         // Browsers may restore checked boxes after a reload.
@@ -788,8 +792,9 @@
             const prevNotified = Number(sessionStorage.getItem('pcb_pending_req_notified') || 0);
             if (pendingCount > 0 && pendingCount > prevNotified) {
                 toast('شما ' + pendingCount.toLocaleString('fa-IR') + ' درخواست عضویت منتظر بررسی دارید.', 'info');
-                sessionStorage.setItem('pcb_pending_req_notified', String(pendingCount));
             }
+            // Also after a lower count, so the next new request is announced again.
+            sessionStorage.setItem('pcb_pending_req_notified', String(pendingCount));
         } else {
             sessionStorage.removeItem('pcb_pending_req_notified');
         }
@@ -897,10 +902,7 @@
     document.addEventListener('submit', (event) => {
         const form = event.target;
         if (!(form instanceof HTMLFormElement)) return;
-        if (form.dataset.pcbConfirmed === '1') {
-            delete form.dataset.pcbConfirmed;
-            return;
-        }
+        if (form.dataset.pcbConfirmed === '1') return;
         // Bulk forms manage their own selection-aware confirmation inside bindBulkSelect.
         if (form.dataset.confirm) return;
 
@@ -917,13 +919,7 @@
             confirmLabel: destructive ? 'بله، حذف شود' : 'تأیید و ادامه',
             danger: destructive
         }).then((ok) => {
-            if (!ok) return;
-            form.dataset.pcbConfirmed = '1';
-            if (submitter && typeof form.requestSubmit === 'function') {
-                form.requestSubmit(submitter);
-            } else {
-                form.submit();
-            }
+            if (ok) submitConfirmed(form, submitter);
         });
     }, true);
 
@@ -971,6 +967,7 @@
         openDialog,
         closeDialog,
         confirm: confirmDialog,
+        submitConfirmed,
         openCommandPalette,
         toast,
         copyToClipboard,

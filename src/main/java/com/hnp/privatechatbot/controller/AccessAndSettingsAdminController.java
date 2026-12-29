@@ -460,8 +460,9 @@ public class AccessAndSettingsAdminController {
     @GetMapping("/attachments")
     public String attachmentsPage(@RequestParam(required = false) String q,
                                   @RequestParam(defaultValue = "0") int page,
-                                  Model model) {
-        ChatAttachmentService.AdminAttachmentListing listing = attachments.listForAdmin(q, page);
+                                  Model model, Authentication authentication) {
+        ChatAttachmentService.AdminAttachmentListing listing =
+                attachments.listForAdmin(q, page, isFullSystemAdmin(authentication));
         model.addAttribute("files", listing.rows());
         model.addAttribute("totalFiles", listing.totalFiles());
         model.addAttribute("totalBytesLabel", listing.totalBytesLabel());

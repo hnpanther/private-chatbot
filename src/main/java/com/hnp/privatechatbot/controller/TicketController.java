@@ -4,6 +4,7 @@ import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.service.ChatService;
 import com.hnp.privatechatbot.service.SupportTicketService;
 import com.hnp.privatechatbot.service.UserService;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -11,6 +12,8 @@ import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+import java.io.IOException;
 
 /**
  * End-user support ticketing portal ({@code /tickets}) for submitting and tracking requests
@@ -54,6 +57,12 @@ public class TicketController {
             ra.addFlashAttribute("error", ex.getMessage());
             return "redirect:/tickets";
         }
+    }
+
+    /** A ticket that does not exist is a missing page. The other actions answer with a message on the page. */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public void notFound(HttpServletResponse response) throws IOException {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
     }
 
     @GetMapping("/{id}")

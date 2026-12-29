@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!-- Bulk account import (/admin/users/import) for groups with ADMIN_IMPORT_USERS but without the account list -->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ورود گروهی کاربران | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('user-import')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title"><i class="bi bi-file-earmark-spreadsheet" style="color:var(--brand);"></i><span>ورود گروهی کاربران با اکسل</span></h1>
+                <p class="page-subtitle">فقط گروه‌هایی را می‌توانید بدهید که دسترسی آن‌ها را خودتان دارید</p>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert aria-label="بستن"><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <form class="pcb-card" style="padding:1.1rem;max-width:680px;" method="post" enctype="multipart/form-data" th:action="@{/admin/users/import}">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <div class="pcb-field">
+                <a th:href="@{/admin/users/import-template}" class="pcb-btn pcb-btn-sm">
+                    <i class="bi bi-download"></i>
+                    <span>دانلود فایل نمونه اکسل (.xlsx)</span>
+                </a>
+            </div>
+            <div class="pcb-field">
+                <label class="pcb-label" for="excelUsersFile">انتخاب فایل اکسل (.xlsx) *</label>
+                <input type="file" class="pcb-input" id="excelUsersFile" name="file" accept=".xlsx" required>
+                <span class="pcb-hint">حداکثر ۵ مگابایت و ۱۰۰۰ ردیف. ایمیل و شماره تلفن همراه باید معتبر و یکتا باشند.</span>
+            </div>
+            <button type="submit" class="pcb-btn pcb-btn-primary"><i class="bi bi-upload"></i><span>شروع ورود گروهی</span></button>
+        </form>
+    </main>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+</body>
+</html>

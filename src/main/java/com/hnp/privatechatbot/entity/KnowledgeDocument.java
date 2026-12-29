@@ -76,8 +76,10 @@ public class KnowledgeDocument {
     /**
      * When true, only users explicitly granted access (directly or via an allowed role group),
      * plus {@code ROLE_ADMIN} and department/chatbot managers, can retrieve this document (Flyway V16).
+     * Changed only by {@code ChatbotAccessRepository.replaceDocumentAudience}. Not updatable here, because a job that
+     * saves an older copy of this entity would otherwise open the document to everybody.
      */
-    @Column(name = "restricted_audience", nullable = false, columnDefinition = "boolean default false")
+    @Column(name = "restricted_audience", nullable = false, updatable = false, columnDefinition = "boolean default false")
     private boolean restrictedAudience = false;
 
     /**
