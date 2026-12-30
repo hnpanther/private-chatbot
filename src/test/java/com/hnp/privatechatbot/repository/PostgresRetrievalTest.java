@@ -242,7 +242,8 @@ class PostgresRetrievalTest {
         String[] forms = {"۰۹۱۲۱۲۳۴۵۶۷", "0912 123 4567", "0912-1234567", "0912123-4567", "+989121234567", "0098 912 123 4567", "9121234567"};
         String[] others = {"09121234568", "0912 123 45678", "کد 109121234567", "123 و 4567 و 912 جدا", "5".repeat(2_600)};
         long id = file("numbers.docx", java.util.stream.Stream.concat(java.util.Arrays.stream(forms), java.util.Arrays.stream(others)).toArray(String[]::new));
-        assertThat(llm.retrieveRag(bot, List.of(), "شماره 09121234567 مال کیست؟").contextText()).contains("0912");
+        // Any of the 7 equivalent phone formats may appear in the top-K chunks (vector_store IDs are random UUIDs).
+        assertThat(llm.retrieveRag(bot, List.of(), "شماره 09121234567 مال کیست؟").contextText()).containsAnyOf(forms);
         String phone = "(?<![0-9])(?:(?:\\+?98|0098|0)[ -]?)?912[ -]?123[ -]?4567(?![0-9])";
         assertThat(text.search(phone, List.of("912", "123", "4567"), 50, doc -> doc)).extracting(Document::getText).containsExactlyInAnyOrder(forms);
         assertThat(text.search("(?<![0-9])109121234567(?![0-9])", List.of("109121234567"), 50, doc -> doc))
