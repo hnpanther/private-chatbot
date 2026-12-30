@@ -67,10 +67,31 @@ public class ReportPlanner {
 
     private final LlmService llmService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.TokenUsageLedgerService usageLedger;
+
     /** Returns null when no report fits or the reply cannot be read. The ordinary answer path then continues. */
     public Choice choose(ChatBot bot, List<Option> options, List<ChatMessage> history, String question) {
+        return choose(null, bot, options, history, question);
+    }
+
+    /** Same as {@link #choose(ChatBot, List, List, String)} while also recording planner token usage in the ledger (A17). */
+    public Choice choose(com.hnp.privatechatbot.entity.User user, ChatBot bot, List<Option> options,
+                         List<ChatMessage> history, String question) {
         List<Option> offered = shortlist(options, question);
-        String reply = llmService.ask(bot, INSTRUCTIONS, prompt(offered, history, question, LocalDate.now()));
+        String promptText = prompt(offered, history, question, LocalDate.now());
+        String reply = llmService.ask(bot, INSTRUCTIONS, promptText);
+        if (usageLedger != null) {
+            usageLedger.record(
+                    user != null ? user.getId() : null,
+                    bot != null ? bot.getId() : null,
+                    null,
+                    com.hnp.privatechatbot.service.TokenUsageLedgerService.CALL_REPORT_PLANNER,
+                    com.hnp.privatechatbot.service.ChatService.estimateTokens(INSTRUCTIONS)
+                            + com.hnp.privatechatbot.service.ChatService.estimateTokens(promptText),
+                    com.hnp.privatechatbot.service.ChatService.estimateTokens(reply),
+                    true);
+        }
         JsonNode plan = firstObject(reply);
         if (plan == null) {
             log.warn("Report planner reply was not JSON: chatbotId={}, length={}", bot.getId(), reply.length());

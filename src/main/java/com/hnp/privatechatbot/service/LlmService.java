@@ -1145,9 +1145,17 @@ public class LlmService {
             }
             if ("SCOPED".equalsIgnoreCase(scope)) {
                 Set<String> assignedIds = parseTagSet(meta.get("assigned_chatbot_ids"));
-                if (chatBot != null && chatBot.getId() != null && assignedIds.contains(String.valueOf(chatBot.getId()))) {
-                    return true;
+                // Public bots MUST match explicit relational assignment only — never overlapping filter tags (A01).
+                if (publicBot) {
+                    return chatBot != null && chatBot.getId() != null
+                            && assignedIds.contains(String.valueOf(chatBot.getId()));
                 }
+                // Managed documents with explicit chatbot assignments are authoritative: ignore overlapping tags (A01).
+                if (!assignedIds.isEmpty()) {
+                    return chatBot != null && chatBot.getId() != null
+                            && assignedIds.contains(String.valueOf(chatBot.getId()));
+                }
+                // Tag-only external/legacy chunks (no explicit assigned_chatbot_ids) fall back to filterTags.
                 if (filterTags != null && !filterTags.isEmpty()) {
                     Set<String> docTags = parseTagSet(meta.get("chatbot_id"));
                     return docTags.stream().anyMatch(filterTags::contains);

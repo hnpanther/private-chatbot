@@ -68,6 +68,10 @@ public class OtpChallenge {
     @Column(nullable = false)
     private boolean cancelled = false;
 
+    /** Account {@link User#getSecurityVersion()} captured at challenge issue time to reject stale challenges (A07). */
+    @Column(name = "security_version", nullable = false, columnDefinition = "bigint default 0")
+    private long securityVersion = 0L;
+
     /** Returns true if this challenge can still be verified at {@code now}. */
     @Transient
     public boolean isActiveAt(LocalDateTime now) {

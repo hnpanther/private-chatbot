@@ -243,6 +243,7 @@ public class ReportDatabase {
     /** Adds up the chosen columns. A column with another type than a number is reported instead of guessed. */
     private static final class Totals {
         private final Map<Integer, BigDecimal> sums = new java.util.TreeMap<>();
+        private final Map<Integer, Long> nonNullCounts = new java.util.HashMap<>();
         private final List<String> columns;
         private final List<String> invalid = new ArrayList<>();
         private long count;
@@ -250,10 +251,18 @@ public class ReportDatabase {
         Totals(List<String> columns, List<String> wanted) {
             this.columns = columns;
             for (String name : wanted) {
-                int index = java.util.stream.IntStream.range(0, columns.size())
-                        .filter(i -> columns.get(i).equalsIgnoreCase(clean(name))).findFirst().orElse(-1);
-                if (index < 0) invalid.add(name);
-                else sums.put(index + 1, BigDecimal.ZERO);
+                String target = clean(name);
+                List<Integer> matches = java.util.stream.IntStream.range(0, columns.size())
+                        .filter(i -> columns.get(i).equalsIgnoreCase(target))
+                        .boxed().toList();
+                // Reject missing or ambiguous duplicate column aliases instead of silently summing the first match (A36).
+                if (matches.size() != 1) {
+                    invalid.add(name);
+                } else {
+                    int idx = matches.getFirst() + 1;
+                    sums.put(idx, BigDecimal.ZERO);
+                    nonNullCounts.put(idx, 0L);
+                }
             }
         }
 
@@ -264,8 +273,10 @@ public class ReportDatabase {
                 if (value == null) continue;
                 if (value instanceof Number number && !number.toString().matches(".*[a-zA-Z]{2}.*")) {
                     sums.merge(index, new BigDecimal(number.toString()), BigDecimal::add);
+                    nonNullCounts.merge(index, 1L, Long::sum);
                 } else {
                     sums.remove(index);
+                    nonNullCounts.remove(index);
                     invalid.add(columns.get(index - 1));
                 }
             }
@@ -273,7 +284,12 @@ public class ReportDatabase {
 
         ReportResult.Summary summary() {
             Map<String, String> shown = new java.util.LinkedHashMap<>();
-            sums.forEach((index, sum) -> shown.put(columns.get(index - 1), plain(sum)));
+            sums.forEach((index, sum) -> {
+                // Only report a numeric sum when at least one non-null value existed (distinguish all-null from 0, A36).
+                if (nonNullCounts.getOrDefault(index, 0L) > 0L) {
+                    shown.put(columns.get(index - 1), plain(sum));
+                }
+            });
             return new ReportResult.Summary(count, shown);
         }
     }

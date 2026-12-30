@@ -3,6 +3,7 @@ package com.hnp.privatechatbot.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hnp.privatechatbot.dto.ExternalDocumentIngestRequest;
 import com.hnp.privatechatbot.dto.ExternalDocumentIngestResponse;
+import com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter.ApiKeyPrincipal;
 import com.hnp.privatechatbot.service.ExternalVectorIngestionService;
 import com.hnp.privatechatbot.service.PgVectorJdbcChunkStore;
 import lombok.RequiredArgsConstructor;
@@ -20,12 +21,12 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 
 /**
- * External machine-to-machine REST API ({@code /api/v1/external}) protected by {@code ApiKeyAuthenticationFilter}
- * ({@code Authorization: Bearer pck_...} or {@code X-API-Key: pck_...}).
+ * External machine-to-machine REST API ({@code /api/v1/external}) protected strictly by
+ * stateless API-key authentication ({@code Authorization: Bearer pck_...} or {@code X-API-Key: pck_...}).
  *
- * <p>Allows external OCR / chunking / embedding pipelines to upload raw files alongside pre-computed
- * {@code pgVector} embeddings, receive a persistent {@code documentId}, inspect documents, and cleanly
- * delete both the file and all associated vector rows using that {@code documentId}.
+ * <p>Enforces per-key capability scopes ({@code INGEST}, {@code READ}, {@code DELETE}, {@code ADMIN}),
+ * optional chatbot allowlists, document provenance isolation (A09), and consistent HTTP 202 responses
+ * for queued asynchronous uploads (A37).
  */
 @RestController
 @RequestMapping("/api/v1/external")
@@ -49,8 +50,7 @@ public class ExternalRagApiController {
     }
 
     /**
-     * Multipart ingestion endpoint supporting a binary {@code file} part + a {@code payload} JSON part
-     * (containing pre-computed {@code chunks} &amp; {@code embedding} arrays, {@code chatbotIds}, {@code chatbotTags}, etc.).
+     * Multipart ingestion endpoint supporting a binary {@code file} part + a {@code payload} JSON part.
      */
     @PostMapping(value = "/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ExternalDocumentIngestResponse> ingestMultipart(
@@ -60,6 +60,10 @@ public class ExternalRagApiController {
             @RequestParam(value = "chatbotIds", required = false) List<Long> chatbotIdsParam,
             @RequestParam(value = "chatbotTags", required = false) List<String> chatbotTagsParam,
             Authentication authentication) {
+        ApiKeyPrincipal key = requireScope(authentication, "INGEST");
+        if (key == null) {
+            return forbiddenResponse("API key lacks INGEST scope");
+        }
         try {
             ExternalDocumentIngestRequest req = (payloadJson != null && !payloadJson.isBlank())
                     ? objectMapper.readValue(payloadJson, ExternalDocumentIngestRequest.class)
@@ -75,10 +79,11 @@ public class ExternalRagApiController {
                 req.setChatbotTags(chatbotTagsParam);
             }
 
-            String actor = authentication != null ? authentication.getName() : "external-api";
-            ExternalDocumentIngestResponse res = ingestionService.ingest(file, req, actor);
+            ExternalDocumentIngestResponse res = ingestionService.ingest(file, req, key.toString(), key);
             HttpStatus status = "QUEUED".equals(res.getStatus()) ? HttpStatus.ACCEPTED : HttpStatus.CREATED;
             return ResponseEntity.status(status).body(res);
+        } catch (SecurityException e) {
+            return forbiddenResponse(e.getMessage());
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(
                     ExternalDocumentIngestResponse.builder().success(false).error(e.getMessage()).build());
@@ -91,15 +96,22 @@ public class ExternalRagApiController {
 
     /**
      * Pure JSON ingestion endpoint accepting pre-embedded chunks (and optional {@code fileBase64}).
+     * Returns HTTP 202 when queued for background extraction, matching multipart semantics (A37).
      */
     @PostMapping(value = {"/documents", "/documents/json"}, consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ExternalDocumentIngestResponse> ingestJson(
             @RequestBody ExternalDocumentIngestRequest request,
             Authentication authentication) {
+        ApiKeyPrincipal key = requireScope(authentication, "INGEST");
+        if (key == null) {
+            return forbiddenResponse("API key lacks INGEST scope");
+        }
         try {
-            String actor = authentication != null ? authentication.getName() : "external-api";
-            ExternalDocumentIngestResponse res = ingestionService.ingest(null, request, actor);
-            return ResponseEntity.status(HttpStatus.CREATED).body(res);
+            ExternalDocumentIngestResponse res = ingestionService.ingest(null, request, key.toString(), key);
+            HttpStatus status = "QUEUED".equals(res.getStatus()) ? HttpStatus.ACCEPTED : HttpStatus.CREATED;
+            return ResponseEntity.status(status).body(res);
+        } catch (SecurityException e) {
+            return forbiddenResponse(e.getMessage());
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(
                     ExternalDocumentIngestResponse.builder().success(false).error(e.getMessage()).build());
@@ -110,18 +122,32 @@ public class ExternalRagApiController {
         }
     }
 
-    /** Lists the documents of the knowledge base, newest first, at most 500 for each page. */
+    /** Lists documents owned by this API key (or all documents for ADMIN-scoped keys), newest first. */
     @GetMapping("/documents")
-    public ResponseEntity<List<ExternalDocumentIngestResponse>> listDocuments(
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "100") int size) {
-        return ResponseEntity.ok(ingestionService.listDocuments(page, size));
+    public ResponseEntity<?> listDocuments(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "100") int size,
+            Authentication authentication) {
+        ApiKeyPrincipal key = requireScope(authentication, "READ");
+        if (key == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("success", false, "error", "API key lacks READ scope"));
+        }
+        return ResponseEntity.ok(ingestionService.listDocuments(page, size, key));
     }
 
-    /** Retrieves details of a single ingested document by its {@code documentId}. */
+    /** Retrieves details of a single ingested document owned by this API key (or any for ADMIN-scoped keys). */
     @GetMapping("/documents/{id}")
-    public ResponseEntity<ExternalDocumentIngestResponse> getDocument(@PathVariable Long id) {
+    public ResponseEntity<ExternalDocumentIngestResponse> getDocument(@PathVariable Long id,
+                                                                      Authentication authentication) {
+        ApiKeyPrincipal key = requireScope(authentication, "READ");
+        if (key == null) {
+            return forbiddenResponse("API key lacks READ scope");
+        }
         try {
-            return ResponseEntity.ok(ingestionService.getDocument(id));
+            return ResponseEntity.ok(ingestionService.getDocument(id, key));
+        } catch (SecurityException e) {
+            return forbiddenResponse(e.getMessage());
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(
                     ExternalDocumentIngestResponse.builder().success(false).error(e.getMessage()).build());
@@ -129,23 +155,45 @@ public class ExternalRagApiController {
     }
 
     /**
-     * Deletes a document by {@code documentId}, removing all of its vector chunks from {@code vector_store},
-     * deleting its physical file from {@code data/} (if stored), and removing its database row.
+     * Deletes a document by {@code documentId} after verifying DELETE scope and key provenance (A09).
      */
     @DeleteMapping("/documents/{id}")
-    public ResponseEntity<Map<String, Object>> deleteDocument(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> deleteDocument(@PathVariable Long id,
+                                                              Authentication authentication) {
+        ApiKeyPrincipal key = requireScope(authentication, "DELETE");
+        if (key == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("success", false, "error", "API key lacks DELETE scope"));
+        }
         try {
-            int deletedChunks = ingestionService.deleteDocumentById(id);
+            int deletedChunks = ingestionService.deleteDocumentById(id, key);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("success", true);
             body.put("deletedDocumentId", id);
             body.put("deletedChunks", deletedChunks);
             return ResponseEntity.ok(body);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "success", false,
+                    "error", e.getMessage()
+            ));
         } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of(
                     "success", false,
                     "error", e.getMessage()
             ));
         }
+    }
+
+    private static ApiKeyPrincipal requireScope(Authentication authentication, String scope) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof ApiKeyPrincipal key)) {
+            return null;
+        }
+        return key.hasScope(scope) ? key : null;
+    }
+
+    private static ResponseEntity<ExternalDocumentIngestResponse> forbiddenResponse(String message) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ExternalDocumentIngestResponse.builder().success(false).error(message).build());
     }
 }

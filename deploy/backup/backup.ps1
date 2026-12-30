@@ -62,14 +62,22 @@ try {
         Write-Step "Second copy complete: $second\$id"
     }
 
-    # Deletes old backups. Only files that this script creates are removed, so a folder with anything else stays.
+    # Deletes old backups ONLY when every entry in the folder belongs to our known backup inventory (A38).
+    $knownNames = @('db.dump', 'data.zip', 'app.env', 'SHA256SUMS', 'referenced-files.txt')
     if ([int]$s.KEEP_DAYS -gt 0) {
         $limit = [DateTime]::UtcNow.AddDays(-[int]$s.KEEP_DAYS).ToString('yyyyMMddTHHmmssZ', [Globalization.CultureInfo]::InvariantCulture)
         foreach ($old in Get-ChildItem -LiteralPath $places -Directory) {
             if ($old.Name -cnotmatch '^\d{8}T\d{6}Z(\.partial)?$' -or [string]::CompareOrdinal($old.Name, $limit) -ge 0 -or
                 ($old.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-            foreach ($name in 'db.dump', 'data.zip', 'app.env', 'SHA256SUMS') { [IO.File]::Delete("$($old.FullName)\$name") }
-            if (Get-ChildItem -LiteralPath $old.FullName -Force) { Write-Step "Kept, it contains other files: $($old.FullName)"; continue }
+            $hasMarker = (Test-Path -LiteralPath (Join-Path $old.FullName 'SHA256SUMS') -PathType Leaf) -or $old.Name.EndsWith('.partial')
+            if (!$hasMarker) { Write-Step "Kept, missing ownership marker: $($old.FullName)"; continue }
+            $entries = @(Get-ChildItem -LiteralPath $old.FullName -Force)
+            $unexpected = $entries | Where-Object { $_.PSIsContainer -or ($knownNames -cnotcontains $_.Name) }
+            if ($unexpected) { Write-Step "Kept untouched, contains extra files: $($old.FullName)"; continue }
+            foreach ($name in $knownNames) {
+                $target = Join-Path $old.FullName $name
+                if (Test-Path -LiteralPath $target) { [IO.File]::Delete($target) }
+            }
             [IO.Directory]::Delete($old.FullName)
             Write-Step "Deleted old backup: $($old.FullName)"
         }

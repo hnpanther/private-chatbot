@@ -44,6 +44,83 @@ public class TokenQuotaService {
     private final ChatMessageRepository messageRepository;
     private final AppSettingService appSettingService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TokenUsageLedgerService usageLedger;
+
+    /** In-flight token reservations keyed by userId so concurrent turns cannot simultaneously exceed a cap (A18). */
+    private final java.util.concurrent.ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicLong> inFlightReserved =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Releases a per-user in-flight token reservation once the turn finishes or fails. */
+    public final class Reservation implements AutoCloseable {
+        private final Long userId;
+        private final long reservedTokens;
+        private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        private Reservation(Long userId, long reservedTokens) {
+            this.userId = userId;
+            this.reservedTokens = reservedTokens;
+        }
+
+        @Override
+        public void close() {
+            if (released.compareAndSet(false, true) && userId != null && reservedTokens > 0) {
+                inFlightReserved.computeIfPresent(userId, (id, counter) -> {
+                    long left = counter.addAndGet(-reservedTokens);
+                    return left <= 0 ? null : counter;
+                });
+            }
+        }
+    }
+
+    /** Atomically checks and reserves {@code estimatedTurnTokens} against the user's remaining daily/monthly budget (A18). */
+    @Transactional(readOnly = true)
+    public Reservation reserveQuota(User user, long estimatedTurnTokens) {
+        if (user == null || user.getId() == null) {
+            return new Reservation(null, 0L);
+        }
+        long reserve = Math.max(0L, estimatedTurnTokens);
+        ResolvedLimit daily = resolveDailyLimit(user);
+        ResolvedLimit monthly = resolveMonthlyLimit(user);
+        if (daily.limit() <= 0 && monthly.limit() <= 0) {
+            return new Reservation(user.getId(), 0L);
+        }
+        long inFlight = currentReserved(user.getId());
+        if (daily.limit() > 0) {
+            long usedToday = consumedTokensSince(user, LocalDate.now().atStartOfDay());
+            if (usedToday + inFlight >= daily.limit()) {
+                throw new QuotaExceededException(
+                        "سقف مصرف توکن روزانه شما به پایان رسیده است (" + usedToday + " از " + daily.limit() + " توکن).");
+            }
+        }
+        if (monthly.limit() > 0) {
+            long usedMonthly = consumedTokensSince(user, LocalDate.now().minusDays(30).atStartOfDay());
+            if (usedMonthly + inFlight >= monthly.limit()) {
+                throw new QuotaExceededException(
+                        "سقف مصرف توکن ماهانه شما به پایان رسیده است (" + usedMonthly + " از " + monthly.limit() + " توکن).");
+            }
+        }
+        if (reserve > 0) {
+            inFlightReserved.computeIfAbsent(user.getId(), id -> new java.util.concurrent.atomic.AtomicLong()).addAndGet(reserve);
+        }
+        return new Reservation(user.getId(), reserve);
+    }
+
+    private long currentReserved(Long userId) {
+        var counter = inFlightReserved.get(userId);
+        return counter == null ? 0L : Math.max(0L, counter.get());
+    }
+
+    /** Combines surviving chat message counts and the immutable append-only ledger so deletion never refunds quota (A17). */
+    private long consumedTokensSince(User user, LocalDateTime since) {
+        if (user == null || user.getId() == null) {
+            return 0L;
+        }
+        long fromMessages = messageRepository.sumUserConsumedTokensSince(user, since);
+        long fromLedger = usageLedger != null ? usageLedger.sumUserTokensSince(user.getId(), since) : 0L;
+        return Math.max(fromMessages, fromLedger);
+    }
+
     /** Computes the user's effective limits and current usage without throwing. */
     @Transactional(readOnly = true)
     public QuotaSnapshot evaluate(User user) {
@@ -53,13 +130,11 @@ public class TokenQuotaService {
         LocalDateTime startOfToday = LocalDate.now().atStartOfDay();
         LocalDateTime startOf30Days = LocalDate.now().minusDays(30).atStartOfDay();
 
-        long usedToday = (daily.limit() > 0 && user != null && user.getId() != null)
-                ? messageRepository.sumUserConsumedTokensSince(user, startOfToday)
-                : (user != null && user.getId() != null
-                        ? messageRepository.sumUserConsumedTokensSince(user, startOfToday) : 0L);
+        long usedToday = (user != null && user.getId() != null)
+                ? consumedTokensSince(user, startOfToday) : 0L;
 
         long usedMonthly = (user != null && user.getId() != null)
-                ? messageRepository.sumUserConsumedTokensSince(user, startOf30Days)
+                ? consumedTokensSince(user, startOf30Days)
                 : 0L;
 
         return new QuotaSnapshot(
@@ -82,9 +157,10 @@ public class TokenQuotaService {
             return;
         }
         ResolvedLimit daily = resolveDailyLimit(user);
+        long inFlight = user.getId() != null ? currentReserved(user.getId()) : 0L;
         if (daily.limit() > 0) {
-            long usedToday = messageRepository.sumUserConsumedTokensSince(user, LocalDate.now().atStartOfDay());
-            if (usedToday >= daily.limit()) {
+            long usedToday = consumedTokensSince(user, LocalDate.now().atStartOfDay());
+            if (usedToday + inFlight >= daily.limit()) {
                 log.info("Daily token quota exceeded for user={}: used={} / limit={} (source={})",
                         user.getUsername(), usedToday, daily.limit(), daily.source());
                 throw new QuotaExceededException(
@@ -94,9 +170,8 @@ public class TokenQuotaService {
 
         ResolvedLimit monthly = resolveMonthlyLimit(user);
         if (monthly.limit() > 0) {
-            long usedMonthly = messageRepository.sumUserConsumedTokensSince(
-                    user, LocalDate.now().minusDays(30).atStartOfDay());
-            if (usedMonthly >= monthly.limit()) {
+            long usedMonthly = consumedTokensSince(user, LocalDate.now().minusDays(30).atStartOfDay());
+            if (usedMonthly + inFlight >= monthly.limit()) {
                 log.info("Monthly token quota exceeded for user={}: used={} / limit={} (source={})",
                         user.getUsername(), usedMonthly, monthly.limit(), monthly.source());
                 throw new QuotaExceededException(

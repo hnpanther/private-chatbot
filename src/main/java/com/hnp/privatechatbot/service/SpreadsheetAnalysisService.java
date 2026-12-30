@@ -163,24 +163,42 @@ public class SpreadsheetAnalysisService {
         try {
             AnalysisPlan plan = JSON.readValue(saved.planJson(), AnalysisPlan.class);
             JsonNode expected = JSON.readTree(saved.resultJson());
-            List<SheetProfile> sheets;
+            // Read once into memory and verify actual byte SHA-256 against the snapshot digest before calculating/exporting (A24).
+            byte[] rawBytes;
             try (InputStream in = storage.openStream(saved.key())) {
+                rawBytes = in.readAllBytes();
+            }
+            String actualSha = sha256Hex(rawBytes);
+            if (!actualSha.equalsIgnoreCase(saved.snapshotSha())) {
+                throw new IllegalArgumentException("فایل بعد از محاسبه عوض شده است");
+            }
+            List<SheetProfile> sheets;
+            try (InputStream in = new java.io.ByteArrayInputStream(rawBytes)) {
                 sheets = SheetProfile.sample(in, saved.extension(), sampleRows);
             }
             SheetProfile profile = sheets.stream().filter(sheet -> sheet.name().equals(plan.sheet())).findFirst()
                     .orElseThrow(() -> new IllegalArgumentException("کاربرگ محاسبه پیدا نشد"));
             SpreadsheetCalculator.Result result;
-            try (InputStream in = storage.openStream(saved.key())) {
+            try (InputStream in = new java.io.ByteArrayInputStream(rawBytes)) {
                 result = SpreadsheetCalculator.calculate(in, saved.extension(), profile, plan, maxRows, exportGroups);
             }
             if (!reconciles(expected, result)) {
                 throw new IllegalArgumentException("جمع خروجی با محاسبهٔ ذخیره‌شده یکی نیست");
             }
-            try (InputStream in = storage.openStream(saved.key())) {
+            try (InputStream in = new java.io.ByteArrayInputStream(rawBytes)) {
                 return AnalysisWorkbook.write(workbookName(saved.name()), profile, plan, result, in, saved.extension(), exportRows);
             }
         } catch (IOException ex) {
             throw new IllegalArgumentException("ساخت فایل خروجی ممکن نشد");
+        }
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
         }
     }
 

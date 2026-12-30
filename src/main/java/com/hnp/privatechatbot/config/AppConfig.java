@@ -201,8 +201,13 @@ public class AppConfig {
     }
 
     private EmbeddingModel buildOpenAiEmbeddingModel() {
-        String baseUrl   = nonBlank(embeddingBaseUrl, globalBaseUrl);
-        String storedKey = nonBlank(embeddingApiKey,  globalApiKey);
+        String baseUrl = nonBlank(embeddingBaseUrl, globalBaseUrl);
+        // Never silently forward the chat API key to a distinct embedding server origin (A10).
+        boolean separateHost = embeddingBaseUrl != null && !embeddingBaseUrl.isBlank()
+                && !sameOrigin(embeddingBaseUrl, globalBaseUrl);
+        String storedKey = (embeddingApiKey != null && !embeddingApiKey.isBlank())
+                ? embeddingApiKey
+                : (separateHost ? "no-key" : globalApiKey);
 
         LlmEndpoint.Authorization auth = LlmEndpoint.authorization(storedKey);
 
@@ -232,6 +237,27 @@ public class AppConfig {
                 .openAiClient(impl)
                 .options(options.build())
                 .build();
+    }
+
+    /** True only when two URLs share scheme, host, and effective port (prevents cross-origin key leakage, A10). */
+    private static boolean sameOrigin(String leftUrl, String rightUrl) {
+        if (leftUrl == null || leftUrl.isBlank() || rightUrl == null || rightUrl.isBlank()) {
+            return false;
+        }
+        try {
+            java.net.URI a = java.net.URI.create(leftUrl.trim());
+            java.net.URI b = java.net.URI.create(rightUrl.trim());
+            if (a.getScheme() == null || b.getScheme() == null || a.getHost() == null || b.getHost() == null) {
+                return false;
+            }
+            int portA = a.getPort() > 0 ? a.getPort() : ("https".equalsIgnoreCase(a.getScheme()) ? 443 : 80);
+            int portB = b.getPort() > 0 ? b.getPort() : ("https".equalsIgnoreCase(b.getScheme()) ? 443 : 80);
+            return a.getScheme().equalsIgnoreCase(b.getScheme())
+                    && a.getHost().equalsIgnoreCase(b.getHost())
+                    && portA == portB;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     // AI_EMBEDDING_BASE_URL falls back to OLLAMA_BASE_URL; model comes from AI_EMBEDDING_MODEL

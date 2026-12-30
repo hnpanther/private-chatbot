@@ -211,6 +211,11 @@ public class ChatAttachmentService {
         if (attachmentRepository.sumBytes(user, ACTIVE) + bytes > policy.maxStoragePerUser()) {
             throw new IllegalArgumentException("سهمیه فضای فایل‌های خصوصی شما پر شده است");
         }
+        // Bound total physical bytes (active + archived conversations) to prevent unbounded disk growth via archive cycles (A20).
+        long hardPhysicalCap = Math.max(policy.maxStoragePerUser(), policy.maxStoragePerUser() * 2L);
+        if (attachmentRepository.sumAllPhysicalBytesForOwner(user, ACTIVE) + bytes > hardPhysicalCap) {
+            throw new IllegalArgumentException("سهمیه کل فضای ذخیره‌سازی شما (با احتساب فایل‌های آرشیوشده) پر شده است");
+        }
         long drafts = attachmentRepository
                 .findByOwnerAndChatBotAndDraftKeyAndSessionIsNullAndStateInOrderByCreatedAtAsc(user, bot, draft, ACTIVE).size();
         if (drafts >= policy.maxFilesPerMessage()) {
@@ -422,21 +427,35 @@ public class ChatAttachmentService {
         for (ChatAttachment row : result.getContent()) {
             rows.add(toAdminRow(row));
         }
+        long totalCount = archived ? attachmentRepository.count() : attachmentRepository.countNonArchived();
+        long totalBytes = archived ? attachmentRepository.sumAllBytes() : attachmentRepository.sumNonArchivedBytes();
         return new AdminAttachmentListing(
                 rows,
-                attachmentRepository.count(),
-                sizeLabel(attachmentRepository.sumAllBytes()),
+                totalCount,
+                sizeLabel(totalBytes),
                 result.getTotalElements(),
                 safePage,
                 result.getTotalPages(),
                 q);
     }
 
-    /** Removes one private file from disk and from the conversation. The chat text stays. */
+    /** Removes one private file from disk and from the conversation (full admin / retention job). */
     @Transactional
     public void deleteByAdmin(String id, String actor) {
-        ChatAttachment row = attachmentRepository.findById(id)
+        deleteByAdmin(id, actor, true);
+    }
+
+    /**
+     * Removes one private file from disk and from the conversation under a row lock.
+     * Delegated non-admin managers ({@code allowArchived = false}) cannot delete files of archived conversations (A05).
+     */
+    @Transactional
+    public void deleteByAdmin(String id, String actor, boolean allowArchived) {
+        ChatAttachment row = attachmentRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("فایل پیدا نشد"));
+        if (!allowArchived && row.getSession() != null && row.getSession().isArchived()) {
+            throw new SecurityException("حذف فایل‌های مربوط به مکالمات آرشیوشده فقط برای مدیر کل سامانه مجاز است");
+        }
         String owner = row.getOwner() != null ? row.getOwner().getUsername() : "unknown";
         Long sessionId = row.getSession() != null ? row.getSession().getId() : null;
         log.info("Deleted private attachment: actor={}, owner={}, sessionId={}, name={}, bytes={}",
@@ -532,7 +551,15 @@ public class ChatAttachmentService {
         ready.sort(java.util.Comparator.comparing(
                 ChatAttachment::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
         ready.forEach(this::refreshTableProfile);
-        ChatAttachmentPolicyService.Policy policy = policies.resolve(user);
+        // Resolve OCR/vision policy against the actual chatbot of the attachment, never globally (A11).
+        ChatBot botForPolicy = ready.stream()
+                .map(ChatAttachment::getChatBot)
+                .filter(java.util.Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+        ChatAttachmentPolicyService.Policy policy = botForPolicy != null
+                ? policies.resolveForChatBot(user, botForPolicy)
+                : policies.resolve(user);
         boolean declared = policy.canUseVision() && visionDeclared(modelName(ready));
         String evidence = renderForModel(ready, promptChars, policy.canUseOcr(), declared);
         // Question-only check. History and retrieved passages are applied again before the model call.
@@ -732,7 +759,10 @@ public class ChatAttachmentService {
         return name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
-    /** Binds a validated draft to the session created for this turn. One file cannot be claimed twice. */
+    /**
+     * Binds validated drafts to the session under deterministic row locks so neither a concurrent session
+     * nor abandoned-draft cleanup can race with the claim (A14).
+     */
     @Transactional
     public void bindToSession(User user, Long sessionId, Collection<String> ids) {
         if (ids == null || ids.isEmpty()) {
@@ -740,22 +770,55 @@ public class ChatAttachmentService {
         }
         ChatSession session = sessionRepository.findByIdAndUser(sessionId, user)
                 .orElseThrow(() -> new IllegalArgumentException("گفتگو پیدا نشد"));
-        List<ChatAttachment> rows = claimable(user, session.getChatBot().getId(), sessionId, ids);
-        if (rows.size() != ids.size()) {
-            throw new IllegalArgumentException("یک یا چند فایل دیگر قابل پیوست به این پیام نیست");
+        List<String> sortedIds = ids.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .sorted()
+                .toList();
+        ChatAttachmentPolicyService.Policy policy = requireUpload(user, session.getChatBot());
+        long already = attachmentRepository.countActive(user, session, ACTIVE);
+        if (already + sortedIds.size() > policy.maxFilesPerSession()) {
+            throw new IllegalArgumentException("تعداد فایل‌های این گفتگو از حد مجاز گذشته است");
         }
+        List<ChatAttachment> lockedRows = new ArrayList<>(sortedIds.size());
         LocalDateTime now = LocalDateTime.now();
-        for (ChatAttachment row : rows) {
+        for (String id : sortedIds) {
+            ChatAttachment row = attachmentRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new IllegalArgumentException("یک یا چند فایل دیگر قابل پیوست به این پیام نیست"));
+            if (row.getOwner() == null || !row.getOwner().getId().equals(user.getId())
+                    || !ACTIVE.contains(row.getState())
+                    || row.getChatBot() == null || !row.getChatBot().getId().equals(session.getChatBot().getId())) {
+                throw new IllegalArgumentException("یک یا چند فایل دیگر قابل پیوست به این پیام نیست");
+            }
             if (row.getSession() != null) {
                 throw new IllegalArgumentException("این فایل قبلاً به گفتگو وصل شده است");
             }
             row.setSession(session);
             row.setUpdatedAt(now);
+            lockedRows.add(row);
         }
-        attachmentRepository.saveAll(rows);
+        attachmentRepository.saveAll(lockedRows);
         if (corpus != null) {
-            corpus.bind(session, rows.stream().map(ChatAttachment::getId).toList());
+            corpus.bind(session, lockedRows.stream().map(ChatAttachment::getId).toList());
         }
+    }
+
+    /**
+     * Atomically locks and deletes an abandoned draft ONLY if it is still unbound and older than {@code cutoff}.
+     * Prevents racing against a user binding the draft to a live conversation (A14).
+     */
+    @Transactional
+    public boolean deleteAbandonedDraftIfStillEligible(String id, LocalDateTime cutoff) {
+        ChatAttachment row = attachmentRepository.findByIdForUpdate(id).orElse(null);
+        if (row == null || row.getSession() != null || row.getCreatedAt() == null || !row.getCreatedAt().isBefore(cutoff)) {
+            return false;
+        }
+        row.setState(AttachmentState.DELETING);
+        row.setUpdatedAt(LocalDateTime.now());
+        attachmentRepository.save(row);
+        storage.deleteAfterCommit(row.getStorageKey());
+        attachmentRepository.delete(row);
+        return true;
     }
 
     /**

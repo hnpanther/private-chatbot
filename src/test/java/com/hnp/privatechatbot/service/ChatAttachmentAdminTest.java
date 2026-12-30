@@ -69,7 +69,7 @@ class ChatAttachmentAdminTest {
     @Test
     void adminDeleteRemovesTheStoredBytes() {
         ChatAttachment file = boundFile();
-        when(attachmentRepository.findById("file-1")).thenReturn(Optional.of(file));
+        when(attachmentRepository.findByIdForUpdate("file-1")).thenReturn(Optional.of(file));
 
         service.deleteByAdmin("file-1", "admin");
 
@@ -79,7 +79,7 @@ class ChatAttachmentAdminTest {
 
     @Test
     void adminDeleteOfAMissingFileIsRejected() {
-        when(attachmentRepository.findById("missing")).thenReturn(Optional.empty());
+        when(attachmentRepository.findByIdForUpdate("missing")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.deleteByAdmin("missing", "admin"))
                 .isInstanceOf(IllegalArgumentException.class)

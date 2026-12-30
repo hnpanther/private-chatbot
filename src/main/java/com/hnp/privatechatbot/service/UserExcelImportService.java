@@ -19,6 +19,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Offline bulk user import and sample workbook generator using Apache POI ({@code .xlsx}).
@@ -126,8 +127,8 @@ public class UserExcelImportService {
             throw new IllegalArgumentException("حجم فایل اکسل نباید بیشتر از ۵ مگابایت باشد.");
         }
 
-        Map<String, Department> deptIndex = buildDepartmentIndex();
-        Map<String, Role> roleIndex = buildRoleIndex();
+        Map<String, List<Department>> deptIndex = buildDepartmentIndex();
+        Map<String, List<Role>> roleIndex = buildRoleIndex();
         Role defaultUserRole = roleRepository.findByName("ROLE_USER")
                 .orElseThrow(() -> new IllegalStateException("نقش پیش‌فرض ROLE_USER یافت نشد."));
 
@@ -182,8 +183,8 @@ public class UserExcelImportService {
     private UserCreateRequest parseRow(Row row,
                                        Map<String, Integer> columns,
                                        DataFormatter formatter,
-                                       Map<String, Department> deptIndex,
-                                       Map<String, Role> roleIndex,
+                                       Map<String, List<Department>> deptIndex,
+                                       Map<String, List<Role>> roleIndex,
                                        Role defaultUserRole) {
         String rawUsername = cell(row, columns, "username", formatter);
         String fullName = cell(row, columns, "full_name", formatter);
@@ -249,22 +250,28 @@ public class UserExcelImportService {
         }
     }
 
-    private Set<Long> resolveDepartments(String raw, Map<String, Department> index) {
+    private Set<Long> resolveDepartments(String raw, Map<String, List<Department>> index) {
         Set<Long> ids = new LinkedHashSet<>();
         if (raw == null || raw.isBlank()) return ids;
         for (String token : raw.split("[;,،]+")) {
             String key = normalizeKey(token);
             if (key.isEmpty()) continue;
-            Department dept = index.get(key);
-            if (dept == null) {
+            List<Department> matches = index.getOrDefault(key, List.of());
+            if (matches.isEmpty()) {
                 throw new IllegalArgumentException("واحد سازمانی «" + token.trim() + "» یافت نشد.");
             }
-            ids.add(dept.getId());
+            // Reject ambiguous leaf names when multiple branches share the same name (A27).
+            if (matches.size() > 1) {
+                String options = matches.stream().map(Department::getFullHierarchyName).collect(Collectors.joining(" / "));
+                throw new IllegalArgumentException("نام واحد سازمانی «" + token.trim()
+                        + "» مبهم است (مسیر کامل را وارد کنید): " + options);
+            }
+            ids.add(matches.getFirst().getId());
         }
         return ids;
     }
 
-    private Set<Long> resolveRoles(String raw, Map<String, Role> index, Role defaultUserRole) {
+    private Set<Long> resolveRoles(String raw, Map<String, List<Role>> index, Role defaultUserRole) {
         Set<Long> ids = new LinkedHashSet<>();
         if (raw == null || raw.isBlank()) {
             ids.add(defaultUserRole.getId());
@@ -273,11 +280,16 @@ public class UserExcelImportService {
         for (String token : raw.split("[;,،]+")) {
             String key = normalizeKey(token);
             if (key.isEmpty()) continue;
-            Role role = index.get(key);
-            if (role == null) {
+            List<Role> matches = index.getOrDefault(key, List.of());
+            if (matches.isEmpty()) {
                 throw new IllegalArgumentException("گروه دسترسی «" + token.trim() + "» یافت نشد.");
             }
-            ids.add(role.getId());
+            if (matches.size() > 1) {
+                String options = matches.stream().map(Role::getName).collect(Collectors.joining(" / "));
+                throw new IllegalArgumentException("نام گروه دسترسی «" + token.trim()
+                        + "» مبهم است (کد کامل گروه را وارد کنید): " + options);
+            }
+            ids.add(matches.getFirst().getId());
         }
         if (ids.isEmpty()) {
             ids.add(defaultUserRole.getId());
@@ -285,29 +297,39 @@ public class UserExcelImportService {
         return ids;
     }
 
-    private Map<String, Department> buildDepartmentIndex() {
-        Map<String, Department> map = new HashMap<>();
+    private Map<String, List<Department>> buildDepartmentIndex() {
+        Map<String, List<Department>> map = new HashMap<>();
         for (Department d : departmentRepository.findAll()) {
-            if (d.getName() != null) map.putIfAbsent(normalizeKey(d.getName()), d);
-            if (d.getNameEn() != null && !d.getNameEn().isBlank()) map.putIfAbsent(normalizeKey(d.getNameEn()), d);
+            if (d.getName() != null) addUniqueCandidate(map, normalizeKey(d.getName()), d);
+            if (d.getNameEn() != null && !d.getNameEn().isBlank()) addUniqueCandidate(map, normalizeKey(d.getNameEn()), d);
+            String fullPath = d.getFullHierarchyName();
+            if (fullPath != null && !fullPath.isBlank()) addUniqueCandidate(map, normalizeKey(fullPath), d);
         }
         return map;
     }
 
-    private Map<String, Role> buildRoleIndex() {
-        Map<String, Role> map = new HashMap<>();
+    private Map<String, List<Role>> buildRoleIndex() {
+        Map<String, List<Role>> map = new HashMap<>();
         for (Role r : roleRepository.findAll()) {
             if (r.getName() != null) {
-                map.putIfAbsent(normalizeKey(r.getName()), r);
+                addUniqueCandidate(map, normalizeKey(r.getName()), r);
                 if (r.getName().startsWith("ROLE_")) {
-                    map.putIfAbsent(normalizeKey(r.getName().substring(5)), r);
+                    addUniqueCandidate(map, normalizeKey(r.getName().substring(5)), r);
                 }
             }
             if (r.getDisplayName() != null && !r.getDisplayName().isBlank()) {
-                map.putIfAbsent(normalizeKey(r.getDisplayName()), r);
+                addUniqueCandidate(map, normalizeKey(r.getDisplayName()), r);
             }
         }
         return map;
+    }
+
+    private static <T> void addUniqueCandidate(Map<String, List<T>> map, String key, T item) {
+        if (key == null || key.isEmpty()) return;
+        List<T> list = map.computeIfAbsent(key, k -> new ArrayList<>());
+        if (!list.contains(item)) {
+            list.add(item);
+        }
     }
 
     private static Map<String, Integer> resolveColumns(Row headerRow, DataFormatter formatter) {

@@ -390,9 +390,12 @@ async function startStreamRequest(messageText, isRegenerate) {
             while ((boundary = buffer.indexOf('\n\n')) !== -1) {
                 const rawEvent = buffer.substring(0, boundary);
                 buffer = buffer.substring(boundary + 2);
+                // Only remove the replaced reply once the server emits a committed 'done' event (A12).
+                if (isRegenerate && rawEvent.startsWith('event:done') || rawEvent.startsWith('event: done')) {
+                    previous?.remove();
+                }
                 handleSseFrame(rawEvent, assistantUi, turnHasFile, (delta) => {
                     fullText += delta;
-                    if (delta && isRegenerate) previous?.remove();
                     scheduleMarkdownRender(true);
                 }, (errText) => {
                     fullText += `\n\n❌ **خطا:** ${errText}`;

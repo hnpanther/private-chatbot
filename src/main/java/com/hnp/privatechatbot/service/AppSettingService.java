@@ -119,8 +119,14 @@ public class AppSettingService {
             String secret,
             boolean hasSecret,
             int timeoutSeconds,
-            String allowedHosts
-    ) {}
+            String allowedHosts,
+            boolean secretUnreadable
+    ) {
+        public OtpWebhookSettings(boolean enabled, boolean mobileLoginEnabled, String url,
+                                  String secret, boolean hasSecret, int timeoutSeconds, String allowedHosts) {
+            this(enabled, mobileLoginEnabled, url, secret, hasSecret, timeoutSeconds, allowedHosts, false);
+        }
+    }
 
     /**
      * Global safety and quota limits governing all isolated public (unauthenticated) chatbots.
@@ -323,18 +329,20 @@ public class AppSettingService {
         String encryptedSecret = rawSetting(KEY_OTP_SECRET, "");
         String secret = "";
         boolean hasSecret = !encryptedSecret.isBlank();
+        boolean secretUnreadable = false;
         if (hasSecret) {
             try {
                 secret = OtpCryptoUtil.decryptSecret(otpKey32(), encryptedSecret);
             } catch (RuntimeException ex) {
-                log.warn("Stored OTP webhook secret could not be decrypted; re-save secret in admin settings");
+                secretUnreadable = true;
+                log.error("Stored OTP webhook secret could not be decrypted; refusing unsigned dispatch until re-saved (A08)");
             }
         }
         int timeout = (int) Math.clamp(
                 parseLongOrDefault(rawSetting(KEY_OTP_TIMEOUT_SECONDS, ""), DEFAULT_OTP_TIMEOUT_SECONDS),
                 2, 30);
         String allowedHosts = rawSetting(KEY_OTP_ALLOWED_HOSTS, "localhost,127.0.0.1");
-        return new OtpWebhookSettings(enabled, mobileLoginEnabled, url, secret, hasSecret, timeout, allowedHosts);
+        return new OtpWebhookSettings(enabled, mobileLoginEnabled, url, secret, hasSecret, timeout, allowedHosts, secretUnreadable);
     }
 
     /**
@@ -468,10 +476,9 @@ public class AppSettingService {
                 writePrivately(keyPath, Base64.getEncoder().encodeToString(generated));
                 cachedOtpKey32 = generated;
             } catch (Exception ex) {
-                log.warn("Could not persist OTP key file under data-dir; using ephemeral session key");
-                byte[] fallback = new byte[32];
-                new SecureRandom().nextBytes(fallback);
-                cachedOtpKey32 = fallback;
+                throw new IllegalStateException(
+                        "Unable to load or persist OTP encryption key under " + keyPath
+                                + ". Configure APP_OTP_ENCRYPTION_KEY or ensure data-dir is writable (A08).", ex);
             }
             return cachedOtpKey32;
         }

@@ -398,22 +398,34 @@ public class KnowledgeDocumentService {
         return created;
     }
 
-    /** Apply live vector scope changes within the document assignment transaction. */
+    /**
+     * Atomically validates and commits categories, chatbot assignments, document-level audience restrictions,
+     * and live vector scope metadata under a single document lock and transaction (A02).
+     * Any validation error (e.g., unknown username, invalid role, empty restricted audience) rolls back cleanly
+     * before any scope or vector change becomes visible.
+     */
     @Transactional
-    public KnowledgeDocument updateAssignments(Long documentId,
-                                               boolean globalScope,
-                                               Collection<Long> chatbotIds,
-                                               User actor,
-                                               boolean isFullAdmin) {
+    public KnowledgeDocument updateAssignmentsAtomically(Long documentId,
+                                                         boolean globalScope,
+                                                         Collection<Long> chatbotIds,
+                                                         boolean withCategories,
+                                                         Collection<Long> categoryIds,
+                                                         boolean withAudience,
+                                                         boolean restrictedAudience,
+                                                         Collection<Long> allowedRoleIds,
+                                                         Collection<String> allowedUsernames,
+                                                         User actor,
+                                                         boolean isFullAdmin) {
         if (jobs != null) jobs.lockDocument(documentId);
         KnowledgeDocument doc = loadAuthorizedDocument(documentId, actor, isFullAdmin);
+
+        // 1. Validate everything BEFORE mutating any relational or vector state.
         if (!isFullAdmin && globalScope) {
             throw new SecurityException("عمومی‌سازی سند برای همه چت‌بات‌ها فقط برای مدیر کل سامانه مجاز است.");
         }
         boolean effectiveGlobal = isFullAdmin && globalScope;
         Set<ChatBot> resolvedBots = resolveAuthorizedChatBots(chatbotIds, actor, isFullAdmin);
 
-        // Preserve assignments to chatbots outside a scoped manager's authority when editing a shared document
         Set<ChatBot> preservedExternalBots = new HashSet<>();
         if (!isFullAdmin) {
             Set<Long> manageableBotIds = resolveManageableRagBotIds(actor);
@@ -430,23 +442,59 @@ public class KnowledgeDocumentService {
             throw new IllegalArgumentException("لطفاً حداقل یک چت‌بات را انتخاب کنید یا حالت عمومی را فعال نمایید");
         }
 
+        Set<Long> wantedCategories = null;
+        if (withCategories && accessService != null) {
+            Set<Long> candidate = categoryIds == null ? Set.of() : new HashSet<>(categoryIds);
+            if (!candidate.equals(categoriesOf(doc))) {
+                requireSoleControl(doc, actor, isFullAdmin);
+                accessService.requireCategories(candidate);
+                wantedCategories = candidate;
+            }
+        }
+
+        ChatbotAccessService.ValidatedAudience validatedAudience = null;
+        if (withAudience && isFullAdmin && accessService != null) {
+            validatedAudience = accessService.validateDocumentAudience(
+                    restrictedAudience, allowedRoleIds, allowedUsernames);
+        }
+
+        // 2. Apply all validated mutations atomically inside one transaction.
+        if (wantedCategories != null) {
+            accessService.saveDocumentCategories(documentId, wantedCategories);
+        }
+
         doc.setGlobalScope(effectiveGlobal);
         doc.getAssignedChatBots().clear();
         doc.getAssignedChatBots().addAll(finalBots);
         if (doc.getDepartment() == null && !resolvedBots.isEmpty()) {
             doc.setDepartment(resolvedBots.iterator().next().getDepartment());
         }
+        if (validatedAudience != null) {
+            doc.setRestrictedAudience(validatedAudience.restricted());
+            accessService.applyValidatedDocumentAudience(documentId, validatedAudience);
+        }
+
         if (index != null) {
-            index.changeScope(doc,buildScopeMetadata(doc));
+            index.changeScope(doc, buildScopeMetadata(doc));
             catalogChanged();
             return documentRepository.save(doc);
         }
         doc.setStatus(KnowledgeDocument.Status.QUEUED);
         doc.setErrorMessage(null);
         KnowledgeDocument saved = documentRepository.save(doc);
-
         enqueueAsync(saved.getId());
         return saved;
+    }
+
+    /** Apply live vector scope changes within the document assignment transaction. */
+    @Transactional
+    public KnowledgeDocument updateAssignments(Long documentId,
+                                               boolean globalScope,
+                                               Collection<Long> chatbotIds,
+                                               User actor,
+                                               boolean isFullAdmin) {
+        return updateAssignmentsAtomically(documentId, globalScope, chatbotIds,
+                false, List.of(), false, false, List.of(), List.of(), actor, isFullAdmin);
     }
 
     /** Queues an existing document for fresh extraction and vector re-embedding. */
@@ -1087,6 +1135,13 @@ public class KnowledgeDocumentService {
                             .filter(s -> !s.isEmpty())
                             .forEach(tags::add);
                 }
+            }
+            // Preserve persisted external API tags across queued re-indexing and disable/enable toggles (A29).
+            if (doc.getExternalTags() != null && !doc.getExternalTags().isBlank()) {
+                Arrays.stream(doc.getExternalTags().split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .forEach(tags::add);
             }
             if (!tags.isEmpty()) {
                 meta.put("chatbot_id", String.join(",", tags));

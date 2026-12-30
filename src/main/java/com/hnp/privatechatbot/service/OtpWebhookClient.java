@@ -122,6 +122,11 @@ public class OtpWebhookClient {
                                         String requestId,
                                         String purpose,
                                         Map<String, Object> bodyMap) {
+        // Fail closed when a configured signing secret cannot be decrypted — never downgrade to unsigned delivery (A08).
+        if (settings.secretUnreadable()) {
+            log.error("Refusing OTP webhook dispatch: configured signing secret is unreadable (requestId={})", requestId);
+            return new DeliveryResult(false, 0, "کلید امضای وب‌هوک قابل رمزگشایی نیست؛ لطفاً در تنظیمات سامانه دوباره ذخیره کنید.");
+        }
         URI uri = validateTargetUri(settings.url(), settings.allowedHosts());
         int timeoutSeconds = Math.clamp(settings.timeoutSeconds(), 2, 30);
 

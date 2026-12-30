@@ -121,6 +121,7 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, Long>,
               AND (LOWER(s.title) LIKE LOWER(CONCAT('%', :query, '%'))
                    OR LOWER(m.content) LIKE LOWER(CONCAT('%', :query, '%')))
             ORDER BY s.pinned DESC, s.updatedAt DESC
+            LIMIT 30
             """)
     List<ChatSession> searchUserSessions(@Param("user") User user,
                                          @Param("chatBot") ChatBot chatBot,

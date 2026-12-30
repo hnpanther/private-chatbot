@@ -33,6 +33,7 @@ public class UserPrincipal implements UserDetails {
 
     private final boolean enabled;
     private final int loginType;
+    private final long securityVersion;
     private final List<SimpleGrantedAuthority> authorities;
 
     public UserPrincipal(Long id,
@@ -41,11 +42,22 @@ public class UserPrincipal implements UserDetails {
                          boolean enabled,
                          int loginType,
                          List<SimpleGrantedAuthority> authorities) {
+        this(id, username, password, enabled, loginType, 0L, authorities);
+    }
+
+    public UserPrincipal(Long id,
+                         String username,
+                         String password,
+                         boolean enabled,
+                         int loginType,
+                         long securityVersion,
+                         List<SimpleGrantedAuthority> authorities) {
         this.id = id;
         this.username = username;
         this.password = password;
         this.enabled = enabled;
         this.loginType = loginType;
+        this.securityVersion = securityVersion;
         this.authorities = List.copyOf(authorities);
     }
 

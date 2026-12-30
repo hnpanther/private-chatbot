@@ -7,7 +7,51 @@
 
 ## Review of 2026-12-30
 
-**Baseline** `8063d11` on a clean tracked tree. This section takes precedence over the historical statuses below for the paths it covers. All entries here are open. No application changes were made.
+**Baseline** `8063d11` on a clean tracked tree. All 39 findings (`A01`–`A39`) below were remediated on 2026-12-30 (database migration `V19__audit_hardening.sql`, application services/controllers, backup scripts, and Maven test configuration) and verified with the full automated test suite (including PostgreSQL 18.7 Testcontainers and `Audit20261230HardeningTest`). The original audit descriptions are preserved underneath the remediation table for traceability.
+
+### Remediation Summary (`A01`–`A39`)
+
+| ID | Priority | Status | Summary of Fix |
+|---|---|---|---|
+| `A01` | P0 | Fixed | Removed tag-based matching from public SQL and Java retrieval checks (`ScopedVectorSearch`, `LlmService`); `ChatbotAccessService.publicDocuments` always returns an explicit non-null set of assigned, enabled, non-global, unrestricted document IDs. |
+| `A02` | P0 | Fixed | `KnowledgeDocumentService.updateAssignmentsAtomically` locks the document once and validates categories, assignments, and restricted audience (`ChatbotAccessService.validateDocumentAudience`) before mutating relational or vector state in a single transaction. |
+| `A03` | P0 | Fixed | `DataInitializer` records durable `security.bootstrap.completed` marker in `app_settings`, checks `existsByRoleName("ROLE_ADMIN")`, never recreates a retired admin, generates a 24-char random password to a `0600` local file when unconfigured, and never logs passwords; DB Compose binds `127.0.0.1` and requires `POSTGRES_PASSWORD`. |
+| `A04` | P1 | Fixed | `ChatController` rejects cross-bot `sessionId` mismatches before loading messages and uses the session's actual chatbot; `ChatService` enforces current chatbot access on search and exports. |
+| `A05` | P1 | Fixed | Excluded archived sessions (and attachment-linked archived sessions) from `AnalysisSnapshotRepository`, `AnalysisReportRepository`, non-admin `ChatAttachmentService.listForAdmin` totals, and row-locked `deleteByAdmin`. |
+| `A06` | P1 | Fixed | Added `roleHasDataGrants` and `userHasDirectDataGrants` checks in `ChatbotAccessRepository` / `UserService` so delegated account managers cannot assign roles with data grants, outside departments, or edit users with direct data grants. |
+| `A07` | P1 | Fixed | Added `users.security_version` (`V19`), propagated to `UserPrincipal`, `CurrentAccessFilter`, and `OtpChallenge`; credential/OTP/login-type/contact changes bump `securityVersion` and cancel pending OTP challenges. |
+| `A08` | P1 | Fixed | `AppSettingService.OtpWebhookSettings` exposes `secretUnreadable` and refuses ephemeral in-memory key fallback; `OtpWebhookClient` fails closed without sending unsigned webhook requests when secret decryption fails. |
+| `A09` | P1 | Fixed | Added `@Order(1)` stateless key-only `externalApiFilterChain` in `SecurityConfig`; added per-key `scopes` (`INGEST`/`READ`/`DELETE`/`ADMIN`), `allowedChatbotIds`, and `createdByApiKeyId` provenance (`V19`) enforced across `ExternalRagApiController` and `ExternalVectorIngestionService`. |
+| `A10` | P1 | Fixed | `AdminController.saveChatBot` clears stored `llmApiKey` when provider or normalized base URL changes with a blank key field; `AppConfig.buildOpenAiEmbeddingModel` does not forward `globalApiKey` to a distinct embedding server origin. |
+| `A11` | P1 | Fixed | `ChatAttachmentService.promptContext` and `AttachmentRetrievalService.eligible` resolve per-bot attachment policy (`policies.resolveForChatBot`) and exclude image OCR text/passages when `canUseOcr()` is false for that bot. |
+| `A12` | P1 | Fixed | Repetition guard emits `FinishReasonCategory.TRUNCATED`; `ChatApiController.writeStream` preserves the intact earlier reply on failed/aborted regeneration and logs usage; `static/js/pages/chat.js` removes the replaced row only on SSE `done`. |
+| `A13` | P1 | Fixed | `ChatApiController.streamMessage` awaits attachment readiness before committing the prompt or claiming draft files. |
+| `A14` | P1 | Fixed | `ChatAttachmentService.bindToSession` locks attachments in deterministic sorted ID order (`findByIdForUpdate`); `AttachmentRetentionService` rechecks owner, null session, and expiry under row lock before deletion. |
+| `A15` | P1 | Fixed | Backup scripts (`deploy/backup/backup.sh`, `backup.ps1`, `common.ps1`) fail on vanished files and verify DB-referenced blobs exist in `data.tar` (`referenced-files.txt`) before accepting or rotating sets. |
+| `A16` | P1 | Fixed | Added durable `blob_delete_queue` table (`V19`) and `BlobDeleteQueueService` outbox with exponential-backoff retries wired into `DocumentStorageService.deleteAfterCommit`. |
+| `A17` | P1 | Fixed | Added append-only `token_usage_ledger` (`V19`) and `TokenUsageLedgerService` recording chat, failed streams, unanswered reading, section summaries, and report planner calls; fixed dashboard input double-counting in `ChatMessageRepository` and `AdminService`. |
+| `A18` | P2 | Fixed | Added atomic per-user in-flight `TokenQuotaService.reserveQuota(...)` wired into `ChatService.sendMessage` and `ChatApiController.streamMessage` to prevent concurrent turns from exceeding remaining daily/monthly budgets. |
+| `A19` | P2 | Fixed | `PublicChatService` adds a `generation` counter to `AnonymousSession`, acquires the `answering` lock before snapshotting history, discards stale post-reset history writes while charging usage, protects active sessions from eviction, and removes the `+200` prompt grace overshoot. |
+| `A20` | P2 | Fixed | `ChatAttachmentRepository.sumAllPhysicalBytesForOwner` and `ChatAttachmentService.requireRoom` enforce a `2x` physical storage ceiling including archived sessions. |
+| `A21` | P2 | Fixed | `ChatService.useOrganizationalRag` returns `false` unconditionally for `RetrievalMode.ATTACHMENTS_ONLY` even when no ready inline files are present. |
+| `A22` | P2 | Fixed | `ReportAnswerService.answer` resolves `CHAT_VIEW_CITATIONS` per bot before calling `ReportPlanner.choose` and masks hidden titles as opaque `"Report #<id>"` labels. |
+| `A23` | P2 | Fixed | `AnalysisPlanner` collects all requested numeric operations (`SUM`, `AVG`, `MIN`, `MAX`), splits multi-condition filters cleanly with rightmost-column matching before each operator, and `SpreadsheetCalculator.absorb` accumulates each numeric column at most once per row. |
+| `A24` | P2 | Fixed | `SpreadsheetAnalysisService.export` reads bytes once into memory, verifies actual SHA-256 against `snapshotSha`, and samples/calculates/exports from that immutable copy. |
+| `A25` | P2 | Fixed | Added `chatbot_members.version` (`V19`), column-targeted `updateMemberLimitOnly` (never overwriting `access_enabled`), and atomic SQL toggle in `ChatbotAccessRepository` / `ChatbotAccessService`. |
+| `A26` | P2 | Fixed | Trimmed username before duplicate checks in `UserService.createUser` and added database-enforced unique `canonical_username` and `canonical_email` columns (`V19`). |
+| `A27` | P2 | Fixed | `UserExcelImportService` indexes departments (including full hierarchy path) and roles into multi-value maps and rejects ambiguous aliases with conflict details instead of first-match guessing. |
+| `A28` | P2 | Fixed | `AccessRequestService.approveAndResolveMobile` revalidates registration enabled, active `registrationOpen` bot, and `otp.isMobileLoginEnabled()` inside the approval transaction. |
+| `A29` | P2 | Fixed | Persisted `knowledge_documents.external_tags` (`V19`) in `ExternalVectorIngestionService` and preserved them in `KnowledgeDocumentService.buildScopeMetadata` across reindexing and enable/disable toggles. |
+| `A30` | P2 | Fixed | `ExternalVectorIngestionService` enforces a 50 MB decoded Base64 ceiling before decoding, a 10M aggregate text cap, per-chunk metadata caps, and a bounded `Semaphore(4)` concurrency limit. |
+| `A31` | P2 | Fixed | Applied SQL `LIMIT 30` in `ChatSessionRepository.searchUserSessions` and loaded only the last 2 messages (`findLastNBySession`) during regeneration in `ChatService.prepareStreamingTurn`. |
+| `A32` | P2 | Fixed | `WholeDocumentReader.read` checks tabular file extensions from citations before materializing all chunks from the database. |
+| `A33` | P2 | Fixed | `DocumentValidityService` inspects `restricted_audience` so a restricted revision does not automatically supersede an unrestricted older revision. |
+| `A34` | P2 | Fixed | `ChatApiController.sendMessage` and `streamMessage` validate and await attachment extraction before acquiring a `ChatCapacity` model slot so delayed Tika OCR never blocks text-only turns. |
+| `A35` | P2 | Fixed | `AdminService.saveChatBotWithAccess` saves chatbot settings together with further departments and managers in one atomic transaction with post-commit cache eviction. |
+| `A36` | P2 | Fixed | `ReportDatabase.Totals` rejects missing or duplicate column aliases and tracks non-null value counts so all-null columns are distinguished from `0`; `ReportAnswerService` propagates unavailable totals to the prompt. |
+| `A37` | P3 | Fixed | `ChatApiController.retryAnalysisReport` requires CSRF-protected `POST` (rejecting `GET` with 405); `ExternalRagApiController.ingestJson` returns HTTP `202 Accepted` for `QUEUED` documents matching multipart ingestion. |
+| `A38` | P3 | Fixed | Backup rotation in `deploy/backup/backup.sh` and `backup.ps1` verifies the complete directory inventory and `SHA256SUMS` ownership marker before deleting any file, leaving annotated folders untouched. |
+| `A39` | P3 | Fixed | Configured `maven-dependency-plugin:properties` and `maven-surefire-plugin` `<argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>` in `pom.xml` so offline Java 25 test runs never stall on dynamic agent attach. |
 
 The review traced authentication, group and department permissions, document publication and search, public and private chat, reports, attachments, database migrations, the browser clients, deployment and recovery scripts. The evidence below describes source behavior and conditional failure scenarios. It does not establish that a production incident occurred. No production data, live identity provider, model, webhook or backup was exercised. Performance entries describe work that grows with data or concurrency, without claiming measured production latency. Dependency advisories and live infrastructure settings were outside this offline review.
 

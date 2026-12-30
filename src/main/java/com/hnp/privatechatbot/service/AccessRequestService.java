@@ -181,13 +181,25 @@ public class AccessRequestService {
      */
     @Transactional
     public String approveAndResolveMobile(User actor, long requestId, DocumentLimit limit, String note) {
+        if (!enabled) {
+            throw new IllegalStateException("قابلیت ثبت‌نام و درخواست عضویت در تنظیمات سرور غیرفعال است.");
+        }
         Request request = pendingRequest(actor, requestId);
+        // Revalidate that the chatbot is still active and open for registration at approval time (A28).
+        ChatBot bot = chatBots.findById(request.chatbotId()).orElse(null);
+        if (bot == null || !bot.isActive() || !bot.isRegistrationOpen()) {
+            throw new IllegalStateException("این چت‌بات دیگر فعال یا باز برای پذیرش درخواست عضویت نیست.");
+        }
         accessService.requireLimit(request.chatbotId(), limit);
         User person;
         if (request.userId() != null) {
             person = users.findById(request.userId())
                     .orElseThrow(() -> new IllegalArgumentException("این حساب دیگر وجود ندارد."));
         } else {
+            // Public self-registration creates an OTP-only account; refuse approval if mobile OTP login was turned off (A28).
+            if (!otp.isMobileLoginEnabled()) {
+                throw new IllegalStateException("ورود با شماره تلفن همراه (OTP) غیرفعال شده است و امکان ایجاد حساب جدید بدون رمز عبور وجود ندارد.");
+            }
             if (!users.findByMobile(request.mobile()).isEmpty() || access.hasApprovedRequestForMobile(request.mobile())) {
                 throw new IllegalStateException("برای این شماره تلفن همراه قبلاً حساب کاربری یا درخواست تأییدشده در سامانه ثبت شده است.");
             }

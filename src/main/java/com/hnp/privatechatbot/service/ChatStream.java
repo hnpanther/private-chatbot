@@ -78,12 +78,13 @@ public final class ChatStream {
             return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         }
 
-        /** Retain the existing repetition guard while measuring visible output. */
+        /** Retain the existing repetition guard while measuring visible output and recording failure category (A12). */
         private boolean accept(String delta) {
             tail.append(delta);
             if (tail.length() > REPETITION_WINDOW) tail.delete(0, tail.length() - REPETITION_WINDOW);
             if (LlmService.hasDegenerateTailRepetition(tail)) {
                 finish = "repetition_guard";
+                category = FinishReasonCategory.TRUNCATED;
                 return false;
             }
             if (firstTextMs < 0 && !delta.isBlank()) firstTextMs = elapsed();

@@ -29,6 +29,10 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
     /** Case-insensitive email lookup used to enforce unique emails during registration, user management, and import. */
     java.util.List<User> findByEmailIgnoreCase(String email);
 
+    /** Returns true when at least one user already holds {@code roleName} (used for one-time admin bootstrap, A03). */
+    @org.springframework.data.jpa.repository.Query("SELECT COUNT(u) > 0 FROM User u JOIN u.roles r WHERE r.name = :roleName")
+    boolean existsByRoleName(@org.springframework.data.repository.query.Param("roleName") String roleName);
+
     /**
      * One page of the user list. The text is searched in the name, username, email, groups and departments.
      *

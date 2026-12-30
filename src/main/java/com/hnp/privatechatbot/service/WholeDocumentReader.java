@@ -95,6 +95,14 @@ public class WholeDocumentReader {
         if (maxCalls <= 0 || found == null || bot.isPublicAccess() || !isWhole(question)) return found;
         Long id = singleDocument(found);
         if (id == null) return found;
+        // Skip tabular files BEFORE loading all chunks from the database (A32).
+        if (found.citations() != null && !found.citations().isEmpty()) {
+            String hintSource = found.citations().getFirst().source();
+            if (hintSource != null && hintSource.contains(".")) {
+                String ext = hintSource.substring(hintSource.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+                if (TABLES.contains(ext)) return found;
+            }
+        }
         List<Document> chunks;
         try {
             Set<String> tags = LlmService.filterTags(bot);

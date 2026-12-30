@@ -128,10 +128,8 @@ public class ChatApiController {
                 principal.getUsername(), request.getChatbotId(),
                 request.getSessionId(), request.getMessage().length());
         User user = userService.findByUsername(principal.getUsername());
-        try (var reservation = capacity.tryAcquire(user.getId(), request.getSessionId())) {
-            if (reservation == null) {
-                return busyResponse();
-            }
+        try {
+            // Validate attachments and wait for extraction BEFORE reserving a model capacity slot (A34).
             chatAttachmentService.assertSendable(user, request.getChatbotId(), request.getSessionId(),
                     request.getAttachmentIds());
             String files = "";
@@ -142,17 +140,22 @@ public class ChatApiController {
             } catch (AttachmentTooLargeException ex) {
                 oversized = true;
             }
-            ChatService.ChatResult result = chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
-                    request.getMessage(), request.getThinkingEnabled(), files, request.getAttachmentIds(),
-                    request.getRetrievalMode(), oversized);
-            chatAttachmentService.bindToSession(user, result.sessionId(), request.getAttachmentIds());
+            try (var reservation = capacity.tryAcquire(user.getId(), request.getSessionId())) {
+                if (reservation == null) {
+                    return busyResponse();
+                }
+                ChatService.ChatResult result = chatService.sendMessage(user, request.getChatbotId(), request.getSessionId(),
+                        request.getMessage(), request.getThinkingEnabled(), files, request.getAttachmentIds(),
+                        request.getRetrievalMode(), oversized);
+                chatAttachmentService.bindToSession(user, result.sessionId(), request.getAttachmentIds());
 
-            log.info("Chat response: user={}, sessionId={}, answerLength={}",
-                    principal.getUsername(), result.sessionId(), result.answer().length());
-            ChatResponse response = ChatResponse.success(
-                    result.sessionId(), result.sessionTitle(), result.answer(), result.citations());
-            response.setBlocks(result.blocks());
-            return ResponseEntity.ok(response);
+                log.info("Chat response: user={}, sessionId={}, answerLength={}",
+                        principal.getUsername(), result.sessionId(), result.answer().length());
+                ChatResponse response = ChatResponse.success(
+                        result.sessionId(), result.sessionTitle(), result.answer(), result.citations());
+                response.setBlocks(result.blocks());
+                return ResponseEntity.ok(response);
+            }
         } catch (QuotaExceededException e) {
             log.info("Token quota exceeded in chat send: user={}, message={}", principal.getUsername(), e.getMessage());
             return ResponseEntity.status(429).body(ChatResponse.error(e.getMessage()));
@@ -190,6 +193,28 @@ public class ChatApiController {
                 principal.getUsername(), request.getChatbotId(), request.getSessionId(), regenerate);
 
         User user = userService.findByUsername(principal.getUsername());
+        // Wait for attachment readiness BEFORE acquiring a model capacity slot or committing the prompt (A13, A34).
+        String files = "";
+        boolean oversized = false;
+        try {
+            if (!regenerate) {
+                chatAttachmentService.assertSendable(user, request.getChatbotId(), request.getSessionId(),
+                        request.getAttachmentIds());
+            }
+            try {
+                files = attachmentContext(user, request.getSessionId(),
+                        regenerate ? List.of() : request.getAttachmentIds(), request.getMessage());
+            } catch (AttachmentTooLargeException ex) {
+                oversized = true;
+            }
+        } catch (QuotaExceededException e) {
+            return ResponseEntity.status(429).contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(403).contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
+        }
+
         var reservation = capacity.tryAcquire(user.getId(), request.getSessionId());
         if (reservation == null) {
             return busyResponse();
@@ -197,24 +222,13 @@ public class ChatApiController {
 
         // Ownership transfers to the virtual thread only after successful submission.
         boolean submitted = false;
+        com.hnp.privatechatbot.service.TokenQuotaService.Reservation quotaReservation = null;
         try {
-            if (!regenerate) {
-                chatAttachmentService.assertSendable(user, request.getChatbotId(), request.getSessionId(),
-                        request.getAttachmentIds());
-            }
+            quotaReservation = chatService.reserveTurnQuota(user, request.getMessage(), files);
             ChatService.PreparedTurn turn = chatService.prepareStreamingTurn(
                     user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate);
             if (!regenerate) {
                 chatAttachmentService.bindToSession(user, turn.sessionId(), request.getAttachmentIds());
-            }
-            // Include this turn's files and files already bound to the session, including a regenerate.
-            String files = "";
-            boolean oversized = false;
-            try {
-                files = attachmentContext(user, turn.sessionId(),
-                        regenerate ? List.of() : request.getAttachmentIds(), request.getMessage());
-            } catch (AttachmentTooLargeException ex) {
-                oversized = true;
             }
             String streamFiles = files;
             boolean streamOversized = oversized;
@@ -230,8 +244,9 @@ public class ChatApiController {
             emitter.onError(error -> stop.tryEmitEmpty());
             Boolean thinking = canToggleThinkingForBot(user, turn.chatBot())
                     ? request.getThinkingEnabled() : null;
+            var streamQuota = quotaReservation;
             streamExecutor.execute(() -> {
-                try (reservation) {
+                try (reservation; streamQuota) {
                     writeStream(emitter, stop, user, turn, thinking, streamFiles,
                             regenerate ? List.of() : request.getAttachmentIds(),
                             request.getRetrievalMode(), streamOversized);
@@ -256,6 +271,9 @@ public class ChatApiController {
             return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
         } finally {
             if (!submitted) {
+                if (quotaReservation != null) {
+                    quotaReservation.close();
+                }
                 reservation.close();
             }
         }
@@ -370,9 +388,14 @@ public class ChatApiController {
         }
 
         // Persist exactly the validated snapshot shown by the browser, outside the parsing loop.
+        // Never overwrite a complete earlier reply during regeneration when generation failed or aborted (A12).
         var blocks = parser.finish();
         ChatMessage saved = null;
-        if (!answer.isEmpty()) {
+        boolean failedRegeneration = turn.replacedMessageId() != null && (failure != null || !connected);
+        if (failedRegeneration) {
+            int promptTokens = ChatService.estimatePromptTokens(turn.history(), modelMessage, rag);
+            chatService.recordFailedRegenerationUsage(turn, user, promptTokens, ChatService.estimateTokens(answer.toString()));
+        } else if (!answer.isEmpty()) {
             saved = chatService.finalizeStreamingTurn(turn, user, answer.toString(), citations,
                     ChatService.estimatePromptTokens(turn.history(), modelMessage, rag), blocks);
         } else if (rag != null) {
@@ -499,10 +522,9 @@ public class ChatApiController {
     }
 
     /**
-     * Tries a failed workbook or PDF again. The chat page can open this with a link, so GET and POST
-     * do the same work. A ready format is not replaced.
+     * Retries a failed workbook or PDF format via CSRF-protected POST only so GET previews never mutate state (A37).
      */
-    @RequestMapping(value = "/analysis/reports/{reportId}/retry", method = {RequestMethod.GET, RequestMethod.POST})
+    @PostMapping("/analysis/reports/{reportId}/retry")
     public ResponseEntity<byte[]> retryAnalysisReport(@PathVariable String reportId,
                                                       @RequestParam String format,
                                                       @AuthenticationPrincipal UserDetails principal) {

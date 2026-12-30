@@ -49,6 +49,8 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
 
     @Query("""
             select a from ChatAttachment a
+            join fetch a.chatBot b
+            left join fetch b.department
             left join a.session s
             where a.owner = :owner and a.id in :ids
               and (s is null or s.archivedAt is null)
@@ -110,6 +112,10 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
             """)
     long sumBytes(@Param("owner") User owner, @Param("states") Collection<AttachmentState> states);
 
+    /** Total physical bytes stored for {@code owner} across active AND archived sessions (prevents archive quota bypass, A20). */
+    @Query("select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a where a.owner = :owner and a.state in :states")
+    long sumAllPhysicalBytesForOwner(@Param("owner") User owner, @Param("states") Collection<AttachmentState> states);
+
     /**
      * Private files of every user, newest first. The text is searched in the file name, owner, chatbot and
      * conversation title. A blank text matches all rows.
@@ -144,4 +150,17 @@ public interface ChatAttachmentRepository extends JpaRepository<ChatAttachment, 
     /** Bytes still stored for every user, including drafts that were never sent. */
     @Query("select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a")
     long sumAllBytes();
+
+    /** Count of non-archived private files (for delegated non-admin file managers, A05). */
+    @Query("select count(a) from ChatAttachment a left join a.session s where s is null or s.archivedAt is null")
+    long countNonArchived();
+
+    /** Bytes of non-archived private files (for delegated non-admin file managers, A05). */
+    @Query("select coalesce(sum(a.sizeBytes), 0) from ChatAttachment a left join a.session s where s is null or s.archivedAt is null")
+    long sumNonArchivedBytes();
+
+    /** Locks an attachment row before destructive admin/retention operations to prevent concurrent races (A05, A14). */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from ChatAttachment a left join fetch a.session where a.id = :id")
+    Optional<ChatAttachment> findByIdForUpdate(@Param("id") String id);
 }

@@ -123,6 +123,14 @@ public class KnowledgeDocument {
     @Column(name = "uploaded_by", length = 120)
     private String uploadedBy;
 
+    /** Optional API key ID that ingested this document via {@code /api/v1/external/**}; null for native UI uploads (A09). */
+    @Column(name = "created_by_api_key_id")
+    private Long createdByApiKeyId;
+
+    /** Optional comma-separated external filter tags persisted across re-indexing and scope refreshes (A29). */
+    @Column(name = "external_tags", length = 1000)
+    private String externalTags;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 24)
     private Status status = Status.QUEUED;

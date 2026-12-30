@@ -203,12 +203,18 @@ public final class SpreadsheetCalculator {
         return String.join(" | ", parts);
     }
 
-    /** @return how many numeric measures were empty on this row */
+    /**
+     * Accumulates each distinct numeric column at most once per row so multiple measures on the same column
+     * (e.g. SUM + AVG + MIN + MAX) never double-count sums or counts (A23).
+     *
+     * @return how many distinct numeric measure columns were empty on this row
+     */
     private static int absorb(Acc acc, SheetProfile profile, AnalysisPlan plan, List<String> cells) {
         acc.rows++;
         int missing = 0;
+        Set<String> seenColumns = new HashSet<>();
         for (AnalysisPlan.Measure measure : plan.measures()) {
-            if (measure.fn() == AnalysisPlan.Fn.COUNT) {
+            if (measure.fn() == AnalysisPlan.Fn.COUNT || !seenColumns.add(measure.columnId())) {
                 continue;
             }
             SheetProfile.ColumnProfile column = column(profile, measure.columnId());

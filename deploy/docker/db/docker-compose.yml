@@ -21,10 +21,11 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-chatbot_db}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong POSTGRES_PASSWORD in deploy/docker/db/.env}
       TZ: ${TZ:-Asia/Tehran}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Bind to loopback by default so the database is never accidentally exposed on external interfaces (A03).
+      - "${POSTGRES_BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       # PostgreSQL 18+ data directory root mount
       - postgres_data:/var/lib/postgresql

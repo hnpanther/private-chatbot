@@ -55,6 +55,12 @@ public class ChatService {
     private ReportAnswerService reportAnswerService;
     private WholeDocumentReader wholeDocumentReader;
     private AppSettingService appSettingService;
+    private TokenUsageLedgerService usageLedger;
+
+    @Autowired(required = false)
+    public void setUsageLedger(TokenUsageLedgerService usageLedger) {
+        this.usageLedger = usageLedger;
+    }
 
     @Autowired(required = false)
     public void setAppSettingService(AppSettingService appSettingService) {
@@ -291,67 +297,79 @@ public class ChatService {
                 user.getUsername(), chatbotId, sessionId, userMessage.length(),
                 attachmentContext == null ? 0 : attachmentContext.length());
 
-        // Read a consistent snapshot, then return the JDBC connection before retrieval and inference.
-        PreparedTurn turn = transactions.execute(status -> {
-            ChatBot bot = authorizedBot(user, chatbotId);
-            if (sessionId == null) {
-                return new PreparedTurn(bot, null, truncate(userMessage, 60), userMessage, List.of());
-            }
-            ChatSession session = ownedSession(user, sessionId, chatbotId);
-            // The synchronous prompt has not been inserted yet. Reserve its place in the history window.
-            List<ChatMessage> history = historyLimit <= 1 ? List.of()
-                    : messageRepository.findLastNBySession(session, historyLimit - 1).reversed();
-            return new PreparedTurn(bot, sessionId, session.getTitle(), userMessage, history);
-        });
-        ChatBot chatBot = turn.chatBot();
-        List<ChatMessage> history = turn.history();
-        Boolean allowedThinkingOverride = canToggleThinking(user, chatBot) ? thinkingOverride : null;
+        // Reserve estimated turn budget atomically so simultaneous sessions cannot overspend a remaining cap (A18).
+        try (var quotaRes = reserveTurnQuota(user, userMessage, attachmentContext)) {
+            // Read a consistent snapshot, then return the JDBC connection before retrieval and inference.
+            PreparedTurn turn = transactions.execute(status -> {
+                ChatBot bot = authorizedBot(user, chatbotId);
+                if (sessionId == null) {
+                    return new PreparedTurn(bot, null, truncate(userMessage, 60), userMessage, List.of());
+                }
+                ChatSession session = ownedSession(user, sessionId, chatbotId);
+                // The synchronous prompt has not been inserted yet. Reserve its place in the history window.
+                List<ChatMessage> history = historyLimit <= 1 ? List.of()
+                        : messageRepository.findLastNBySession(session, historyLimit - 1).reversed();
+                return new PreparedTurn(bot, sessionId, session.getTitle(), userMessage, history);
+            });
+            ChatBot chatBot = turn.chatBot();
+            List<ChatMessage> history = turn.history();
+            Boolean allowedThinkingOverride = canToggleThinking(user, chatBot) ? thinkingOverride : null;
 
-        long llmStart = System.currentTimeMillis();
-        OpenedEvidence opened = openEvidence(user, chatBot, sessionId, history, userMessage,
-                attachmentContext, attachmentIds, retrievalMode, oversized);
-        String prompt = modelMessage(userMessage, opened.text());
-        LlmService.RagRetrievalResult rag = opened.rag();
-        List<RagCitationDto> privateCitations = opened.privateCitations();
-        String answer;
-        List<RagCitationDto> citations;
-        List<Media> images = visionImages(user, chatBot, sessionId, attachmentIds);
-        if (rag != null) {
-            answer = images.isEmpty()
-                    ? llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride)
-                    : llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride, images);
-            citations = new java.util.ArrayList<>(rag.citations() == null ? List.of() : rag.citations());
-            if (!privateCitations.isEmpty()) {
-                citations.addAll(0, privateCitations);
+            long llmStart = System.currentTimeMillis();
+            OpenedEvidence opened = openEvidence(user, chatBot, sessionId, history, userMessage,
+                    attachmentContext, attachmentIds, retrievalMode, oversized);
+            String prompt = modelMessage(userMessage, opened.text());
+            LlmService.RagRetrievalResult rag = opened.rag();
+            List<RagCitationDto> privateCitations = opened.privateCitations();
+            String answer;
+            List<RagCitationDto> citations;
+            List<Media> images = visionImages(user, chatBot, sessionId, attachmentIds);
+            if (rag != null) {
+                answer = images.isEmpty()
+                        ? llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride)
+                        : llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride, images);
+                citations = new java.util.ArrayList<>(rag.citations() == null ? List.of() : rag.citations());
+                if (!privateCitations.isEmpty()) {
+                    citations.addAll(0, privateCitations);
+                }
+            } else {
+                // Fallback branch when LlmService is a plain unit-test mock with only chat(...) stubbed
+                answer = llmService.chat(chatBot, history, prompt);
+                citations = new java.util.ArrayList<>(privateCitations);
             }
-        } else {
-            // Fallback branch when LlmService is a plain unit-test mock with only chat(...) stubbed
-            answer = llmService.chat(chatBot, history, prompt);
-            citations = new java.util.ArrayList<>(privateCitations);
+            String safeAnswer = answer != null ? answer : "";
+            log.info("LLM responded: chatbotId={}, sessionId={}, user={}, latencyMs={}, answerLength={}",
+                    chatbotId, sessionId, user.getUsername(),
+                    System.currentTimeMillis() - llmStart, safeAnswer.length());
+
+            RichReply parser = new RichReply(chatBot);
+            parser.feed(safeAnswer);
+            List<ReplyBlock> blocks = parser.finish();
+
+            // Commit both messages together only after a successful response. A failed model call
+            // must not leave an empty session or a duplicate prompt when a REST client retries.
+            return transactions.execute(status -> {
+                ChatSession session = sessionId == null
+                        ? newSession(user, chatBot, userMessage)
+                        : ownedSession(user, sessionId, chatbotId);
+                persistUserMessage(session, userMessage);
+                if ("New conversation".equals(session.getTitle())) {
+                    session.setTitle(truncate(userMessage, 60));
+                }
+                persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, prompt, rag));
+                List<RagCitationDto> visible = visibleCitations(user, chatBot, citations);
+                return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
+            });
         }
-        String safeAnswer = answer != null ? answer : "";
-        log.info("LLM responded: chatbotId={}, sessionId={}, user={}, latencyMs={}, answerLength={}",
-                chatbotId, sessionId, user.getUsername(),
-                System.currentTimeMillis() - llmStart, safeAnswer.length());
+    }
 
-        RichReply parser = new RichReply(chatBot);
-        parser.feed(safeAnswer);
-        List<ReplyBlock> blocks = parser.finish();
-
-        // Commit both messages together only after a successful response. A failed model call
-        // must not leave an empty session or a duplicate prompt when a REST client retries.
-        return transactions.execute(status -> {
-            ChatSession session = sessionId == null
-                    ? newSession(user, chatBot, userMessage)
-                    : ownedSession(user, sessionId, chatbotId);
-            persistUserMessage(session, userMessage);
-            if ("New conversation".equals(session.getTitle())) {
-                session.setTitle(truncate(userMessage, 60));
-            }
-            persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, prompt, rag));
-            List<RagCitationDto> visible = visibleCitations(user, chatBot, citations);
-            return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
-        });
+    /** Reserves estimated turn tokens for in-flight quota enforcement (A18). */
+    public TokenQuotaService.Reservation reserveTurnQuota(User user, String userMessage, String attachmentContext) {
+        if (tokenQuotaService == null || user == null) {
+            return null;
+        }
+        long estimate = Math.max(256L, estimateTokens(userMessage) + estimateTokens(attachmentContext) + 256L);
+        return tokenQuotaService.reserveQuota(user, estimate);
     }
 
     /** Validate access and token limits before either transport starts model work. */
@@ -403,13 +421,16 @@ public class ChatService {
         String effectiveUserMessage = userMessage;
         Long replaced = null;
         if (regenerateLast && sessionId != null) {
-            List<ChatMessage> allMsgs = messageRepository.findBySessionOrderByCreatedAtAsc(session);
-            if (!allMsgs.isEmpty() && allMsgs.getLast().getRole() == ChatMessage.Role.ASSISTANT) {
+            // Load only the last 2 messages instead of materializing the full conversation transcript (A31).
+            List<ChatMessage> tailDesc = messageRepository.findLastNBySession(session, 2);
+            List<ChatMessage> recent = new java.util.ArrayList<>(tailDesc == null ? List.of() : tailDesc);
+            Collections.reverse(recent);
+            if (!recent.isEmpty() && recent.getLast().getRole() == ChatMessage.Role.ASSISTANT) {
                 // Kept until a new reply exists, because the model may fail or the user may stop it.
-                replaced = allMsgs.removeLast().getId();
+                replaced = recent.removeLast().getId();
             }
-            if (!allMsgs.isEmpty() && allMsgs.getLast().getRole() == ChatMessage.Role.USER) {
-                effectiveUserMessage = allMsgs.getLast().getContent();
+            if (!recent.isEmpty() && recent.getLast().getRole() == ChatMessage.Role.USER) {
+                effectiveUserMessage = recent.getLast().getContent();
             } else {
                 persistUserMessage(session, effectiveUserMessage);
             }
@@ -450,6 +471,19 @@ public class ChatService {
     }
 
     /**
+     * Records token consumption of a failed or aborted regeneration without deleting or overwriting
+     * the intact previous assistant reply (A12, A17).
+     */
+    @Transactional
+    public void recordFailedRegenerationUsage(PreparedTurn turn, User user, int inputTokens, int outputTokens) {
+        if (usageLedger != null && user != null) {
+            Long botId = turn.chatBot() != null ? turn.chatBot().getId() : null;
+            usageLedger.record(user.getId(), botId, turn.sessionId(),
+                    TokenUsageLedgerService.CALL_FAILED_STREAM, inputTokens, outputTokens, true);
+        }
+    }
+
+    /**
      * Stores the tokens of a turn that read a long document and then produced no reply, so that stopping it does not
      * bypass the quota. A reply that should have been replaced stays and carries them.
      */
@@ -457,6 +491,11 @@ public class ChatService {
     public void recordUnansweredReading(PreparedTurn turn, User user, int readChars) {
         if (readChars <= 0) return;
         int tokens = Math.max(1, readChars / 3);
+        if (usageLedger != null && user != null) {
+            Long botId = turn.chatBot() != null ? turn.chatBot().getId() : null;
+            usageLedger.record(user.getId(), botId, turn.sessionId(),
+                    TokenUsageLedgerService.CALL_UNANSWERED_READING, tokens, 0, true);
+        }
         ChatMessage old = turn.replacedMessageId() == null ? null
                 : messageRepository.findOwnedByUser(turn.replacedMessageId(), user).orElse(null);
         if (old != null) {
@@ -492,10 +531,18 @@ public class ChatService {
         assistantMsg.setRole(ChatMessage.Role.ASSISTANT);
         assistantMsg.setContent(fullAnswer);
         assistantMsg.setRichBlocks(RichReply.serialize(blocks));
-        assistantMsg.setInputTokens(Math.max(1, estimatedInputTokens));
-        assistantMsg.setOutputTokens(estimateTokens(fullAnswer));
+        int inTokens = Math.max(1, estimatedInputTokens);
+        int outTokens = estimateTokens(fullAnswer);
+        assistantMsg.setInputTokens(inTokens);
+        assistantMsg.setOutputTokens(outTokens);
         assistantMsg.setRagSources(RagCitationDto.toJson(citations));
         ChatMessage saved = messageRepository.save(assistantMsg);
+
+        if (usageLedger != null && session.getUser() != null) {
+            Long botId = session.getChatBot() != null ? session.getChatBot().getId() : null;
+            usageLedger.record(session.getUser().getId(), botId, session.getId(),
+                    TokenUsageLedgerService.CALL_CHAT, inTokens, outTokens, true);
+        }
 
         session.setUpdatedAt(LocalDateTime.now());
         return saved;
@@ -523,11 +570,21 @@ public class ChatService {
         return sessionRepository.save(session);
     }
 
-    /** Searches conversation titles and message contents for the user across one or all chatbots. */
+    /** Searches conversation titles and message contents for the user across accessible chatbots only (A04). */
     @Transactional(readOnly = true)
     public List<SessionSummaryDto> searchSessions(User user, Long chatbotId, String query, ShamsiDateUtil shamsi) {
+        Set<Long> accessibleBotIds = getAccessibleChatBots(user).stream()
+                .map(ChatBot::getId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        if (accessibleBotIds.isEmpty()) {
+            return List.of();
+        }
         ChatBot botFilter = null;
         if (chatbotId != null) {
+            if (!accessibleBotIds.contains(chatbotId)) {
+                return List.of();
+            }
             botFilter = chatBotRepository.findById(chatbotId).orElse(null);
         }
         String trimmed = query != null ? query.trim() : "";
@@ -538,6 +595,7 @@ public class ChatService {
             matches = sessionRepository.searchUserSessions(user, botFilter, trimmed);
         }
         return matches.stream()
+                .filter(s -> s.getChatBot() != null && accessibleBotIds.contains(s.getChatBot().getId()))
                 .limit(30)
                 .map(s -> new SessionSummaryDto(
                         s.getId(),
@@ -568,6 +626,8 @@ public class ChatService {
                                  java.util.Map<Integer, byte[]> visualImages) {
         ChatMessage message = messageRepository.findOwnedByUser(messageId, user)
                 .orElseThrow(() -> new IllegalArgumentException("پاسخ پیدا نشد"));
+        // Enforce current chatbot access before exporting saved replies (A04).
+        verifyAccess(user, message.getSession().getChatBot());
         if (message.getRole() != ChatMessage.Role.ASSISTANT) {
             throw new IllegalArgumentException("فقط پاسخ ذخیره‌شده قابل دریافت است");
         }
@@ -592,6 +652,7 @@ public class ChatService {
     @Transactional(readOnly = true)
     public String exportSessionMarkdown(Long sessionId, User user, ShamsiDateUtil shamsi) {
         ChatSession session = getSession(sessionId, user);
+        verifyAccess(user, session.getChatBot());
         requireAdvancedTools(user, session.getChatBot());
         List<ChatMessage> messages = messageRepository.findBySessionOrderByCreatedAtAsc(session);
 
@@ -769,7 +830,7 @@ public class ChatService {
             throw new SecurityException("دسترسی شما به این چت‌بات توسط مدیر غیرفعال شده است.");
         }
         Set<Department> effectiveDepartments = resolveEffectiveDepartments(user);
-        boolean hasAccess = effectiveDepartments.stream()
+        boolean hasAccess = chatBot.getDepartment() != null && effectiveDepartments.stream()
                 .anyMatch(d -> d.getId().equals(chatBot.getDepartment().getId()));
         if (!hasAccess && chatbotAccessService != null) {
             hasAccess = chatbotAccessService.usableChatBots(user, effectiveDepartments).stream()
@@ -781,7 +842,8 @@ public class ChatService {
         }
         if (!hasAccess) {
             log.warn("Access denied: user={} tried to access chatbot={} (department={})",
-                    user.getUsername(), chatBot.getId(), chatBot.getDepartment().getName());
+                    user.getUsername(), chatBot.getId(),
+                    chatBot.getDepartment() != null ? chatBot.getDepartment().getName() : "none");
             throw new SecurityException("Access denied to chatbot: " + chatBot.getId());
         }
     }
@@ -879,7 +941,7 @@ public class ChatService {
         if (selection.directAnswer() != null) {
             return new OpenedEvidence(selection.directAnswer(), rag, selection.citations());
         }
-        return new OpenedEvidence(materializeSections(chatBot, selection), rag, selection.citations());
+        return new OpenedEvidence(materializeSections(user, sessionId, chatBot, selection), rag, selection.citations());
     }
 
     /** Empty unless this user may send images and the chatbot model is on the vision allowlist. */
@@ -891,9 +953,12 @@ public class ChatService {
         return loaded == null ? List.of() : loaded;
     }
 
-    /** Organizational search stays on for ordinary turns. Attachments-only never widens into it. */
+    /** Organizational search stays on for ordinary turns. Attachments-only NEVER widens into organizational RAG (A21). */
     private static boolean useOrganizationalRag(ChatBot bot, String mode, boolean filesPresent) {
         RetrievalMode parsed = RetrievalMode.parse(mode);
+        if (parsed == RetrievalMode.ATTACHMENTS_ONLY) {
+            return false;
+        }
         if (!filesPresent && parsed != RetrievalMode.COMBINED) {
             return bot.isRagEnabled();
         }
@@ -917,19 +982,25 @@ public class ChatService {
         return query.toString();
     }
 
-    /** One model call per section. A failed section is named and does not discard the others. */
-    private String materializeSections(ChatBot bot, AttachmentRanking.Selection selection) {
+    /** One model call per section. A failed section is named and does not discard the others. Records usage in the ledger (A17). */
+    private String materializeSections(User user, Long sessionId, ChatBot bot, AttachmentRanking.Selection selection) {
         if (selection.batches() == null || selection.batches().isEmpty()) {
             return selection.evidence();
         }
         StringBuilder out = new StringBuilder();
         int section = 1;
         for (String batch : selection.batches()) {
+            String sectionPrompt = "Summarize only this private section in the user's language. "
+                    + "Do not add facts that are not written here.\n\n" + batch;
             try {
                 String part = llmService.chatWithRag(bot, List.of(),
-                        "Summarize only this private section in the user's language. "
-                                + "Do not add facts that are not written here.\n\n" + batch,
+                        sectionPrompt,
                         LlmService.RagRetrievalResult.empty(), false);
+                if (usageLedger != null && user != null) {
+                    usageLedger.record(user.getId(), bot != null ? bot.getId() : null, sessionId,
+                            TokenUsageLedgerService.CALL_SECTION_SUMMARY,
+                            estimateTokens(sectionPrompt), estimateTokens(part), true);
+                }
                 if (part != null && !part.isBlank()) {
                     out.append(part.strip()).append("\n\n");
                 }

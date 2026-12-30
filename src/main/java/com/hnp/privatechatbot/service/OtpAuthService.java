@@ -237,8 +237,10 @@ public class OtpAuthService {
                 || !OtpChallenge.PURPOSE_SECOND_STEP.equals(current.getPurpose())) {
             return StartResult.fail("missing", "نشست تایید کد معتبر نیست. لطفاً دوباره وارد شوید.");
         }
-        User user = current.getUser();
-        if (user == null || !user.isEnabled() || loginAttempts.isLocked(user.getUsername())) {
+        User user = current.getUser() != null ? userRepository.findById(current.getUser().getId()).orElse(null) : null;
+        if (user == null || !user.isEnabled() || loginAttempts.isLocked(user.getUsername())
+                || current.getSecurityVersion() != user.getSecurityVersion()
+                || user.getEffectiveOtpMode() != OtpMode.SECOND_STEP) {
             return StartResult.fail("locked", "امکان ارسال مجدد کد وجود ندارد.");
         }
         if (isInResendCooldown(user.getId(), RESEND_COOLDOWN_SECONDS)) {
@@ -293,6 +295,15 @@ public class OtpAuthService {
             challenge.setCancelled(true);
             challengeRepository.save(challenge);
             return VerifyResult.fail(false, "حساب کاربری غیرفعال است.");
+        }
+        // Reject pending challenges whenever account credentials, contact, or OTP policy changed after issue (A07).
+        boolean policyStillMatches = OtpChallenge.PURPOSE_MOBILE_ONLY.equals(challenge.getPurpose())
+                ? (user.getEffectiveOtpMode() == OtpMode.ONLY && user.getMobile() != null && !user.getMobile().isBlank())
+                : (user.getEffectiveOtpMode() == OtpMode.SECOND_STEP);
+        if (challenge.getSecurityVersion() != user.getSecurityVersion() || !policyStillMatches) {
+            challenge.setCancelled(true);
+            challengeRepository.save(challenge);
+            return VerifyResult.fail(false, "تنظیمات امنیتی حساب تغییر کرده است. لطفاً دوباره وارد شوید.");
         }
         if (loginAttempts.isLocked(user.getUsername())) {
             loginAttempts.refused(user.getUsername(), remoteIp);
@@ -372,10 +383,27 @@ public class OtpAuthService {
         challenge.setMaxAttempts(MAX_ATTEMPTS);
         challenge.setCreatedAt(now);
         challenge.setExpiresAt(now.plusSeconds(CODE_TTL_SECONDS));
-        transaction.executeWithoutResult(status -> {
-            challengeRepository.cancelActiveByUserId(user.getId());
+        // Re-check live user state & securityVersion inside the commit transaction so async dispatches cannot
+        // persist a challenge after an account policy change or disable (A07).
+        Long freshVersion = transaction.execute(status -> {
+            User fresh = userRepository.findById(user.getId()).orElse(null);
+            if (fresh == null || !fresh.isEnabled()) {
+                return null;
+            }
+            boolean eligible = OtpChallenge.PURPOSE_MOBILE_ONLY.equals(purpose)
+                    ? (fresh.getEffectiveOtpMode() == OtpMode.ONLY && fresh.getMobile() != null && !fresh.getMobile().isBlank())
+                    : (fresh.getEffectiveOtpMode() == OtpMode.SECOND_STEP);
+            if (!eligible) {
+                return null;
+            }
+            challenge.setSecurityVersion(fresh.getSecurityVersion());
+            challengeRepository.cancelActiveByUserId(fresh.getId());
             challengeRepository.save(challenge);
+            return fresh.getSecurityVersion();
         });
+        if (freshVersion == null) {
+            return StartResult.fail("policy_changed", "امکان ارسال کد برای این حساب وجود ندارد.");
+        }
 
         OtpWebhookClient.Payload payload = new OtpWebhookClient.Payload(
                 requestId,

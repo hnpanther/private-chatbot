@@ -173,13 +173,20 @@ class LlmServiceStreamingAndScopedRagTest {
         when(defaultChatClient.prompt().messages(anyList()).stream().chatResponse())
                 .thenReturn(Flux.fromIterable(runawayStream).map(this::chunk));
 
-        List<String> emitted = llmService.streamChat(
+        List<String> emitted = new java.util.ArrayList<>();
+        var terminal = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        llmService.streamChat(
                         bot, List.of(), "سلام", LlmService.RagRetrievalResult.empty(), false)
-                .collectList()
-                .block();
+                .doOnNext(emitted::add)
+                .doOnError(terminal::set)
+                .onErrorComplete()
+                .blockLast();
 
-        assertThat(emitted).isNotNull();
+        assertThat(emitted).isNotEmpty();
         assertThat(emitted.size()).isLessThan(20);
         assertThat(emitted.getFirst()).isEqualTo("سلام، چطور");
+        // Repetition guard must signal TRUNCATED so failed regenerations never overwrite a prior reply (A12).
+        assertThat(terminal.get()).isNotNull();
+        assertThat(ChatStream.classify(terminal.get())).isEqualTo(ChatStream.Failure.TRUNCATED);
     }
 }

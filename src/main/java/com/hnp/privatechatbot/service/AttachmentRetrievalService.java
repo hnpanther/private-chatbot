@@ -30,6 +30,12 @@ public class AttachmentRetrievalService {
     private final AttachmentVectorSearch vectors;
     private final TransactionOperations transactions;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatAttachmentPolicyService attachmentPolicyService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.repository.ChatBotRepository chatBotRepository;
+
     @Value("${app.rag.top-k:5}")
     private int topK = 5;
 
@@ -127,6 +133,13 @@ public class AttachmentRetrievalService {
      */
     private List<ChatAttachment> eligible(User user, Long sessionId, Long chatbotId,
                                           Collection<String> selectedIds, RetrievalMode mode) {
+        boolean allowOcr = true;
+        if (attachmentPolicyService != null && chatbotId != null && chatBotRepository != null) {
+            var bot = chatBotRepository.findById(chatbotId).orElse(null);
+            allowOcr = bot != null
+                    ? attachmentPolicyService.resolveForChatBot(user, bot).canUseOcr()
+                    : attachmentPolicyService.resolve(user).canUseOcr();
+        }
         LinkedHashMap<String, ChatAttachment> files = new LinkedHashMap<>();
         List<String> requested = selectedIds == null ? List.of()
                 : selectedIds.stream().filter(id -> id != null && !id.isBlank()).distinct().toList();
@@ -138,14 +151,15 @@ public class AttachmentRetrievalService {
             Map<String, ChatAttachment> byId = new LinkedHashMap<>();
             rows.forEach(row -> byId.put(row.getId(), row));
             for (String id : requested) {
-                accept(files, byId.get(id), sessionId, chatbotId);
+                accept(files, byId.get(id), sessionId, chatbotId, allowOcr);
             }
         }
         boolean widen = mode != RetrievalMode.ATTACHMENTS_ONLY || requested.isEmpty();
         if (widen && sessionId != null) {
             for (ChatAttachment row : attachments.findReadyInSession(user, sessionId, READABLE)) {
                 if (chatbotId == null || row.getChatBot() == null || chatbotId.equals(row.getChatBot().getId())) {
-                    if (row.getState() == AttachmentState.READY) {
+                    if (row.getState() == AttachmentState.READY
+                            && (allowOcr || row.getFormat() == null || !row.getFormat().isImage())) {
                         files.putIfAbsent(row.getId(), row);
                     }
                 }
@@ -154,13 +168,18 @@ public class AttachmentRetrievalService {
         return List.copyOf(files.values());
     }
 
-    private static void accept(Map<String, ChatAttachment> files, ChatAttachment row, Long sessionId, Long chatbotId) {
+    private static void accept(Map<String, ChatAttachment> files, ChatAttachment row, Long sessionId, Long chatbotId,
+                               boolean allowOcr) {
         if (row.getChatBot() == null || chatbotId == null || !chatbotId.equals(row.getChatBot().getId())) {
             throw new IllegalArgumentException("این فایل برای این چت‌بات نیست");
         }
         Long bound = row.getSession() == null ? null : row.getSession().getId();
         if (bound != null && (sessionId == null || !bound.equals(sessionId))) {
             throw new IllegalArgumentException("این فایل به گفتگوی دیگری وصل شده است");
+        }
+        // Exclude image-derived OCR passages when bot-scoped OCR usage is denied for this user (A11).
+        if (!allowOcr && row.getFormat() != null && row.getFormat().isImage()) {
+            return;
         }
         if (row.getState() == AttachmentState.READY) {
             files.put(row.getId(), row);

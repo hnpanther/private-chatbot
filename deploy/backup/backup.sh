@@ -31,9 +31,20 @@ pg pg_dump -Fc -d "$DB_NAME" < /dev/null > "$work/db.dump"
 pg pg_restore --list < "$work/db.dump" > /dev/null
 
 echo "Saving the files ..."
-# Exit code 1 of GNU tar means that a file changed or was deleted by a user meanwhile. The archive is still valid.
-tar -cf "$work/data.tar" --exclude=./tmp -C "$DATA_DIR" . || [[ $? == 1 ]]
+# Require a clean archive without vanished files so the backup never restores broken DB references (A15).
+tar -cf "$work/data.tar" --exclude=./tmp -C "$DATA_DIR" .
 tar -tf "$work/data.tar" > /dev/null
+
+# Verify every non-virtual stored_path / storage_key referenced in the DB exists inside data.tar (A15).
+pg psql -At -d "$DB_NAME" -c "SELECT stored_path FROM knowledge_documents WHERE stored_path IS NOT NULL AND stored_path NOT LIKE 'external://%' UNION SELECT storage_key FROM chat_attachments WHERE storage_key IS NOT NULL" \
+  | sed 's|^|./|' | sort -u > "$work/referenced-files.txt"
+if [[ -s "$work/referenced-files.txt" ]]; then
+  tar -tf "$work/data.tar" | sort -u > "$work/archived-files.txt"
+  missing=$(comm -23 "$work/referenced-files.txt" "$work/archived-files.txt" || true)
+  rm -f -- "$work/archived-files.txt"
+  [[ -z $missing ]] || fail "Backup inconsistent: files referenced by database are missing from data.tar"
+fi
+files+=(referenced-files.txt)
 
 if [[ -n $CONFIG_FILE ]]; then
   cp -- "$CONFIG_FILE" "$work/app.env"
@@ -51,13 +62,26 @@ if [[ -n $COPY_TO ]]; then
   echo "Second copy complete: $COPY_TO/$id"
 fi
 
-# Deletes old backups. Only files that this script creates are removed, so a folder with anything else stays.
+# Deletes old backups ONLY when every entry in the folder belongs to our known backup inventory (A38).
 if (( 10#$KEEP_DAYS > 0 )); then
   limit=$(date -u -d "$((10#$KEEP_DAYS)) days ago" +%Y%m%dT%H%M%SZ)
   for old in "$BACKUP_DIR"/*/ ${COPY_TO:+"$COPY_TO"/*/}; do
     old=${old%/}; name=${old##*/}
     [[ $name =~ ^[0-9]{8}T[0-9]{6}Z(\.partial)?$ && $name < $limit && ! -L $old ]] || continue
-    rm -f -- "$old/db.dump" "$old/data.tar" "$old/app.env" "$old/SHA256SUMS"
-    rmdir -- "$old" && echo "Deleted old backup: $old" || echo "Kept, it contains other files: $old"
+    [[ -f "$old/SHA256SUMS" || $name == *.partial ]] || { echo "Kept, missing ownership marker: $old"; continue; }
+    unexpected=0
+    while IFS= read -r entry; do
+      base=$(basename "$entry")
+      case "$base" in
+        db.dump|data.tar|app.env|SHA256SUMS|referenced-files.txt) ;;
+        *) unexpected=1; break ;;
+      esac
+    done < <(find "$old" -mindepth 1 -maxdepth 1)
+    if (( unexpected != 0 )); then
+      echo "Kept untouched, contains extra files: $old"
+      continue
+    fi
+    rm -f -- "$old/db.dump" "$old/data.tar" "$old/app.env" "$old/SHA256SUMS" "$old/referenced-files.txt"
+    rmdir -- "$old" && echo "Deleted old backup: $old" || echo "Kept, could not remove: $old"
   done
 fi

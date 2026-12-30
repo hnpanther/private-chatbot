@@ -180,8 +180,8 @@ public final class AnalysisPlanner {
         if (folded.contains("تعداد") || folded.contains("چند") || folded.contains("how many") || folded.contains("count")) {
             measures.add(new AnalysisPlan.Measure(AnalysisPlan.Fn.COUNT, ""));
         }
-        AnalysisPlan.Fn numeric = numericFn(folded);
-        if (numeric == null) {
+        List<AnalysisPlan.Fn> numerics = numericFns(folded);
+        if (numerics.isEmpty()) {
             return measures.isEmpty() ? null : measures;
         }
         SheetProfile.ColumnProfile column = measureColumn(sheet, folded, group);
@@ -191,10 +191,13 @@ public final class AnalysisPlanner {
         if (column.kind() == SheetProfile.Kind.IDENTIFIER) {
             return null;
         }
-        if (column.kind() != SheetProfile.Kind.DECIMAL && numeric != AnalysisPlan.Fn.COUNT) {
+        if (column.kind() != SheetProfile.Kind.DECIMAL) {
             return null;
         }
-        measures.add(new AnalysisPlan.Measure(numeric, column.id()));
+        // Include every requested numeric operation instead of silently dropping all but the first (A23).
+        for (AnalysisPlan.Fn fn : numerics) {
+            measures.add(new AnalysisPlan.Measure(fn, column.id()));
+        }
         return measures;
     }
 
@@ -236,54 +239,157 @@ public final class AnalysisPlanner {
         return null;
     }
 
-    private static AnalysisPlan.Fn numericFn(String folded) {
+    /** Collects all numeric aggregation functions named in the question in stable order (A23). */
+    private static List<AnalysisPlan.Fn> numericFns(String folded) {
+        List<AnalysisPlan.Fn> fns = new ArrayList<>();
+        if (folded.contains("جمع") || folded.contains("مجموع") || containsWord(folded, "sum")) {
+            fns.add(AnalysisPlan.Fn.SUM);
+        }
         if (folded.contains("میانگین") || folded.contains("average") || folded.contains("avg")) {
-            return AnalysisPlan.Fn.AVG;
+            fns.add(AnalysisPlan.Fn.AVG);
         }
         if (folded.contains("کمترین") || folded.contains("کمینه") || folded.contains("حداقل") || containsWord(folded, "min")) {
-            return AnalysisPlan.Fn.MIN;
+            fns.add(AnalysisPlan.Fn.MIN);
         }
         if (folded.contains("بیشترین") || folded.contains("بیشینه") || folded.contains("حداکثر") || containsWord(folded, "max")) {
-            return AnalysisPlan.Fn.MAX;
+            fns.add(AnalysisPlan.Fn.MAX);
         }
-        if (folded.contains("جمع") || folded.contains("مجموع") || containsWord(folded, "sum")) {
-            return AnalysisPlan.Fn.SUM;
+        return fns;
+    }
+
+    private static final String[][] FILTER_OPS = {
+            {"بزرگتر از", "GT"}, {"بیشتر از", "GT"}, {"کوچکتر از", "LT"}, {"کمتر از", "LT"},
+            {"برابر با", "EQ"}, {"برابر", "EQ"}, {"مساوی", "EQ"}, {"شامل", "CONTAINS"}, {"=", "EQ"}
+    };
+
+    /**
+     * Parses one or more filter clauses split by conjunctions so multi-condition requests are never
+     * silently collapsed into one literal value (A23).
+     */
+    private static String filters(SheetProfile sheet, String folded, List<AnalysisPlan.Filter> filters) {
+        if (!containsFilterOp(folded)) {
+            return null;
+        }
+        String[] segments = folded.split("\\s+(?:و|and)\\s+");
+        int parsedCount = 0;
+        for (String segment : segments) {
+            if (!containsFilterOp(segment)) {
+                continue;
+            }
+            String err = parseSingleFilter(sheet, segment, filters);
+            if (err != null) {
+                return err;
+            }
+            parsedCount++;
+        }
+        if (parsedCount == 0) {
+            return parseSingleFilter(sheet, folded, filters);
         }
         return null;
     }
 
-    private static String filters(SheetProfile sheet, String folded, List<AnalysisPlan.Filter> filters) {
-        String[][] ops = {
-                {"بزرگتر از", "GT"}, {"بیشتر از", "GT"}, {"کوچکتر از", "LT"}, {"کمتر از", "LT"},
-                {"برابر با", "EQ"}, {"برابر", "EQ"}, {"مساوی", "EQ"}, {"شامل", "CONTAINS"}, {"=", "EQ"}
-        };
-        for (String[] op : ops) {
-            int at = folded.indexOf(op[0]);
-            if (at < 0) {
-                continue;
+    private static boolean containsFilterOp(String text) {
+        for (String[] op : FILTER_OPS) {
+            if (text.contains(op[0])) {
+                return true;
             }
-            String before = folded.substring(0, at);
-            String after = folded.substring(at + op[0].length()).trim();
-            ColumnRef column = oneColumn(sheet, before, null);
-            if (column.column == null) {
-                return "ستون شرط پیدا نشد.";
+        }
+        return false;
+    }
+
+    private static String parseSingleFilter(SheetProfile sheet, String clause, List<AnalysisPlan.Filter> filters) {
+        // Find the earliest filter operator in this clause so order of FILTER_OPS never skips an earlier condition.
+        int bestAt = -1;
+        String[] bestOp = null;
+        for (String[] op : FILTER_OPS) {
+            int at = clause.indexOf(op[0]);
+            if (at >= 0 && (bestAt < 0 || at < bestAt
+                    || (at == bestAt && op[0].length() > bestOp[0].length()))) {
+                bestAt = at;
+                bestOp = op;
             }
-            if (column.error != null) {
-                return column.error;
-            }
-            String value = firstValue(after);
-            if (value.isBlank()) {
-                return "مقدار شرط را بنویسید.";
-            }
-            AnalysisPlan.Op parsed = AnalysisPlan.Op.valueOf(op[1]);
-            if ((parsed == AnalysisPlan.Op.GT || parsed == AnalysisPlan.Op.LT)
-                    && column.column.kind() != SheetProfile.Kind.DECIMAL) {
-                return "مقایسهٔ عددی فقط روی ستون عددی ممکن است.";
-            }
-            filters.add(new AnalysisPlan.Filter(column.column.id(), parsed, value));
+        }
+        if (bestOp == null) {
             return null;
         }
+        String before = clause.substring(0, bestAt);
+        String after = clause.substring(bestAt + bestOp[0].length()).trim();
+        if (containsFilterOp(after)) {
+            return "چند شرط در یک عبارت تشخیص داده شد؛ لطفاً شرط‌ها را با «و» از هم جدا کنید.";
+        }
+        ColumnRef column = lastColumnBeforeOp(sheet, before);
+        if (column.column == null) {
+            return "ستون شرط پیدا نشد.";
+        }
+        if (column.error != null) {
+            return column.error;
+        }
+        String value = firstValue(after);
+        if (value.isBlank()) {
+            return "مقدار شرط را بنویسید.";
+        }
+        AnalysisPlan.Op parsed = AnalysisPlan.Op.valueOf(bestOp[1]);
+        if ((parsed == AnalysisPlan.Op.GT || parsed == AnalysisPlan.Op.LT)
+                && column.column.kind() != SheetProfile.Kind.DECIMAL) {
+            return "مقایسهٔ عددی فقط روی ستون عددی ممکن است.";
+        }
+        filters.add(new AnalysisPlan.Filter(column.column.id(), parsed, value));
         return null;
+    }
+
+    /**
+     * Resolves the column referenced immediately before a filter operator by preferring the rightmost
+     * column mention in {@code before} so an earlier measure column name does not shadow the filter column (A23).
+     */
+    private static ColumnRef lastColumnBeforeOp(SheetProfile sheet, String before) {
+        Matcher number = COLUMN_NO.matcher(before);
+        int lastNumberIndex = -1;
+        int lastNumberPos = -1;
+        while (number.find()) {
+            lastNumberPos = number.start();
+            int idx = Integer.parseInt(number.group(1) != null ? number.group(1) : number.group(2));
+            lastNumberIndex = number.group(1) != null ? idx - 1 : idx;
+        }
+        SheetProfile.ColumnProfile best = null;
+        int bestPos = -1;
+        int bestLen = 0;
+        int duplicates = 0;
+        if (lastNumberPos >= 0) {
+            for (SheetProfile.ColumnProfile column : sheet.columns()) {
+                if (column.index() == lastNumberIndex) {
+                    best = column;
+                    bestPos = lastNumberPos;
+                    bestLen = 1;
+                    duplicates = 1;
+                    break;
+                }
+            }
+        }
+        for (SheetProfile.ColumnProfile column : sheet.columns()) {
+            String header = SheetProfile.SheetText.fold(column.header());
+            if (header.length() < 2) {
+                continue;
+            }
+            int pos = before.lastIndexOf(header);
+            if (pos < 0) {
+                continue;
+            }
+            if (pos > bestPos || (pos == bestPos && header.length() > bestLen)) {
+                best = column;
+                bestPos = pos;
+                bestLen = header.length();
+                duplicates = column.duplicate() ? 2 : 1;
+            } else if (best != null && column.duplicate() && header.equals(SheetProfile.SheetText.fold(best.header()))) {
+                duplicates++;
+            }
+        }
+        if (best == null) {
+            return ColumnRef.none();
+        }
+        if (best.duplicate() || duplicates > 1) {
+            return new ColumnRef(null, duplicateMessage(sheet, best.header()));
+        }
+        return ColumnRef.of(best);
     }
 
     private static String firstValue(String after) {

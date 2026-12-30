@@ -171,8 +171,18 @@ public class DocumentStorageService {
         return located.store().open(located.innerKey()).contentLength();
     }
 
-    /** Deletes a stored file. A missing file is ignored; a store that does not answer is logged. */
-    public void deleteQuietly(String storedRelativePath) {
+    private BlobDeleteQueueService blobDeleteQueue;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setBlobDeleteQueue(BlobDeleteQueueService blobDeleteQueue) {
+        this.blobDeleteQueue = blobDeleteQueue;
+        if (blobDeleteQueue != null) {
+            blobDeleteQueue.registerDeleter(this::deleteStrict);
+        }
+    }
+
+    /** Deletes a stored file, throwing on backend errors so the durable outbox can retry (A16). */
+    public void deleteStrict(String storedRelativePath) {
         if (storedRelativePath == null || storedRelativePath.isBlank()) {
             return;
         }
@@ -184,14 +194,38 @@ public class DocumentStorageService {
                 deleteDirectoryIfEmpty(parent);
             }
             log.debug("Deleted stored file: {}", storedRelativePath);
+        } catch (IllegalArgumentException e) {
+            log.warn("Skipping invalid storage path during delete '{}': {}", storedRelativePath, e.getMessage());
+        } catch (Exception e) {
+            throw new IllegalStateException("Blob delete failed for " + storedRelativePath + ": " + e.getMessage(), e);
+        }
+    }
+
+    /** Deletes a stored file. A missing file is ignored; a store that does not answer is logged. */
+    public void deleteQuietly(String storedRelativePath) {
+        if (storedRelativePath == null || storedRelativePath.isBlank()) {
+            return;
+        }
+        try {
+            deleteStrict(storedRelativePath);
         } catch (Exception e) {
             log.warn("Failed to delete stored file '{}': {}", storedRelativePath, e.getMessage());
         }
     }
 
-    /** Deletes a stored file when the current transaction is committed, and keeps it after a rollback. */
+    /**
+     * Deletes a stored file after transaction commit via the durable {@link BlobDeleteQueueService} outbox
+     * so crashes or transient storage failures retry idempotently (A16).
+     */
     public void deleteAfterCommit(String storedRelativePath) {
-        com.hnp.privatechatbot.util.AfterCommit.run(() -> deleteQuietly(storedRelativePath));
+        if (storedRelativePath == null || storedRelativePath.isBlank()) {
+            return;
+        }
+        if (blobDeleteQueue != null) {
+            blobDeleteQueue.enqueueInCurrentTransaction(storedRelativePath, this::deleteStrict);
+        } else {
+            com.hnp.privatechatbot.util.AfterCommit.run(() -> deleteQuietly(storedRelativePath));
+        }
     }
 
     /**

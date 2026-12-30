@@ -77,12 +77,19 @@ public class ReportAnswerService {
         if (permitted.isEmpty()) {
             return null;
         }
+        // Resolve citation visibility BEFORE sending report options to the planning model so hidden titles never leak (A22).
+        boolean named = chatbotAccessService == null ? user.hasPermission(Permission.CHAT_VIEW_CITATIONS)
+                : chatbotAccessService.hasPermissionForChatBot(user, bot, Permission.CHAT_VIEW_CITATIONS);
         List<ReportPlanner.Option> options = candidates.stream().filter(r -> permitted.containsKey(r.getId()))
-                .map(r -> new ReportPlanner.Option(r.getId(), r.getTitle(), r.getDescription(),
-                        ReportParameters.fromJson(r.getParameters()), r.totals())).toList();
+                .map(r -> new ReportPlanner.Option(
+                        r.getId(),
+                        named ? r.getTitle() : ("Report #" + r.getId()),
+                        r.getDescription(),
+                        ReportParameters.fromJson(r.getParameters()),
+                        r.totals())).toList();
         ReportPlanner.Choice choice;
         try {
-            choice = planner.choose(bot, options, history, question);
+            choice = planner.choose(user, bot, options, history, question);
         } catch (RuntimeException ex) {
             // The ordinary path reports an unreachable model to the user.
             log.warn("Report selection failed: chatbotId={}", bot.getId(), ex);
@@ -170,6 +177,9 @@ public class ReportAnswerService {
             text.append("\nFigures over all rows: number of rows = ").append(result.summary().count());
             result.summary().sums().forEach((column, sum) -> text.append("; total of ").append(column).append(" = ").append(sum));
         }
+        if (result.invalidTotals() != null && !result.invalidTotals().isEmpty()) {
+            text.append("\nUnavailable or non-numeric totals (omitted): ").append(String.join(", ", result.invalidTotals()));
+        }
         text.append("\n\n").append(header(result));
         int used = 0;
         for (List<String> row : result.rows()) {
@@ -180,8 +190,14 @@ public class ReportAnswerService {
         }
         if (used < result.rows().size() || result.truncated()) {
             text.append("\nOnly the first ").append(used)
-                    .append(" rows are listed above. Say that the list is partial")
-                    .append(result.summary() == null ? " and give no totals." : ". The figures over all rows are complete.");
+                    .append(" rows are listed above. Say that the list is partial");
+            if (result.summary() == null) {
+                text.append(" and give no totals.");
+            } else if (result.invalidTotals() != null && !result.invalidTotals().isEmpty()) {
+                text.append(". The row count and available totals cover all rows; omit unavailable totals.");
+            } else {
+                text.append(". The figures over all rows are complete.");
+            }
         }
         return text.toString();
     }

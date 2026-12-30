@@ -43,6 +43,7 @@ public class ScopedVectorSearch {
                OR (metadata->>'document_scope' = 'SCOPED'
                    AND (? <> '' AND ? = ANY (string_to_array(coalesce(metadata->>'assigned_chatbot_ids', ''), ','))))
                OR (metadata->>'document_scope' = 'SCOPED'
+                   AND coalesce(metadata->>'assigned_chatbot_ids', '') = ''
                    AND (? <> '' AND string_to_array(coalesce(metadata->>'chatbot_id', ''), ',') && string_to_array(?, ',')))
                OR metadata->>'document_scope' IS NULL
             )
@@ -52,15 +53,15 @@ public class ScopedVectorSearch {
             LIMIT ?
             """;
 
-    /** Strict SQL predicate for public unauthenticated chatbots: ONLY SCOPED rows assigned to this bot. */
+    /**
+     * Strict SQL predicate for public unauthenticated chatbots: ONLY SCOPED rows explicitly assigned to this bot
+     * via {@code assigned_chatbot_ids}. Shared {@code chatbot_id} filter tags are never trusted for public bots (A01).
+     */
     static final String PUBLIC_SCOPED_SIMILARITY_SQL = """
             SELECT id, content, metadata, 1 - (embedding <=> ?::vector) AS score
             FROM vector_store
             WHERE metadata->>'document_scope' = 'SCOPED'
-              AND (
-                  (? <> '' AND ? = ANY (string_to_array(coalesce(metadata->>'assigned_chatbot_ids', ''), ',')))
-               OR (? <> '' AND string_to_array(coalesce(metadata->>'chatbot_id', ''), ',') && string_to_array(?, ','))
-              )
+              AND (? <> '' AND ? = ANY (string_to_array(coalesce(metadata->>'assigned_chatbot_ids', ''), ',')))
               AND coalesce(metadata->>'validity', 'VALID') = 'VALID'
               AND 1 - (embedding <=> ?::vector) >= ?
             ORDER BY embedding <=> ?::vector
@@ -180,15 +181,25 @@ public class ScopedVectorSearch {
         return jdbc.query(connection -> {
             var ps = connection.prepareStatement(sql);
             ps.setQueryTimeout(10);
-            ps.setString(1, vectorLiteral);
-            ps.setString(2, botIdStr);
-            ps.setString(3, botIdStr);
-            ps.setString(4, tagsCsv);
-            ps.setString(5, tagsCsv);
-            ps.setString(6, vectorLiteral);
-            ps.setDouble(7, similarityThreshold);
-            ps.setString(8, vectorLiteral);
-            ps.setInt(9, sqlLimit);
+            if (publicBot) {
+                ps.setString(1, vectorLiteral);
+                ps.setString(2, botIdStr);
+                ps.setString(3, botIdStr);
+                ps.setString(4, vectorLiteral);
+                ps.setDouble(5, similarityThreshold);
+                ps.setString(6, vectorLiteral);
+                ps.setInt(7, sqlLimit);
+            } else {
+                ps.setString(1, vectorLiteral);
+                ps.setString(2, botIdStr);
+                ps.setString(3, botIdStr);
+                ps.setString(4, tagsCsv);
+                ps.setString(5, tagsCsv);
+                ps.setString(6, vectorLiteral);
+                ps.setDouble(7, similarityThreshold);
+                ps.setString(8, vectorLiteral);
+                ps.setInt(9, sqlLimit);
+            }
             return ps;
         }, rs -> {
             List<Document> out = new ArrayList<>();

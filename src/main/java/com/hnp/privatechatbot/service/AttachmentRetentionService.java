@@ -57,10 +57,20 @@ public class AttachmentRetentionService {
         return deleted;
     }
 
-    /** Removes files that a user attached but never sent. Such a file can no longer be used after this time. */
+    /** Removes files that a user attached but never sent, rechecking under lock so live binds never race (A14). */
     public int purgeAbandonedDrafts() {
-        List<String> drafts = attachmentRepository.findAbandonedDrafts(LocalDateTime.now().minusHours(Math.max(1, draftTtlHours)));
-        int deleted = delete(drafts, "abandoned-draft");
+        LocalDateTime cutoff = LocalDateTime.now().minusHours(Math.max(1, draftTtlHours));
+        List<String> drafts = attachmentRepository.findAbandonedDrafts(cutoff);
+        int deleted = 0;
+        for (String id : drafts) {
+            try {
+                if (attachments.deleteAbandonedDraftIfStillEligible(id, cutoff)) {
+                    deleted++;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Abandoned draft could not be deleted: id={}, reason={}", id, ex.getMessage());
+            }
+        }
         if (!drafts.isEmpty()) {
             log.info("Abandoned drafts removed: found={}, deleted={}", drafts.size(), deleted);
         }

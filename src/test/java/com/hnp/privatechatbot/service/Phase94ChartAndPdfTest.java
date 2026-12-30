@@ -5,6 +5,7 @@ import com.hnp.privatechatbot.dto.ReplyFile;
 import com.hnp.privatechatbot.entity.ChatBot;
 import com.hnp.privatechatbot.entity.ChatMessage;
 import com.hnp.privatechatbot.entity.ChatSession;
+import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
@@ -211,7 +212,13 @@ class Phase94ChartAndPdfTest {
         field.setAccessible(true);
         field.set(chatService, exporter);
 
+        Department sharedDept = new Department();
+        sharedDept.setId(10L);
+        sharedDept.setName("تحلیل");
         ChatBot bot = new ChatBot();
+        bot.setId(1L);
+        bot.setActive(true);
+        bot.setDepartment(sharedDept);
         bot.setChartsEnabled(true);
         ChatSession session = new ChatSession();
         session.setChatBot(bot);
@@ -225,6 +232,7 @@ class Phase94ChartAndPdfTest {
 
         User restrictedUser = new User();
         restrictedUser.setUsername("basic");
+        restrictedUser.setDepartments(Set.of(sharedDept));
         Role basicRole = new Role();
         basicRole.setName("ROLE_CUSTOM_BASIC");
         basicRole.setPermissions(Set.of(Permission.CHAT_USE));
@@ -232,6 +240,7 @@ class Phase94ChartAndPdfTest {
 
         User visualUser = new User();
         visualUser.setUsername("analyst");
+        visualUser.setDepartments(Set.of(sharedDept));
         Role visualRole = new Role();
         visualRole.setName("ROLE_CUSTOM_VISUAL");
         visualRole.setPermissions(Set.of(Permission.CHAT_USE, Permission.CHAT_DOWNLOAD_VISUAL));

@@ -47,7 +47,8 @@ public class DocumentValidityService {
     private boolean enabled = true;
 
     record Row(long id, String filename, String title, String type, String key, int revision, boolean usable,
-               boolean verified, boolean global, KnowledgeDocument.Validity validity, boolean locked, boolean external) {
+               boolean verified, boolean global, boolean restrictedAudience,
+               KnowledgeDocument.Validity validity, boolean locked, boolean external) {
 
         /** A number that was only read inside the text can belong to a referenced document. */
         boolean trusted() {
@@ -119,8 +120,12 @@ public class DocumentValidityService {
         return result;
     }
 
-    /** Without this check a revision for one department would hide the document of another department. */
+    /** Without this check a revision for one department or restricted audience would hide the document of other readers (A33). */
     private static boolean covers(Row newer, Row older, Map<Long, Set<Long>> bots, Set<Long> publicBots) {
+        // Never allow a restricted-audience revision to automatically supersede an unrestricted revision (A33).
+        if (newer.restrictedAudience() && !older.restrictedAudience()) {
+            return false;
+        }
         Set<Long> required = bots.getOrDefault(older.id(), Set.of());
         Set<Long> reached = bots.getOrDefault(newer.id(), Set.of());
         if (newer.global()) {
@@ -133,7 +138,7 @@ public class DocumentValidityService {
 
     private List<Row> load() {
         return db.query("""
-                SELECT d.id,d.original_filename,d.status,d.enabled,d.global_scope,d.validity,d.validity_locked,d.stored_path,
+                SELECT d.id,d.original_filename,d.status,d.enabled,d.global_scope,d.restricted_audience,d.validity,d.validity_locked,d.stored_path,
                        m.document_type,m.normalized_number,m.revision,m.verified,m.title,m.document_number
                 FROM knowledge_documents d LEFT JOIN document_metadata m ON m.document_id=d.id ORDER BY d.id
                 """, (rs, i) -> {
@@ -147,6 +152,7 @@ public class DocumentValidityService {
                     known || coded ? CatalogEntry.revisionNumber(rs.getString("revision")) : -1,
                     rs.getBoolean("enabled") && "INDEXED".equals(rs.getString("status")),
                     rs.getBoolean("verified"), rs.getBoolean("global_scope"),
+                    rs.getBoolean("restricted_audience"),
                     KnowledgeDocument.Validity.valueOf(rs.getString("validity")), rs.getBoolean("validity_locked"),
                     String.valueOf(rs.getString("stored_path")).startsWith("external://"));
         });

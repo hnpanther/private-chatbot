@@ -40,12 +40,15 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     @Query("SELECT m FROM ChatMessage m WHERE m.session = :session ORDER BY m.createdAt DESC LIMIT :limit")
     List<ChatMessage> findLastNBySession(@Param("session") ChatSession session, @Param("limit") int limit);
 
-    /** Sums all recorded prompt input tokens across conversations for admin analytics. */
-    @Query("SELECT COALESCE(SUM(m.inputTokens), 0) FROM ChatMessage m")
+    /**
+     * Sums recorded prompt input tokens across assistant replies for admin analytics.
+     * Excludes USER rows so prompt tokens are not double-counted (A17).
+     */
+    @Query("SELECT COALESCE(SUM(m.inputTokens), 0) FROM ChatMessage m WHERE m.role = com.hnp.privatechatbot.entity.ChatMessage.Role.ASSISTANT")
     long sumTotalInputTokens();
 
     /** Sums all recorded completion output tokens across conversations for admin analytics. */
-    @Query("SELECT COALESCE(SUM(m.outputTokens), 0) FROM ChatMessage m")
+    @Query("SELECT COALESCE(SUM(m.outputTokens), 0) FROM ChatMessage m WHERE m.role = com.hnp.privatechatbot.entity.ChatMessage.Role.ASSISTANT")
     long sumTotalOutputTokens();
 
     /**

@@ -70,8 +70,13 @@ public class ExternalVectorIngestionService {
     /** Limits of one request. Larger documents belong in the ordinary upload, which works in the background. */
     static final int MAX_CHUNKS = 5_000;
     static final int MAX_CHUNK_CHARS = 20_000;
+    static final long MAX_TOTAL_TEXT_CHARS = 10_000_000L;
+    static final long MAX_DECODED_FILE_BYTES = 50L * 1024L * 1024L;
+    static final int MAX_CHUNK_METADATA_KEYS = 32;
+    static final int MAX_CHUNK_METADATA_CHARS = 8_192;
     private static final int MAX_PAGE_SIZE = 500;
     private static final int EMBEDDING_BATCH = 32;
+    private final java.util.concurrent.Semaphore ingestConcurrency = new java.util.concurrent.Semaphore(4);
 
     private final KnowledgeDocumentRepository documentRepository;
     private final ChatBotRepository chatBotRepository;
@@ -113,6 +118,33 @@ public class ExternalVectorIngestionService {
     public ExternalDocumentIngestResponse ingest(MultipartFile multipartFile,
                                                  ExternalDocumentIngestRequest request,
                                                  String actorPrincipal) throws IOException {
+        return ingest(multipartFile, request, actorPrincipal, null);
+    }
+
+    /**
+     * Scoped ingestion honoring API key provenance, chatbot allowlists (A09), aggregate payload limits (A30),
+     * and durable external-tag persistence (A29).
+     */
+    public ExternalDocumentIngestResponse ingest(MultipartFile multipartFile,
+                                                 ExternalDocumentIngestRequest request,
+                                                 String actorPrincipal,
+                                                 com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter.ApiKeyPrincipal key)
+            throws IOException {
+        if (!ingestConcurrency.tryAcquire()) {
+            throw new IllegalArgumentException("Too many concurrent external ingestion requests; retry shortly");
+        }
+        try {
+            return ingestInternal(multipartFile, request, actorPrincipal, key);
+        } finally {
+            ingestConcurrency.release();
+        }
+    }
+
+    private ExternalDocumentIngestResponse ingestInternal(MultipartFile multipartFile,
+                                                          ExternalDocumentIngestRequest request,
+                                                          String actorPrincipal,
+                                                          com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter.ApiKeyPrincipal key)
+            throws IOException {
         ExternalDocumentIngestRequest req = request != null ? request : new ExternalDocumentIngestRequest();
 
         boolean hasMultipartFile = multipartFile != null && !multipartFile.isEmpty();
@@ -124,6 +156,17 @@ public class ExternalVectorIngestionService {
                     "Either an uploaded 'file' (or 'fileBase64') or non-empty 'chunks' must be provided");
         }
 
+        if (hasMultipartFile && multipartFile.getSize() > MAX_DECODED_FILE_BYTES) {
+            throw new IllegalArgumentException("Uploaded file exceeds the 50 MB external API limit");
+        }
+        if (hasBase64File) {
+            String trimmedB64 = req.getFileBase64().trim();
+            long estimatedDecoded = (trimmedB64.length() * 3L) / 4L;
+            if (estimatedDecoded > MAX_DECODED_FILE_BYTES) {
+                throw new IllegalArgumentException("Decoded fileBase64 payload exceeds the 50 MB external API limit");
+            }
+        }
+
         if (hasChunks) {
             validateChunks(req.getChunks());
         }
@@ -132,6 +175,16 @@ public class ExternalVectorIngestionService {
         Set<ChatBot> assignedBots = resolveChatBots(req.getChatbotIds());
         Set<String> extraTags = sanitizeTags(req.getChatbotTags());
         boolean globalScope = determineGlobalScope(req.getGlobalScope(), assignedBots, extraTags);
+
+        // Enforce per-key chatbot allowlist when configured (A09).
+        if (key != null && !key.isAdminScope() && key.allowedChatbotIds() != null && !key.allowedChatbotIds().isEmpty()) {
+            if (globalScope) {
+                throw new SecurityException("API key is restricted to specific chatbots and cannot ingest GLOBAL documents");
+            }
+            if (assignedBots.isEmpty() || assignedBots.stream().anyMatch(b -> !key.allowedChatbotIds().contains(b.getId()))) {
+                throw new SecurityException("API key is not permitted to ingest into one or more requested chatbotIds");
+            }
+        }
 
         // 1. Store physical file in data/ if supplied
         DocumentStorageService.StoredFile storedFile = null;
@@ -144,6 +197,9 @@ public class ExternalVectorIngestionService {
             }
         } else if (hasBase64File) {
             byte[] decoded = Base64.getDecoder().decode(req.getFileBase64().trim());
+            if (decoded.length > MAX_DECODED_FILE_BYTES) {
+                throw new IllegalArgumentException("Decoded fileBase64 payload exceeds the 50 MB external API limit");
+            }
             String desiredName = (req.getFilename() != null && !req.getFilename().isBlank())
                     ? req.getFilename()
                     : "external-document.bin";
@@ -151,12 +207,13 @@ public class ExternalVectorIngestionService {
         }
 
         DocumentStorageService.StoredFile file = storedFile;
+        Long apiKeyId = key != null ? key.id() : null;
         try {
             Map<Integer, List<Double>> embeddings = hasChunks ? embedMissing(req.getChunks()) : Map.of();
             return transaction == null
-                    ? register(req, file, assignedBots, extraTags, globalScope, multipartFile, embeddings, actorPrincipal)
+                    ? register(req, file, assignedBots, extraTags, globalScope, multipartFile, embeddings, actorPrincipal, apiKeyId)
                     : transaction.execute(status -> register(
-                            req, file, assignedBots, extraTags, globalScope, multipartFile, embeddings, actorPrincipal));
+                            req, file, assignedBots, extraTags, globalScope, multipartFile, embeddings, actorPrincipal, apiKeyId));
         } catch (RuntimeException ex) {
             if (file != null) {
                 storageService.deleteQuietly(file.storedRelativePath());
@@ -165,18 +222,37 @@ public class ExternalVectorIngestionService {
         }
     }
 
-    /** Refuses the complete request before anything is stored. */
+    /** Refuses the complete request before anything is stored (A30). */
     private void validateChunks(List<ExternalDocumentIngestRequest.ChunkPayload> chunks) {
         if (chunks.size() > MAX_CHUNKS) {
             throw new IllegalArgumentException("At most " + MAX_CHUNKS + " chunks are accepted for one document");
         }
+        long aggregateChars = 0L;
         for (int i = 0; i < chunks.size(); i++) {
             var chunk = chunks.get(i);
             if (chunk == null || chunk.getContent() == null || chunk.getContent().isBlank()) {
                 throw new IllegalArgumentException("Chunk at index " + i + " has empty 'content'");
             }
-            if (chunk.getContent().length() > MAX_CHUNK_CHARS) {
+            int len = chunk.getContent().length();
+            if (len > MAX_CHUNK_CHARS) {
                 throw new IllegalArgumentException("Chunk at index " + i + " is longer than " + MAX_CHUNK_CHARS + " characters");
+            }
+            aggregateChars += len;
+            if (aggregateChars > MAX_TOTAL_TEXT_CHARS) {
+                throw new IllegalArgumentException("Aggregate chunk text exceeds maximum allowed limit");
+            }
+            if (chunk.getMetadata() != null) {
+                if (chunk.getMetadata().size() > MAX_CHUNK_METADATA_KEYS) {
+                    throw new IllegalArgumentException("Chunk at index " + i + " exceeds maximum metadata key count");
+                }
+                int metaChars = 0;
+                for (Map.Entry<String, Object> entry : chunk.getMetadata().entrySet()) {
+                    metaChars += (entry.getKey() == null ? 0 : entry.getKey().length())
+                            + (entry.getValue() == null ? 0 : String.valueOf(entry.getValue()).length());
+                }
+                if (metaChars > MAX_CHUNK_METADATA_CHARS) {
+                    throw new IllegalArgumentException("Chunk at index " + i + " exceeds maximum metadata size");
+                }
             }
             if (chunk.getEmbedding() != null && !chunk.getEmbedding().isEmpty()) {
                 jdbcChunkStore.validateEmbedding(chunk.getEmbedding(), i);
@@ -217,7 +293,7 @@ public class ExternalVectorIngestionService {
                                                     DocumentStorageService.StoredFile storedFile,
                                                     Set<ChatBot> assignedBots, Set<String> extraTags, boolean globalScope,
                                                     MultipartFile multipartFile, Map<Integer, List<Double>> embeddings,
-                                                    String actorPrincipal) {
+                                                    String actorPrincipal, Long apiKeyId) {
         boolean hasMultipartFile = multipartFile != null && !multipartFile.isEmpty();
         boolean hasChunks = req.getChunks() != null && !req.getChunks().isEmpty();
         String effectiveFilename;
@@ -249,6 +325,10 @@ public class ExternalVectorIngestionService {
             doc.setDepartment(assignedBots.iterator().next().getDepartment());
         }
         doc.setUploadedBy(actorPrincipal != null ? actorPrincipal : "external-api");
+        doc.setCreatedByApiKeyId(apiKeyId);
+        if (!extraTags.isEmpty()) {
+            doc.setExternalTags(String.join(",", extraTags));
+        }
 
         // Case A: Raw file uploaded without chunks -> queue for sequential Apache Tika extraction + embedding
         if (!hasChunks) {
@@ -342,27 +422,56 @@ public class ExternalVectorIngestionService {
     /** Lists documents for external API inspection, newest first. */
     @Transactional(readOnly = true)
     public List<ExternalDocumentIngestResponse> listDocuments(int page, int size) {
+        return listDocuments(page, size, null);
+    }
+
+    /** Lists documents visible to {@code key}: own ingested records, or all documents for ADMIN-scoped keys (A09). */
+    @Transactional(readOnly = true)
+    public List<ExternalDocumentIngestResponse> listDocuments(
+            int page, int size,
+            com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter.ApiKeyPrincipal key) {
+        boolean filterByOwner = key != null && !key.isAdminScope();
         return documentRepository.findAll(org.springframework.data.domain.PageRequest.of(Math.max(0, page),
                         Math.clamp(size, 1, MAX_PAGE_SIZE), org.springframework.data.domain.Sort.by(
                                 org.springframework.data.domain.Sort.Direction.DESC, "createdAt", "id"))).stream()
-                .map(d -> toResponse(d, isPhysicalFile(d.getStoredPath()), Collections.emptySet(), parseChunkIds(d)))
+                .filter(d -> !filterByOwner || (key.id() != null && key.id().equals(d.getCreatedByApiKeyId())))
+                .map(d -> toResponse(d, isPhysicalFile(d.getStoredPath()), parseStoredTags(d), parseChunkIds(d)))
                 .toList();
     }
 
     /** Fetches metadata and chunk IDs for a single document by ID. */
     @Transactional(readOnly = true)
     public ExternalDocumentIngestResponse getDocument(Long documentId) {
+        return getDocument(documentId, null);
+    }
+
+    /** Fetches metadata and chunk IDs after verifying API key provenance (A09). */
+    @Transactional(readOnly = true)
+    public ExternalDocumentIngestResponse getDocument(
+            Long documentId,
+            com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter.ApiKeyPrincipal key) {
         KnowledgeDocument doc = documentRepository.findById(documentId)
                 .orElseThrow(() -> new NoSuchElementException("Document not found with id=" + documentId));
-        return toResponse(doc, isPhysicalFile(doc.getStoredPath()), Collections.emptySet(), parseChunkIds(doc));
+        requireDocumentOwnership(doc, key);
+        return toResponse(doc, isPhysicalFile(doc.getStoredPath()), parseStoredTags(doc), parseChunkIds(doc));
     }
 
     /**
-     * Deletes a document by ID: removes all vector chunks from {@code vector_store}, deletes any physical
-     * file stored under {@code data/}, and deletes the {@link KnowledgeDocument} record.
+     * Deletes a document by ID (unscoped internal helper).
      */
     @Transactional
     public int deleteDocumentById(Long documentId) {
+        return deleteDocumentById(documentId, null);
+    }
+
+    /**
+     * Deletes a document by ID after enforcing API key provenance so integrations cannot delete native
+     * UI documents or another integration's records unless granted explicit {@code ADMIN} scope (A09).
+     */
+    @Transactional
+    public int deleteDocumentById(
+            Long documentId,
+            com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter.ApiKeyPrincipal key) {
         if (jobs != null) {
             try {
                 // The same order as a running index job, which would otherwise publish passages after the deletion.
@@ -373,6 +482,7 @@ public class ExternalVectorIngestionService {
         }
         KnowledgeDocument doc = documentRepository.findById(documentId)
                 .orElseThrow(() -> new NoSuchElementException("Document not found with id=" + documentId));
+        requireDocumentOwnership(doc, key);
 
         List<String> chunkIds = parseChunkIds(doc);
         // A failure rolls everything back. Otherwise passages without a document would stay searchable.
@@ -391,6 +501,27 @@ public class ExternalVectorIngestionService {
         log.info("External API deleted document id={}, file='{}', deletedChunks={}",
                 documentId, doc.getOriginalFilename(), chunkIds.size());
         return chunkIds.size();
+    }
+
+    private static void requireDocumentOwnership(
+            KnowledgeDocument doc,
+            com.hnp.privatechatbot.security.ApiKeyAuthenticationFilter.ApiKeyPrincipal key) {
+        if (key == null || key.isAdminScope()) {
+            return;
+        }
+        if (doc.getCreatedByApiKeyId() == null || !doc.getCreatedByApiKeyId().equals(key.id())) {
+            throw new SecurityException("This API key can only inspect or delete documents it created");
+        }
+    }
+
+    private static Set<String> parseStoredTags(KnowledgeDocument doc) {
+        if (doc.getExternalTags() == null || doc.getExternalTags().isBlank()) {
+            return Collections.emptySet();
+        }
+        return Arrays.stream(doc.getExternalTags().split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     /** Keys that decide where a passage is used or what a citation shows. Only this application writes them. */

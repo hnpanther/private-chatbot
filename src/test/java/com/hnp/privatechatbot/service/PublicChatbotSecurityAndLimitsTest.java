@@ -107,8 +107,10 @@ class PublicChatbotSecurityAndLimitsTest {
 
         RagCitationDto internalCitation = new RagCitationDto(
                 "guide.pdf", "p.2", "excerpt", 1L, Set.of(RagCitationDto.Method.SEMANTIC), 0.91);
-        when(llmService.retrieveRag(any(), anyList(), anyString()))
-                .thenReturn(new LlmService.RagRetrievalResult("[منبع: guide.pdf | p.2]\nمتن سند", List.of(internalCitation)));
+        LlmService.RagRetrievalResult mockedRag = new LlmService.RagRetrievalResult(
+                "[منبع: guide.pdf | p.2]\nمتن سند", List.of(internalCitation));
+        when(llmService.retrieveRag(any(), anyList(), anyString())).thenReturn(mockedRag);
+        when(llmService.retrieveRag(any(), anyList(), anyString(), any())).thenReturn(mockedRag);
         when(llmService.publicChat(any(), anyList(), anyString(), any(), anyInt()))
                 .thenReturn("پاسخ تستی چت‌بات عمومی برای بررسی محدودیت‌ها.");
     }

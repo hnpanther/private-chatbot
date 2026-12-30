@@ -64,6 +64,47 @@ public class ApiKey {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    /**
+     * Comma-separated capability scopes granted to this key: {@code INGEST}, {@code READ}, {@code DELETE}, {@code ADMIN} (A09).
+     * Defaults to least-privilege {@code INGEST,READ} so integration errors cannot delete unrelated documents.
+     */
+    @Column(name = "scopes", nullable = false, length = 255)
+    private String scopes = "INGEST,READ";
+
+    /** Optional comma-separated list of chatbot IDs this key may ingest into or read; null/blank permits all bots. */
+    @Column(name = "allowed_chatbot_ids", length = 1000)
+    private String allowedChatbotIds;
+
+    /** Returns true when this API key holds {@code scope} (or {@code ADMIN}). */
+    @Transient
+    public boolean hasScope(String scope) {
+        if (scope == null || scopes == null || scopes.isBlank()) return false;
+        String wanted = scope.trim().toUpperCase(java.util.Locale.ROOT);
+        for (String token : scopes.split(",")) {
+            String t = token.trim().toUpperCase(java.util.Locale.ROOT);
+            if (t.equals("ADMIN") || t.equals(wanted)) return true;
+        }
+        return false;
+    }
+
+    /** Returns the explicitly allowed chatbot IDs, or empty set when unrestricted. */
+    @Transient
+    public java.util.Set<Long> allowedChatBotIdSet() {
+        if (allowedChatbotIds == null || allowedChatbotIds.isBlank()) return java.util.Set.of();
+        java.util.Set<Long> out = new java.util.LinkedHashSet<>();
+        for (String token : allowedChatbotIds.split(",")) {
+            String t = token.trim();
+            if (!t.isEmpty()) {
+                try {
+                    out.add(Long.parseLong(t));
+                } catch (NumberFormatException ignored) {
+                    // Ignore malformed tokens
+                }
+            }
+        }
+        return out;
+    }
+
     /** Returns true if this credential is currently active, unrevoked, and unexpired. */
     @Transient
     public boolean isUsableAt(LocalDateTime now) {

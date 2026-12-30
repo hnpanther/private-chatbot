@@ -84,9 +84,8 @@ function Save-Folder([string]$Folder, [string]$Archive) {
         foreach ($path in [IO.Directory]::EnumerateFiles($Folder, '*', 'AllDirectories')) {
             $name = $path.Substring($Folder.Length + 1).Replace('\', '/')
             if ($name.StartsWith('tmp/')) { continue }
-            # A user may delete a file meanwhile. Such a file is skipped, any other error stops the backup.
-            try { $source = New-Object IO.FileStream($path, 'Open', 'Read', 'ReadWrite, Delete') }
-            catch { if (Test-Path -LiteralPath $path) { throw }; continue }
+            # Do not silently skip a vanished file so the backup cannot ship broken DB references (A15).
+            $source = New-Object IO.FileStream($path, 'Open', 'Read', 'ReadWrite, Delete')
             try {
                 # Documents are mostly compressed already, so speed matters more than size.
                 $entry = $zip.CreateEntry($name, 'Fastest')

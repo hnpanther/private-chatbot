@@ -432,18 +432,29 @@ public class AdminController {
             }
             chatBot.setDepartment(dept);
 
-            // Retain previously stored API key when editing if the password input was left blank
+            // Retain previously stored API key ONLY when the destination endpoint and provider are unchanged (A10).
             if (chatBot.getId() != null
                     && (chatBot.getLlmApiKey() == null || chatBot.getLlmApiKey().isBlank())) {
-                adminService.getChatBotById(chatBot.getId())
-                        .ifPresent(existing -> chatBot.setLlmApiKey(existing.getLlmApiKey()));
-                log.debug("Retaining existing API key for chatbot id={}", chatBot.getId());
+                adminService.getChatBotById(chatBot.getId()).ifPresent(existing -> {
+                    boolean sameProvider = existing.getLlmProvider() == chatBot.getLlmProvider();
+                    boolean sameEndpoint = normalizedEndpoint(existing.getLlmBaseUrl())
+                            .equals(normalizedEndpoint(chatBot.getLlmBaseUrl()));
+                    if (sameProvider && sameEndpoint) {
+                        chatBot.setLlmApiKey(existing.getLlmApiKey());
+                        log.debug("Retaining existing API key for chatbot id={}", chatBot.getId());
+                    } else {
+                        chatBot.setLlmApiKey(null);
+                        log.info("Cleared stored API key for chatbot id={} because model provider or baseUrl changed (A10)",
+                                chatBot.getId());
+                    }
+                });
             }
 
-            ChatBot saved = adminService.saveChatBot(chatBot);
             if (withAccess && accessService != null) {
-                // The names are checked after the chatbot is stored, so a typing error does not discard the other settings.
-                accessService.saveSettings(saved, furtherDepartmentIds, List.of(managerNames.split("[\\r\\n,،;]+")));
+                adminService.saveChatBotWithAccess(
+                        chatBot, true, furtherDepartmentIds, List.of(managerNames.split("[\\r\\n,،;]+")));
+            } else {
+                adminService.saveChatBot(chatBot);
             }
             ra.addFlashAttribute("success", "تنظیمات چت‌بات با موفقیت ذخیره شد");
         } catch (AccessDeniedException e) {
@@ -632,5 +643,17 @@ public class AdminController {
                     || chatBot.getLlmPresencePenalty() < -2.0 || chatBot.getLlmPresencePenalty() > 2.0)) {
             throw new IllegalArgumentException("مقدار Presence Penalty باید بین -2 تا 2 باشد");
         }
+    }
+
+    /** Normalizes a model endpoint URL for destination-change comparison when preserving API keys (A10). */
+    private static String normalizedEndpoint(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return "";
+        }
+        String trimmed = rawUrl.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed.toLowerCase(java.util.Locale.ROOT);
     }
 }

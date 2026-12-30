@@ -58,6 +58,20 @@ public class ApiKeyService {
                                 String description,
                                 LocalDate expiresOn,
                                 String creatorUsername) {
+        return create(title, description, expiresOn, creatorUsername, "INGEST,READ,DELETE", null);
+    }
+
+    /**
+     * Generates a new API key with explicit capability scopes ({@code INGEST}, {@code READ}, {@code DELETE}, {@code ADMIN})
+     * and optional chatbot ID allowlist (A09).
+     */
+    @Transactional
+    public CreatedApiKey create(String title,
+                                String description,
+                                LocalDate expiresOn,
+                                String creatorUsername,
+                                String scopes,
+                                String allowedChatbotIds) {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("عنوان کلید API الزامی است");
         }
@@ -77,10 +91,12 @@ public class ApiKeyService {
         entity.setExpiresAt(expiresOn != null ? expiresOn.plusDays(1).atStartOfDay() : null);
         entity.setCreatedBy(creatorUsername != null ? creatorUsername : "admin");
         entity.setCreatedAt(LocalDateTime.now());
+        entity.setScopes(scopes != null && !scopes.isBlank() ? scopes.trim() : "INGEST,READ");
+        entity.setAllowedChatbotIds(allowedChatbotIds != null && !allowedChatbotIds.isBlank() ? allowedChatbotIds.trim() : null);
 
         ApiKey saved = apiKeyRepository.save(entity);
-        log.info("Issued new external API key: id={}, keyId={}, title='{}', createdBy={}",
-                saved.getId(), keyId, saved.getTitle(), saved.getCreatedBy());
+        log.info("Issued new external API key: id={}, keyId={}, title='{}', scopes='{}', createdBy={}",
+                saved.getId(), keyId, saved.getTitle(), saved.getScopes(), saved.getCreatedBy());
 
         return new CreatedApiKey(
                 saved.getId(),

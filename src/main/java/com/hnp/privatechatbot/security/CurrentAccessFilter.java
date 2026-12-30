@@ -70,7 +70,8 @@ public class CurrentAccessFilter extends OncePerRequestFilter {
 
         UserPrincipal current = userService.currentPrincipal(signedIn.getId()).orElse(null);
         if (current == null || !current.isEnabled() || !current.getPassword().equals(signedIn.getPassword())
-                || current.getLoginType() != signedIn.getLoginType()) {
+                || current.getLoginType() != signedIn.getLoginType()
+                || current.getSecurityVersion() != signedIn.getSecurityVersion()) {
             log.info("Session ended after an account change: username={}", signedIn.getUsername());
             HttpSession session = request.getSession(false);
             if (session != null) {

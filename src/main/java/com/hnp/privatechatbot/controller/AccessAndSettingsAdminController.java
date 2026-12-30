@@ -482,9 +482,12 @@ public class AccessAndSettingsAdminController {
                                    Authentication authentication,
                                    RedirectAttributes ra) {
         String actor = authentication != null ? authentication.getName() : "admin";
+        boolean fullAdmin = isFullSystemAdmin(authentication);
         try {
-            attachments.deleteByAdmin(id, actor);
+            attachments.deleteByAdmin(id, actor, fullAdmin);
             ra.addFlashAttribute("success", "فایل از دیسک و از گفتگو حذف شد. متن مکالمه باقی می‌ماند.");
+        } catch (SecurityException ex) {
+            throw new AccessDeniedException(ex.getMessage(), ex);
         } catch (IllegalArgumentException ex) {
             ra.addFlashAttribute("error", ex.getMessage());
         }
@@ -505,11 +508,12 @@ public class AccessAndSettingsAdminController {
                                     Authentication authentication,
                                     RedirectAttributes ra) {
         String actor = authentication != null ? authentication.getName() : "admin";
+        boolean fullAdmin = isFullSystemAdmin(authentication);
         int deleted = 0;
         int failed = 0;
         for (String id : new java.util.LinkedHashSet<>(ids)) {
             try {
-                attachments.deleteByAdmin(id, actor);
+                attachments.deleteByAdmin(id, actor, fullAdmin);
                 deleted++;
             } catch (RuntimeException ex) {
                 failed++;

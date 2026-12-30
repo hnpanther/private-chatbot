@@ -13,20 +13,17 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Stateless authentication filter turning a valid {@code Authorization: Bearer pck_...} or
- * {@code X-API-Key: pck_...} header into a Spring Security authentication carrying
- * {@code ROLE_EXTERNAL_API_KEY}.
+ * {@code X-API-Key: pck_...} header into a scoped {@link ApiKeyPrincipal} on {@code /api/v1/external/**} (A09).
  *
- * <p>Follows {@code file-management}'s {@code ApiKeyAuthenticationFilter} discipline:
- * <ul>
- *   <li>Does not overwrite an already-authenticated session principal.</li>
- *   <li>Never writes error responses directly — missing or invalid keys leave the context
- *       unauthenticated so Spring Security's configured entry point returns a clean JSON 401.</li>
- * </ul>
+ * <p>Runs inside a dedicated stateless security filter chain so browser session cookies never
+ * authenticate or write through the CSRF-exempt external ingestion endpoints.
  */
 public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 
@@ -34,6 +31,28 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
     public static final String HEADER_X_API_KEY = "X-API-Key";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final String APIKEY_PREFIX = "apikey ";
+
+    /** Authenticated API key metadata attached as the Spring Security principal on external routes. */
+    public record ApiKeyPrincipal(Long id, String keyId, String title, String scopes, Set<Long> allowedChatbotIds) {
+        public boolean hasScope(String scope) {
+            if (scope == null || scopes == null || scopes.isBlank()) return false;
+            String wanted = scope.trim().toUpperCase(java.util.Locale.ROOT);
+            for (String token : scopes.split(",")) {
+                String t = token.trim().toUpperCase(java.util.Locale.ROOT);
+                if (t.equals("ADMIN") || t.equals(wanted)) return true;
+            }
+            return false;
+        }
+
+        public boolean isAdminScope() {
+            return hasScope("ADMIN");
+        }
+
+        @Override
+        public String toString() {
+            return "apikey:" + keyId;
+        }
+    }
 
     private final ApiKeyService apiKeyService;
     private final boolean enabled;
@@ -61,7 +80,9 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
             response.getWriter().write("{\"success\":false,\"error\":\"The external API is disabled on this server\"}");
             return;
         }
-        if (SecurityContextHolder.getContext().getAuthentication() == null && apiKeyService != null) {
+        // Clear any ambient browser authentication on this stateless chain; only a valid API key authenticates (A09).
+        SecurityContextHolder.clearContext();
+        if (apiKeyService != null) {
             extractCandidateToken(request)
                     .flatMap(apiKeyService::authenticate)
                     .ifPresent(this::authenticateContext);
@@ -89,11 +110,23 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private void authenticateContext(ApiKey key) {
-        var auth = UsernamePasswordAuthenticationToken.authenticated(
-                "apikey:" + key.getKeyId(),
-                null,
-                List.of(new SimpleGrantedAuthority(AUTHORITY_EXTERNAL_API_KEY))
-        );
+        List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+        authorities.add(new SimpleGrantedAuthority(AUTHORITY_EXTERNAL_API_KEY));
+        if (key.getScopes() != null) {
+            for (String token : key.getScopes().split(",")) {
+                String clean = token.trim().toUpperCase(java.util.Locale.ROOT);
+                if (!clean.isEmpty()) {
+                    authorities.add(new SimpleGrantedAuthority("EXT_SCOPE_" + clean));
+                }
+            }
+        }
+        ApiKeyPrincipal principal = new ApiKeyPrincipal(
+                key.getId(),
+                key.getKeyId(),
+                key.getTitle(),
+                key.getScopes(),
+                key.allowedChatBotIdSet());
+        var auth = UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities);
         SecurityContextHolder.getContext().setAuthentication(auth);
     }
 }

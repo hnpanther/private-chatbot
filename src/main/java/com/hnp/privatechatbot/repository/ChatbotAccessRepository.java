@@ -94,6 +94,22 @@ public class ChatbotAccessRepository {
         return ids("SELECT DISTINCT chatbot_id FROM chatbot_role_limits WHERE grants_access = TRUE AND role_id IN ", roleIds);
     }
 
+    /** True when {@code roleId} carries chatbot-level or restricted-document data grants (A06). */
+    public boolean roleHasDataGrants(long roleId) {
+        Long limits = db.queryForObject("SELECT count(*) FROM chatbot_role_limits WHERE role_id = ?", Long.class, roleId);
+        if (limits != null && limits > 0) return true;
+        Long docs = db.queryForObject("SELECT count(*) FROM document_allowed_roles WHERE role_id = ?", Long.class, roleId);
+        return docs != null && docs > 0;
+    }
+
+    /** True when {@code userId} holds direct chatbot memberships or confidential document grants (A06). */
+    public boolean userHasDirectDataGrants(long userId) {
+        Long members = db.queryForObject("SELECT count(*) FROM chatbot_members WHERE user_id = ?", Long.class, userId);
+        if (members != null && members > 0) return true;
+        Long docs = db.queryForObject("SELECT count(*) FROM document_allowed_users WHERE user_id = ?", Long.class, userId);
+        return docs != null && docs > 0;
+    }
+
     public Set<Long> managedChatbots(long userId) {
         return new LinkedHashSet<>(db.queryForList("SELECT chatbot_id FROM chatbot_managers WHERE user_id = ?", Long.class, userId));
     }
@@ -313,12 +329,28 @@ public class ChatbotAccessRepository {
         }
     }
 
-    /** Toggles {@code access_enabled} for an existing chatbot member row and returns the new state. */
+    /** Updates ONLY document limits for an existing member without touching {@code access_enabled} (A25). */
+    public void updateMemberLimitOnly(long memberId, DocumentLimit limit, String actor) {
+        int updated = db.update(
+                "UPDATE chatbot_members SET all_documents = ?, granted_by = ?, version = version + 1 WHERE id = ?",
+                limit.allDocuments(), actor, memberId);
+        if (updated == 0) {
+            throw new IllegalArgumentException("این دسترسی دیگر وجود ندارد.");
+        }
+        replace("chatbot_member_categories", "member_id", "category_id", memberId, limit.categoryIds());
+        replace("chatbot_member_documents", "member_id", "document_id", memberId, limit.documentIds());
+    }
+
+    /** Atomically flips {@code access_enabled} in SQL so concurrent toggles cannot race on a stale read (A25). */
     public boolean toggleMemberAccess(long memberId, String actor) {
-        Member current = member(memberId).orElseThrow(() -> new IllegalArgumentException("این دسترسی دیگر وجود ندارد."));
-        boolean next = !current.accessEnabled();
-        db.update("UPDATE chatbot_members SET access_enabled = ?, granted_by = ? WHERE id = ?", next, actor, memberId);
-        return next;
+        int updated = db.update(
+                "UPDATE chatbot_members SET access_enabled = NOT access_enabled, version = version + 1, granted_by = ? WHERE id = ?",
+                actor, memberId);
+        if (updated == 0) {
+            throw new IllegalArgumentException("این دسترسی دیگر وجود ندارد.");
+        }
+        Boolean current = db.queryForObject("SELECT access_enabled FROM chatbot_members WHERE id = ?", Boolean.class, memberId);
+        return Boolean.TRUE.equals(current);
     }
 
     // ── Role-Group Document Limits (V16) ──────────────────────────────────────
@@ -411,6 +443,20 @@ public class ChatbotAccessRepository {
     public Set<Long> allEnabledDocumentIds(long chatbotId) {
         return new LinkedHashSet<>(db.queryForList(
                 "SELECT d.id FROM knowledge_documents d WHERE d.enabled = TRUE AND " + IN_CHATBOT.formatted("?"),
+                Long.class, chatbotId));
+    }
+
+    /**
+     * Strictly explicit, enabled, non-global, non-restricted document IDs assigned directly to {@code chatbotId}.
+     * Used for isolated public unauthenticated chatbots so neither global nor restricted nor tag-overlapping
+     * internal documents can ever leak into anonymous answers (A01).
+     */
+    public Set<Long> allPublicUnrestrictedDocumentIds(long chatbotId) {
+        return new LinkedHashSet<>(db.queryForList(
+                "SELECT d.id FROM knowledge_documents d"
+                        + " JOIN knowledge_document_chatbots a ON a.document_id = d.id"
+                        + " WHERE a.chatbot_id = ? AND d.enabled = TRUE"
+                        + " AND d.global_scope = FALSE AND d.restricted_audience = FALSE",
                 Long.class, chatbotId));
     }
 

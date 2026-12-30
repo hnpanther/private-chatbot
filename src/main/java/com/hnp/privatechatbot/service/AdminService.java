@@ -41,12 +41,18 @@ public class AdminService {
 
     private KnowledgeDocumentRepository knowledgeDocumentRepository;
     private ChatbotDelegationService chatbotDelegationService;
+    private TokenUsageLedgerService usageLedger;
 
     private RecordUsage recordUsage;
 
     /** Hosts allowed as model servers of chatbots. Empty allows every host. */
     @org.springframework.beans.factory.annotation.Value("${app.llm.allowed-hosts:}")
     private String allowedModelHosts = "";
+
+    @Autowired(required = false)
+    public void setUsageLedger(TokenUsageLedgerService usageLedger) {
+        this.usageLedger = usageLedger;
+    }
 
     @Autowired(required = false)
     public void setRecordUsage(RecordUsage recordUsage) {
@@ -181,8 +187,25 @@ public class AdminService {
             chatBot.setLlmApiKey(modelKeys.encrypt(chatBot.getLlmApiKey()));
         }
         ChatBot saved = chatBotRepository.save(chatBot);
-        llmService.evictCache(saved.getId());
-        log.info("ChatBot saved: id={}, name={}", saved.getId(), saved.getName());
+        Long savedId = saved.getId();
+        com.hnp.privatechatbot.util.AfterCommit.run(() -> llmService.evictCache(savedId));
+        log.info("ChatBot saved: id={}, name={}", savedId, saved.getName());
+        return saved;
+    }
+
+    /**
+     * Atomically saves chatbot settings together with its further departments and managers in one transaction
+     * so an invalid manager name or department never leaves partially committed bot changes active (A35).
+     */
+    @Transactional
+    public ChatBot saveChatBotWithAccess(ChatBot chatBot,
+                                         boolean withAccess,
+                                         Collection<Long> furtherDepartmentIds,
+                                         Collection<String> managerNames) {
+        ChatBot saved = saveChatBot(chatBot);
+        if (withAccess && accessService != null) {
+            accessService.saveSettings(saved, furtherDepartmentIds, managerNames);
+        }
         return saved;
     }
 
@@ -233,8 +256,12 @@ public class AdminService {
         stats.put("sessions", sessionRepository.count());
         stats.put("messages", messageRepository.count());
         stats.put("documents", knowledgeDocumentRepository != null ? knowledgeDocumentRepository.count() : 0L);
-        stats.put("inputTokens", messageRepository.sumTotalInputTokens());
-        stats.put("outputTokens", messageRepository.sumTotalOutputTokens());
+        long msgInput = messageRepository.sumTotalInputTokens();
+        long msgOutput = messageRepository.sumTotalOutputTokens();
+        long ledgerInput = usageLedger != null ? usageLedger.sumAllInputTokens() : 0L;
+        long ledgerOutput = usageLedger != null ? usageLedger.sumAllOutputTokens() : 0L;
+        stats.put("inputTokens", Math.max(msgInput, ledgerInput));
+        stats.put("outputTokens", Math.max(msgOutput, ledgerOutput));
         return stats;
     }
 }

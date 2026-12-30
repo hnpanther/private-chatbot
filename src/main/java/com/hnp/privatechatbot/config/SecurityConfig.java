@@ -16,8 +16,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -151,27 +153,54 @@ public class SecurityConfig {
         return new LockoutAuthenticationManager(builder.build(), loginAttempts);
     }
 
+    /**
+     * Dedicated stateless, API-key-only filter chain for {@code /api/v1/external/**} (A09).
+     * Never accepts browser session cookies so CSRF-exempt external ingestion cannot be invoked via a logged-in session.
+     */
     @Bean
+    @Order(1)
+    public SecurityFilterChain externalApiFilterChain(HttpSecurity http) throws Exception {
+        http
+            .securityMatcher("/api/v1/external", "/api/v1/external/**")
+            .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .csrf(csrf -> csrf.disable())
+            .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService, externalRagEnabled),
+                    UsernamePasswordAuthenticationFilter.class)
+            .authorizeHttpRequests(auth -> auth
+                .anyRequest().hasAuthority(ApiKeyAuthenticationFilter.AUTHORITY_EXTERNAL_API_KEY)
+            )
+            .exceptionHandling(ex -> ex
+                .authenticationEntryPoint((request, response, authException) -> {
+                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                    response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    response.getWriter().write("{\"success\":false,\"error\":\"Invalid, missing, expired, or revoked API key\"}");
+                })
+                .accessDeniedHandler((request, response, accessDeniedException) -> {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    response.getWriter().write("{\"success\":false,\"error\":\"API key lacks required scope or ownership\"}");
+                })
+            );
+        return http.build();
+    }
+
+    @Bean
+    @Order(2)
     public SecurityFilterChain filterChain(HttpSecurity http, AuthenticationManager authenticationManager) throws Exception {
         RequestMatcher diagramFrame = PathPatternRequestMatcher.pathPattern(DIAGRAM_FRAME);
         http
             .authenticationManager(authenticationManager)
             .addFilterBefore(new CaptchaLoginFilter(captchaService), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(new ApiKeyAuthenticationFilter(apiKeyService, externalRagEnabled), CaptchaLoginFilter.class)
             // Disabled accounts and changed permissions take effect with the next request.
-            .addFilterBefore(new CurrentAccessFilter(userService), ApiKeyAuthenticationFilter.class)
+            .addFilterBefore(new CurrentAccessFilter(userService), CaptchaLoginFilter.class)
             .authorizeHttpRequests(auth -> auth
                 // Permit all bundled static assets and WebJars for 100% offline UI rendering
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/fonts/**", "/webjars/**").permitAll()
                 .requestMatchers("/login", "/login/otp", "/login/otp/**", "/register", "/captcha/image", "/error", "/brand/logo").permitAll()
                 // Isolated public chatbots (rate-limited, token-capped, strictly SCOPED RAG only)
                 .requestMatchers("/public/chat/**", "/api/public/chat/**").permitAll()
-
-                // External machine-to-machine pgVector & document ingestion REST API
-                .requestMatchers("/api/v1/external/**").hasAnyAuthority(
-                        ApiKeyAuthenticationFilter.AUTHORITY_EXTERNAL_API_KEY,
-                        "ROLE_ADMIN",
-                        "PERM_ADMIN_MANAGE_API_KEYS")
 
                 // Granular Admin Panel permissions (compatible with built-in FixedRoles and cloned custom groups)
                 .requestMatchers("/admin/users/import", "/admin/users/import-template").hasAnyAuthority(

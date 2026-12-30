@@ -94,13 +94,22 @@ public class ChatController {
         ChatSession activeSession = null;
         if (sessionId != null) {
             activeSession = chatService.getSession(sessionId, user);
+            // Enforce route-to-session chatbot binding so history cannot be rendered under another bot's privileges (A04).
+            if (activeSession.getChatBot() == null || !selectedBot.getId().equals(activeSession.getChatBot().getId())) {
+                log.warn("Cross-bot session mismatch: routeChatbotId={}, sessionId={}, sessionBotId={}, user={}",
+                        chatbotId, sessionId,
+                        activeSession.getChatBot() != null ? activeSession.getChatBot().getId() : null,
+                        user.getUsername());
+                throw new IllegalArgumentException("Session does not belong to the requested chatbot");
+            }
             var messages = chatService.getSessionMessages(activeSession);
             var displayBlocks = new HashMap<Long, String>();
             var displayCitations = new HashMap<Long, String>();
+            ChatBot sessionBot = activeSession.getChatBot();
             for (var message : messages) {
-                var visible = chatService.presentCitations(user, selectedBot, message.getRagSources());
+                var visible = chatService.presentCitations(user, sessionBot, message.getRagSources());
                 if (!visible.isEmpty()) displayCitations.put(message.getId(), RagCitationDto.toJson(visible));
-                displayBlocks.put(message.getId(), RichReply.displayBlocks(activeSession.getChatBot(), message));
+                displayBlocks.put(message.getId(), RichReply.displayBlocks(sessionBot, message));
             }
             model.addAttribute("displayCitations", displayCitations);
             model.addAttribute("displayBlocks", displayBlocks);

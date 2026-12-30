@@ -392,14 +392,13 @@ public class DocumentAdminController {
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
         try {
-            // First, because the right to change the categories can end with the new assignment.
-            if (withCategories) documentService.setCategories(id, categoryIds, actor, fullAdmin);
-            documentService.updateAssignments(id, globalScope, chatbotIds, actor, fullAdmin);
-            if (withAudience && fullAdmin) {
-                List<String> usernames = allowedUsers.isBlank() ? List.of()
-                        : List.of(allowedUsers.split("[\\r\\n,،;]+"));
-                accessService.saveDocumentAudience(id, restrictedAudience, allowedRoleIds, usernames);
-            }
+            List<String> usernames = allowedUsers.isBlank() ? List.of()
+                    : List.of(allowedUsers.split("[\\r\\n,،;]+"));
+            documentService.updateAssignmentsAtomically(
+                    id, globalScope, chatbotIds,
+                    withCategories, categoryIds,
+                    withAudience && fullAdmin, restrictedAudience, allowedRoleIds, usernames,
+                    actor, fullAdmin);
             ra.addFlashAttribute("success", "تخصیص چت‌بات‌ها و محدودهٔ دسترسی سند بروزرسانی شد.");
         } catch (SecurityException e) {
             throw new AccessDeniedException(e.getMessage(), e);

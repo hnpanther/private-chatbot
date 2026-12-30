@@ -348,16 +348,14 @@ public class ChatbotAccessService {
     }
 
     /**
-     * Documents that a visitor of the public page may read, or {@code null} when no document of this chatbot is
-     * restricted. Nobody is signed in there, so a document with a restricted audience is always left out.
+     * Strictly explicit, enabled, non-global, unrestricted document IDs directly assigned to {@code bot}.
+     * Never returns {@code null} (an unrestricted sentinel) so anonymous visitors can never reach
+     * global, restricted, or tag-overlapping internal documents (A01).
      */
     @Transactional(readOnly = true)
     public Set<Long> publicDocuments(ChatBot bot) {
-        Set<Long> restricted = access.restrictedDocumentIds(bot.getId());
-        if (restricted.isEmpty()) return null;
-        Set<Long> open = new HashSet<>(access.allEnabledDocumentIds(bot.getId()));
-        open.removeAll(restricted);
-        return open;
+        if (bot == null || bot.getId() == null) return Set.of();
+        return access.allPublicUnrestrictedDocumentIds(bot.getId());
     }
 
     // ── Settings of a chatbot (full administrator) ────────────────────────────
@@ -490,8 +488,8 @@ public class ChatbotAccessService {
         Member member = member(memberId);
         requireReviewer(actor, member.chatbotId());
         requireLimit(member.chatbotId(), limit);
-        // A new limit must not open the chatbot to a blocked person.
-        access.saveMember(member.chatbotId(), member.userId(), limit, member.accessEnabled(), actor.getUsername());
+        // Update ONLY document limits in SQL so a concurrent disable/block is never overwritten (A25).
+        access.updateMemberLimitOnly(memberId, limit, actor.getUsername());
         log.info("Chatbot access changed: memberId={}, {}, actor={}", memberId, limit, actor.getUsername());
     }
 
@@ -619,8 +617,12 @@ public class ChatbotAccessService {
         return access.allowedUsersByDocument(documents.stream().map(KnowledgeDocument::getId).toList());
     }
 
-    @Transactional
-    public void saveDocumentAudience(long documentId, boolean restricted, Collection<Long> roleIds, Collection<String> usernames) {
+    /** Pre-validated audience payload resolved before any relational or vector write (A02). */
+    public record ValidatedAudience(boolean restricted, Set<Long> roleIds, Set<Long> userIds) {}
+
+    /** Validates roles and usernames for a document audience update without mutating database state (A02). */
+    @Transactional(readOnly = true)
+    public ValidatedAudience validateDocumentAudience(boolean restricted, Collection<Long> roleIds, Collection<String> usernames) {
         Set<Long> validRoles = roleIds == null ? Set.of() : new LinkedHashSet<>(roleIds);
         Set<Long> validUsers = new LinkedHashSet<>();
         if (restricted && usernames != null) {
@@ -637,9 +639,21 @@ public class ChatbotAccessService {
         if (restricted && validRoles.isEmpty() && validUsers.isEmpty()) {
             throw new IllegalArgumentException("برای محدود کردن سند، حداقل یک گروه یا یک کاربر مجاز را مشخص کنید.");
         }
-        access.replaceDocumentAudience(documentId, restricted, validRoles, validUsers);
+        return new ValidatedAudience(restricted, validRoles, validUsers);
+    }
+
+    /** Persists a pre-validated audience inside the caller's existing transaction (A02). */
+    @Transactional
+    public void applyValidatedDocumentAudience(long documentId, ValidatedAudience audience) {
+        access.replaceDocumentAudience(documentId, audience.restricted(), audience.roleIds(), audience.userIds());
         log.info("Document audience updated: docId={}, restricted={}, roles={}, users={}",
-                documentId, restricted, validRoles, validUsers);
+                documentId, audience.restricted(), audience.roleIds(), audience.userIds());
+    }
+
+    @Transactional
+    public void saveDocumentAudience(long documentId, boolean restricted, Collection<Long> roleIds, Collection<String> usernames) {
+        ValidatedAudience validated = validateDocumentAudience(restricted, roleIds, usernames);
+        applyValidatedDocumentAudience(documentId, validated);
     }
 
     private Member member(long id) {

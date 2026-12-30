@@ -4,6 +4,7 @@ import com.hnp.privatechatbot.dto.PageView;
 import com.hnp.privatechatbot.dto.UserCreateRequest;
 import com.hnp.privatechatbot.entity.Department;
 import com.hnp.privatechatbot.entity.OtpMode;
+import com.hnp.privatechatbot.entity.Permission;
 import com.hnp.privatechatbot.entity.Role;
 import com.hnp.privatechatbot.entity.User;
 import com.hnp.privatechatbot.repository.DepartmentRepository;
@@ -122,6 +123,9 @@ public class UserService implements UserDetailsService {
         return userRepository.findById(userId).map(this::principalOf);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.repository.ChatbotAccessRepository chatbotAccessRepository;
+
     private UserPrincipal principalOf(User user) {
         List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
         for (Role role : user.getRoles()) {
@@ -144,6 +148,7 @@ public class UserService implements UserDetailsService {
                 user.getPassword(),
                 user.isEnabled(),
                 user.getLoginType(),
+                user.getSecurityVersion(),
                 authorities
         );
     }
@@ -165,13 +170,18 @@ public class UserService implements UserDetailsService {
      */
     @Transactional
     public User createUser(UserCreateRequest req, String actorName) {
-        requireMayGrant(findByUsername(actorName), rolesOf(req.getRoleIds()));
+        User actor = findByUsername(actorName);
+        requireMayGrant(actor, rolesOf(req.getRoleIds()));
+        requireMayAssignDepartments(actor, req.getDepartmentIds());
         return createUser(req);
     }
 
     /** Creates an account without checking who asked. For trusted code of this application only. */
     @Transactional
     public User createUser(UserCreateRequest req) {
+        if (req.getUsername() != null) {
+            req.setUsername(req.getUsername().trim());
+        }
         int loginType = normalizeLoginType(req.getLoginType());
         OtpMode otpMode = normalizeOtpMode(req.getOtpMode(), loginType);
         String normalizedMobile = OtpCryptoUtil.normalizeMobile(req.getMobile());
@@ -240,6 +250,7 @@ public class UserService implements UserDetailsService {
         changed.addAll(target.getRoles());
         changed.removeIf(role -> holds(wanted, role) && holds(target.getRoles(), role));
         requireMayGrant(actor, changed);
+        requireMayAssignDepartments(actor, req.getDepartmentIds());
         return updateUser(userId, req);
     }
 
@@ -255,6 +266,8 @@ public class UserService implements UserDetailsService {
 
         String previousMobile = user.getMobile();
         String previousEmail = user.getEmail();
+        int previousLoginType = user.getLoginType();
+        OtpMode previousOtpMode = user.getOtpMode();
         // An address stored before these rules, such as admin@localhost, must not block other changes of the account.
         String normalizedEmail = previousEmail != null && previousEmail.equals(req.getEmail()) ? previousEmail
                 : normalizeAndValidateEmail(req.getEmail(), user.getId());
@@ -277,17 +290,25 @@ public class UserService implements UserDetailsService {
         user.setMobile(normalizedMobile);
         user.setOtpMode(effectiveOtpMode);
 
-        // Changing a user's OTP contact cancels any outstanding verification codes immediately.
-        if (otpChallengeRepository != null
-                && (!java.util.Objects.equals(previousMobile, normalizedMobile)
-                || !java.util.Objects.equals(previousEmail, normalizedEmail))) {
-            otpChallengeRepository.cancelActiveByUserId(user.getId());
-        }
-
+        boolean passwordChanged = false;
         if (req.getPassword() != null && !req.getPassword().isBlank()) {
             requireUsablePassword(req.getPassword());
             user.setPassword(passwordEncoder.encode(req.getPassword()));
+            passwordChanged = true;
             log.info("Password changed for user id={}", userId);
+        }
+
+        // Any auth-policy, credential, or contact change bumps securityVersion and cancels pending OTPs (A07).
+        boolean securityPolicyChanged = passwordChanged
+                || previousLoginType != effectiveLoginType
+                || previousOtpMode != effectiveOtpMode
+                || !java.util.Objects.equals(previousMobile, normalizedMobile)
+                || !java.util.Objects.equals(previousEmail, normalizedEmail);
+        if (securityPolicyChanged) {
+            user.bumpSecurityVersion();
+            if (otpChallengeRepository != null) {
+                otpChallengeRepository.cancelActiveByUserId(user.getId());
+            }
         }
 
         // Always replace roles and departments so unchecking all boxes clears them.
@@ -330,6 +351,10 @@ public class UserService implements UserDetailsService {
             throw new IllegalArgumentException("رمز جدید نباید با رمز فعلی یا نام کاربری یکی باشد.");
         }
         user.setPassword(passwordEncoder.encode(replacement));
+        user.bumpSecurityVersion();
+        if (otpChallengeRepository != null) {
+            otpChallengeRepository.cancelActiveByUserId(user.getId());
+        }
         userRepository.save(user);
         log.info("Password changed by its owner: username={}", user.getUsername());
         return principalOf(user);
@@ -369,6 +394,10 @@ public class UserService implements UserDetailsService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
         user.setEnabled(!user.isEnabled());
+        user.bumpSecurityVersion();
+        if (otpChallengeRepository != null) {
+            otpChallengeRepository.cancelActiveByUserId(user.getId());
+        }
         userRepository.save(user);
         log.info("User id={} is now enabled={}", userId, user.isEnabled());
     }
@@ -434,16 +463,56 @@ public class UserService implements UserDetailsService {
         return roles.stream().anyMatch(role -> role.getId().equals(wanted.getId()));
     }
 
-    /** Every group of the account must be one that the actor could give. */
+    /** Every group and data-access assignment of the account must be within the actor's own scope (A06). */
     private User requireMayManage(User actor, Long userId) {
         User target = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("کاربر پیدا نشد."));
+        if (actor.hasRole("ROLE_ADMIN")) {
+            return target;
+        }
+        boolean self = java.util.Objects.equals(actor.getId(), target.getId());
         if (target.getRoles().stream().anyMatch(role -> !mayGrant(actor, role))
-                || !actor.hasRole("ROLE_ADMIN") && chatbotDelegationService != null && chatbotDelegationService.managesChatBots(target)
-                        && !java.util.Objects.equals(actor.getId(), target.getId())) {
+                || (chatbotDelegationService != null && chatbotDelegationService.managesChatBots(target) && !self)) {
             throw new IllegalStateException("این حساب دسترسی‌هایی دارد که شما ندارید و فقط مدیر کل می‌تواند آن را تغییر دهد.");
         }
+        if (!self) {
+            if (!actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)) {
+                Set<Long> actorDeptIds = actorEffectiveDepartmentIds(actor);
+                Set<Long> targetDeptIds = target.getDepartments() == null ? Set.of()
+                        : target.getDepartments().stream().map(Department::getId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+                if (!targetDeptIds.isEmpty() && !actorDeptIds.containsAll(targetDeptIds)) {
+                    throw new IllegalStateException("این حساب عضو واحدهای سازمانی خارج از حوزهٔ شما است و فقط مدیر کل می‌تواند آن را تغییر دهد.");
+                }
+            }
+            if (chatbotAccessRepository != null && chatbotAccessRepository.userHasDirectDataGrants(target.getId())) {
+                throw new IllegalStateException("این حساب دارای دسترسی‌های اختصاصی چت‌بات یا اسناد محرمانه است و فقط مدیر کل می‌تواند آن را تغییر دهد.");
+            }
+        }
         return target;
+    }
+
+    /** Delegated user editors cannot assign departments outside their own hierarchy (A06). */
+    private void requireMayAssignDepartments(User actor, Set<Long> requestedDeptIds) {
+        if (actor.hasRole("ROLE_ADMIN") || actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS)
+                || requestedDeptIds == null || requestedDeptIds.isEmpty()) {
+            return;
+        }
+        Set<Long> allowed = actorEffectiveDepartmentIds(actor);
+        if (!allowed.containsAll(requestedDeptIds)) {
+            throw new IllegalStateException("شما مجوز تخصیص واحد سازمانی خارج از حوزهٔ خود را ندارید.");
+        }
+    }
+
+    private Set<Long> actorEffectiveDepartmentIds(User actor) {
+        if (actor.getDepartments() == null || actor.getDepartments().isEmpty()) {
+            return Set.of();
+        }
+        return com.hnp.privatechatbot.util.DepartmentHierarchyUtil
+                .expandWithDescendants(actor.getDepartments(), departmentRepository.findAll(), false)
+                .stream()
+                .map(Department::getId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
     }
 
     private void requireMayGrant(User actor, Set<Role> roles) {
@@ -459,7 +528,8 @@ public class UserService implements UserDetailsService {
         if (actor.hasRole("ROLE_ADMIN") || "ROLE_USER".equals(role.getName()) || holds(actor.getRoles(), role)) return true;
         return !"ROLE_ADMIN".equals(role.getName())
                 && actor.getEffectivePermissions().containsAll(role.getEffectivePermissions())
-                && (chatbotDelegationService == null || !chatbotDelegationService.hasGrants(role.getId()));
+                && (chatbotDelegationService == null || !chatbotDelegationService.hasGrants(role.getId()))
+                && (chatbotAccessRepository == null || !chatbotAccessRepository.roleHasDataGrants(role.getId()));
     }
 
     private Optional<User> lookupByUsername(String username) {

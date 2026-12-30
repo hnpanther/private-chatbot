@@ -75,6 +75,39 @@ public class User {
     @Column(nullable = false)
     private boolean enabled = true;
 
+    /** Monotonic version bumped on password, loginType, otpMode, contact, or status changes to invalidate sessions/OTPs (A07). */
+    @Column(name = "security_version", nullable = false, columnDefinition = "bigint default 0")
+    private long securityVersion = 0L;
+
+    /** Lowercased, trimmed username for database-enforced case-insensitive uniqueness (A26). */
+    @Column(name = "canonical_username", unique = true, nullable = false, length = 100)
+    private String canonicalUsername;
+
+    /** Lowercased, trimmed email (null when blank) for database-enforced case-insensitive uniqueness (A26). */
+    @Column(name = "canonical_email", unique = true, length = 200)
+    private String canonicalEmail;
+
+    @PrePersist
+    @PreUpdate
+    public void syncCanonicalIdentity() {
+        if (username != null) {
+            username = username.trim();
+            canonicalUsername = username.toLowerCase(java.util.Locale.ROOT);
+        }
+        if (email != null) {
+            String trimmed = email.trim();
+            email = trimmed.isEmpty() ? null : trimmed;
+            canonicalEmail = trimmed.isEmpty() ? null : trimmed.toLowerCase(java.util.Locale.ROOT);
+        } else {
+            canonicalEmail = null;
+        }
+    }
+
+    /** Increments {@link #securityVersion} so existing sessions and pending OTP challenges are invalidated (A07). */
+    public void bumpSecurityVersion() {
+        this.securityVersion = this.securityVersion + 1L;
+    }
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 

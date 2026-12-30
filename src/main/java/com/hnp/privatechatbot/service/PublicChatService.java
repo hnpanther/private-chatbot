@@ -74,7 +74,7 @@ public class PublicChatService {
             new LinkedHashMap<>(16, .75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<String, AnonymousSession> eldest) {
-                    return size() > MAX_SESSIONS;
+                    return size() > MAX_SESSIONS && !eldest.getValue().answering.get();
                 }
             });
 
@@ -90,8 +90,17 @@ public class PublicChatService {
             long estimatedPromptTokens,
             long sessionTokenLimit,
             int maxOutputTokens,
-            PublicSlot slot
-    ) {}
+            PublicSlot slot,
+            long historyGeneration
+    ) {
+        public PreparedPublicTurn(ChatBot chatBot, String sessionKey, String clientIp, String userMessage,
+                                  List<ChatMessage> history, LlmService.RagRetrievalResult rag,
+                                  List<RagCitationDto> publicCitations, long estimatedPromptTokens,
+                                  long sessionTokenLimit, int maxOutputTokens, PublicSlot slot) {
+            this(chatBot, sessionKey, clientIp, userMessage, history, rag, publicCitations,
+                    estimatedPromptTokens, sessionTokenLimit, maxOutputTokens, slot, 0L);
+        }
+    }
 
     /** Snapshot of remaining anonymous session budget returned to the public UI. */
     public record SessionUsageView(long tokensUsed, long sessionLimit, long remaining) {}
@@ -182,12 +191,13 @@ public class PublicChatService {
         return new SessionUsageView(used, limit, remaining);
     }
 
-    /** Clears ephemeral conversation messages for this anonymous session while preserving its token tally. */
+    /** Clears ephemeral conversation messages for this anonymous session while preserving its token tally (A19). */
     public void resetSessionHistory(ChatBot bot, String httpSessionId) {
         String key = sessionKey(httpSessionId, bot.getId());
         AnonymousSession session = anonymousSessions.get(key);
         if (session != null) {
             synchronized (session) {
+                session.generation++;
                 session.history.clear();
                 session.lastTouchedMs = System.currentTimeMillis();
             }
@@ -258,24 +268,11 @@ public class PublicChatService {
             }
         }
 
-        // 3. Check anonymous session token cap
+        // 3. Check anonymous session token cap & acquire concurrency + per-session turn lock BEFORE snapshotting history (A19)
         long sessionLimit = effectiveSessionTokenLimit(bot, settings);
         String key = sessionKey(httpSessionId.get(), bot.getId());
         AnonymousSession session = anonymousSessions.computeIfAbsent(key, k -> new AnonymousSession());
-        List<ChatMessage> historySnapshot;
-        long sessionTokensUsed;
-        synchronized (session) {
-            session.lastTouchedMs = System.currentTimeMillis();
-            sessionTokensUsed = session.tokensUsed;
-            historySnapshot = copyHistory(session.history, settings.maxHistoryTurns());
-        }
-        if (sessionLimit > 0 && sessionTokensUsed >= sessionLimit) {
-            log.info("Public session token limit reached: chatbotId={}, ip={}, used={}/{}",
-                    bot.getId(), sanitizeIp(clientIp), sessionTokensUsed, sessionLimit);
-            throw new PublicChatException(429, "سقف مصرف توکن این نشست به پایان رسیده است.");
-        }
 
-        // 4. Acquire dedicated public concurrency slot + shared inference slot
         PublicSlot slot = tryAcquirePublicSlot(settings.maxConcurrentRequests());
         if (slot == null) {
             log.info("Public chat concurrency ceiling reached: chatbotId={}, inFlight={}/{}",
@@ -290,6 +287,22 @@ public class PublicChatService {
         }
         slot.session = session;
 
+        List<ChatMessage> historySnapshot;
+        long sessionTokensUsed;
+        long historyGeneration;
+        synchronized (session) {
+            session.lastTouchedMs = System.currentTimeMillis();
+            sessionTokensUsed = session.tokensUsed;
+            historyGeneration = session.generation;
+            historySnapshot = copyHistory(session.history, settings.maxHistoryTurns());
+        }
+        if (sessionLimit > 0 && sessionTokensUsed >= sessionLimit) {
+            slot.close();
+            log.info("Public session token limit reached: chatbotId={}, ip={}, used={}/{}",
+                    bot.getId(), sanitizeIp(clientIp), sessionTokensUsed, sessionLimit);
+            throw new PublicChatException(429, "سقف مصرف توکن این نشست به پایان رسیده است.");
+        }
+
         try {
             LlmService.RagRetrievalResult rag = DocumentsOnlyPolicy.smallTalk(bot, message);
             if (rag == null) {
@@ -302,13 +315,13 @@ public class PublicChatService {
                 rag = rag.withoutSources();
             }
             long promptTokens = estimateTokens(historySnapshot, message, rag);
-            if (sessionLimit > 0 && (sessionTokensUsed + promptTokens) > sessionLimit + 200) {
+            if (sessionLimit > 0 && (sessionTokensUsed + promptTokens) > sessionLimit) {
                 slot.close();
                 throw new PublicChatException(429, "سقف مصرف توکن این نشست برای پردازش این پیام کافی نیست.");
             }
             return new PreparedPublicTurn(
                     bot, key, sanitizeIp(clientIp), message, historySnapshot, rag, publicCitations,
-                    promptTokens, sessionLimit, settings.maxOutputTokens(), slot
+                    promptTokens, sessionLimit, settings.maxOutputTokens(), slot, historyGeneration
             );
         } catch (RuntimeException ex) {
             slot.close();
@@ -342,7 +355,9 @@ public class PublicChatService {
         synchronized (session) {
             session.tokensUsed += totalTurnTokens;
             session.lastTouchedMs = System.currentTimeMillis();
-            if (assistantAnswer != null && !assistantAnswer.isBlank()) {
+            // Do not resurrect cleared history if the visitor clicked Reset while this turn was streaming (A19).
+            if (session.generation == turn.historyGeneration()
+                    && assistantAnswer != null && !assistantAnswer.isBlank()) {
                 session.history.addLast(ephemeralMessage(ChatMessage.Role.USER, turn.userMessage()));
                 session.history.addLast(ephemeralMessage(ChatMessage.Role.ASSISTANT, assistantAnswer));
                 int maxEntries = Math.max(0, appSettingService.getPublicChatSettings().maxHistoryTurns()) * 2;
@@ -500,13 +515,14 @@ public class PublicChatService {
     private void evictExpiredSessions() {
         long cutoff = System.currentTimeMillis() - SESSION_TTL_MS;
         synchronized (anonymousSessions) {
-            anonymousSessions.values().removeIf(session -> session.lastTouchedMs < cutoff);
+            anonymousSessions.values().removeIf(session -> !session.answering.get() && session.lastTouchedMs < cutoff);
         }
     }
 
     private static final class AnonymousSession {
         final Deque<ChatMessage> history = new ArrayDeque<>();
         final java.util.concurrent.atomic.AtomicBoolean answering = new java.util.concurrent.atomic.AtomicBoolean();
+        long generation = 0L;
         long tokensUsed = 0L;
         volatile long lastTouchedMs = System.currentTimeMillis();
     }
