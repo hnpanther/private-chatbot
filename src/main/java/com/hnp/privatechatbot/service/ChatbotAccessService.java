@@ -368,6 +368,21 @@ public class ChatbotAccessService {
         return access.managersByChatbot();
     }
 
+    /** Manager summaries (username + full name) keyed by chatbot ID for the chatbot settings dialog. */
+    @Transactional(readOnly = true)
+    public Map<Long, List<ChatbotAccessRepository.ManagerCandidate>> managerSummariesByChatbot() {
+        return access.managerSummariesByChatbot();
+    }
+
+    /** Searches active user accounts for the chatbot-manager picker (full administrators only). */
+    @Transactional(readOnly = true)
+    public List<ChatbotAccessRepository.ManagerCandidate> findManagerCandidates(User actor, String q) {
+        if (actor == null || (!actor.hasRole("ROLE_ADMIN") && !actor.hasPermission(Permission.ADMIN_ALL_DEPARTMENTS))) {
+            throw new SecurityException("فقط مدیر کل می‌تواند فهرست مدیران چت‌بات را جستجو کند.");
+        }
+        return access.findManagerCandidates(q, 20);
+    }
+
     /** @param managerNames usernames or mobile numbers */
     @Transactional
     public void saveSettings(ChatBot bot, Collection<Long> departmentIds, Collection<String> managerNames) {

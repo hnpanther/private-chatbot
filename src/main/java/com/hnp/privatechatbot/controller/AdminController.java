@@ -220,12 +220,21 @@ public class AdminController {
         return "redirect:/admin/users";
     }
 
-    /** Clears an active temporary brute-force sign-in lock for the given username. */
+    /** Clears an active temporary brute-force sign-in lock for the given username after verifying actor authority. */
     @PostMapping("/users/unlock")
-    public String unlockUser(@RequestParam String username, RedirectAttributes ra) {
-        log.info("POST /admin/users/unlock: username={}", username);
-        loginAttempts.unlock(username);
-        ra.addFlashAttribute("success", "قفل موقت ورود کاربر باز شد");
+    public String unlockUser(@RequestParam String username, Authentication authentication, RedirectAttributes ra) {
+        log.info("POST /admin/users/unlock: username={}, actor={}", username,
+                authentication != null ? authentication.getName() : "unknown");
+        try {
+            if (authentication != null && authentication.getName() != null) {
+                userService.requireMayManageUsername(username, authentication.getName());
+            }
+            loginAttempts.unlock(username);
+            ra.addFlashAttribute("success", "قفل موقت ورود کاربر باز شد");
+        } catch (Exception e) {
+            log.warn("Unlock refused for username={}: {}", username, e.getMessage());
+            ra.addFlashAttribute("error", e.getMessage());
+        }
         return "redirect:/admin/users";
     }
 
@@ -359,11 +368,52 @@ public class AdminController {
         if (fullAdmin && accessService != null) {
             model.addAttribute("botDepartments", accessService.departmentsByChatbot());
             model.addAttribute("botManagers", accessService.managersByChatbot());
+            model.addAttribute("botManagerItems", serializeManagerSummaries(accessService.managerSummariesByChatbot()));
             model.addAttribute("registrationEnabled", registrationEnabled);
         }
         model.addAttribute("restrictedSettingsBotIds", restrictedSettingsBotIds);
         model.addAttribute("newBot", new ChatBot());
         return "admin/chatbots";
+    }
+
+    /** JSON search endpoint for selecting chatbot managers from the active user list (full administrator only). */
+    @GetMapping("/chatbots/manager-candidates")
+    @ResponseBody
+    public List<com.hnp.privatechatbot.repository.ChatbotAccessRepository.ManagerCandidate> managerCandidates(
+            @RequestParam(defaultValue = "") String q,
+            Authentication authentication) {
+        if (!isFullAdmin(authentication) || accessService == null) {
+            throw new AccessDeniedException("فقط مدیر کل می‌تواند مدیران چت‌بات را انتخاب کند.");
+        }
+        User actor = userService.findByUsername(authentication.getName());
+        try {
+            return accessService.findManagerCandidates(actor, q);
+        } catch (SecurityException e) {
+            throw new AccessDeniedException(e.getMessage(), e);
+        }
+    }
+
+    /** Encodes each chatbot's manager list as JSON for safe {@code th:data-manageritems} attribute binding. */
+    private static java.util.Map<Long, String> serializeManagerSummaries(
+            java.util.Map<Long, List<com.hnp.privatechatbot.repository.ChatbotAccessRepository.ManagerCandidate>> summaries) {
+        java.util.Map<Long, String> encoded = new java.util.LinkedHashMap<>();
+        if (summaries == null || summaries.isEmpty()) {
+            return encoded;
+        }
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        for (var entry : summaries.entrySet()) {
+            try {
+                List<java.util.Map<String, String>> compact = entry.getValue().stream()
+                        .map(m -> java.util.Map.of(
+                                "username", m.username() != null ? m.username() : "",
+                                "fullName", m.fullName() != null ? m.fullName() : ""))
+                        .toList();
+                encoded.put(entry.getKey(), mapper.writeValueAsString(compact));
+            } catch (Exception ignored) {
+                encoded.put(entry.getKey(), "[]");
+            }
+        }
+        return encoded;
     }
 
     /** Creates or updates a chatbot. Only a full admin may change structure. A delegated grant may save operational fields. */

@@ -439,6 +439,88 @@ class Audit20261230HardeningTest {
                 .andExpect(status().isMethodNotAllowed());
     }
 
+    /**
+     * Searchable chatbot manager picker: full admin searches active users by name/username/mobile,
+     * disabled users are omitted, and non-full-admin callers receive 403 Forbidden.
+     */
+    @Test
+    void managerCandidatesEndpointSearchesActiveUsersAndBlocksNonFullAdmins() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 6);
+        Department dept = saveDepartment("MgrDept-" + suffix);
+        Role userRole = roleRepository.findByName("ROLE_USER").orElseThrow();
+        Role deptAdminRole = roleRepository.findByName("ROLE_DEPT_ADMIN").orElseThrow();
+
+        UserCreateRequest activeReq = new UserCreateRequest();
+        activeReq.setUsername("mgr_pick_" + suffix);
+        activeReq.setPassword("Pass12345!");
+        activeReq.setFullName("سارا مدیر تست");
+        activeReq.setEmail("mgr_pick_" + suffix + "@example.test");
+        activeReq.setMobile("0915" + String.format("%07d", Math.abs((suffix + "a").hashCode()) % 10_000_000));
+        activeReq.setRoleIds(Set.of(userRole.getId()));
+        activeReq.setDepartmentIds(Set.of(dept.getId()));
+        User activeUser = userService.createUser(activeReq, "admin");
+
+        UserCreateRequest deptAdminReq = new UserCreateRequest();
+        deptAdminReq.setUsername("dept_adm_" + suffix);
+        deptAdminReq.setPassword("Pass12345!");
+        deptAdminReq.setFullName("مدیر واحد تست");
+        deptAdminReq.setEmail("dept_adm_" + suffix + "@example.test");
+        deptAdminReq.setMobile("0915" + String.format("%07d", Math.abs((suffix + "b").hashCode()) % 10_000_000));
+        deptAdminReq.setRoleIds(Set.of(deptAdminRole.getId()));
+        deptAdminReq.setDepartmentIds(Set.of(dept.getId()));
+        User deptAdmin = userService.createUser(deptAdminReq, "admin");
+
+        User admin = userRepository.findByUsername("admin").orElseThrow();
+        try {
+            mockMvc().perform(get("/admin/chatbots/manager-candidates")
+                            .param("q", "mgr_pick_" + suffix)
+                            .with(user(principalOf(admin))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].username").value("mgr_pick_" + suffix))
+                    .andExpect(jsonPath("$[0].fullName").value("سارا مدیر تست"))
+                    .andExpect(jsonPath("$[0].departments").value("MgrDept-" + suffix));
+
+            // Department manager without full admin privileges cannot query the organization-wide candidate list
+            mockMvc().perform(get("/admin/chatbots/manager-candidates")
+                            .param("q", "mgr_pick_" + suffix)
+                            .with(user(principalOf(deptAdmin))))
+                    .andExpect(status().isForbidden());
+        } finally {
+            userRepository.deleteById(activeUser.getId());
+            userRepository.deleteById(deptAdmin.getId());
+            departmentRepository.deleteById(dept.getId());
+        }
+    }
+
+    /**
+     * Delegated user managers must not unlock administrator accounts.
+     */
+    @Test
+    void delegatedUserManagerCannotUnlockAdministratorAccount() {
+        String suffix = UUID.randomUUID().toString().substring(0, 6);
+        Role customRole = new Role();
+        customRole.setName("ROLE_UNLOCK_TEST_" + suffix);
+        customRole.setDisplayName("Unlock Test");
+        customRole.setPermissions(Set.of(Permission.CHAT_USE, Permission.ADMIN_MANAGE_USERS));
+        customRole = roleRepository.save(customRole);
+
+        UserCreateRequest req = new UserCreateRequest();
+        req.setUsername("deleg_unlk_" + suffix);
+        req.setPassword("Pass12345!");
+        req.setFullName("Delegated Manager");
+        req.setEmail("deleg_unlk_" + suffix + "@example.test");
+        req.setMobile("0916" + String.format("%07d", Math.abs(suffix.hashCode()) % 10_000_000));
+        req.setRoleIds(Set.of(customRole.getId()));
+        User delegated = userService.createUser(req, "admin");
+        try {
+            assertThatThrownBy(() -> userService.requireMayManageUsername("admin", delegated.getUsername()))
+                    .isInstanceOf(IllegalStateException.class);
+        } finally {
+            userRepository.deleteById(delegated.getId());
+            roleRepository.deleteById(customRole.getId());
+        }
+    }
+
     private Department saveDepartment(String name) {
         Department d = new Department();
         d.setName(name);

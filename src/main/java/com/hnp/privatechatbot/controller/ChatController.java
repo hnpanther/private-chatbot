@@ -91,6 +91,9 @@ public class ChatController {
 
         List<ChatSession> sessions = chatService.getUserSessions(user, selectedBot);
 
+        populateCapabilityFlags(user, selectedBot, model);
+        boolean canViewCitations = Boolean.TRUE.equals(model.getAttribute("canViewCitations"));
+
         ChatSession activeSession = null;
         if (sessionId != null) {
             activeSession = chatService.getSession(sessionId, user);
@@ -107,7 +110,7 @@ public class ChatController {
             var displayCitations = new HashMap<Long, String>();
             ChatBot sessionBot = activeSession.getChatBot();
             for (var message : messages) {
-                var visible = chatService.presentCitations(user, sessionBot, message.getRagSources());
+                var visible = chatService.presentCitationsWithResolvedPermission(user, message.getRagSources(), canViewCitations);
                 if (!visible.isEmpty()) displayCitations.put(message.getId(), RagCitationDto.toJson(visible));
                 displayBlocks.put(message.getId(), RichReply.displayBlocks(sessionBot, message));
             }
@@ -123,7 +126,6 @@ public class ChatController {
         model.addAttribute("sessionsWithFiles", attachments.sessionIdsWithFiles(user, selectedBot));
         model.addAttribute("activeSession", activeSession);
         model.addAttribute("currentUser", user);
-        populateCapabilityFlags(user, selectedBot, model);
         return "chat/index";
     }
 

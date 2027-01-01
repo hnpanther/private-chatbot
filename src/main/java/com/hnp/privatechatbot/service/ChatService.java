@@ -1023,11 +1023,31 @@ public class ChatService {
 
     /** Chatbot-scoped saved citations, respecting department-manager vs regular-user role boundaries per bot. */
     public List<RagCitationDto> presentCitations(User user, ChatBot bot, String storedJson) {
+        boolean canView = user != null && (user.hasRole("ROLE_ADMIN")
+                || hasPermissionForChatBot(user, bot, Permission.CHAT_VIEW_CITATIONS));
+        return presentCitationsWithResolvedPermission(user, storedJson, canView);
+    }
+
+    /**
+     * Same as {@link #presentCitations(User, ChatBot, String)} using a pre-resolved {@code canViewCitations}
+     * flag so rendering a long conversation does not repeat per-bot permission queries for every message.
+     */
+    public List<RagCitationDto> presentCitationsWithResolvedPermission(User user, String storedJson, boolean canViewCitations) {
+        if (user == null || !canViewCitations || storedJson == null || storedJson.isBlank()) {
+            return List.of();
+        }
         List<RagCitationDto> stored = RagCitationDto.fromJson(storedJson);
+        if (stored.isEmpty()) {
+            return List.of();
+        }
         if (chatAttachmentService != null) {
             stored = chatAttachmentService.availableCitations(user, stored, false);
         }
-        return visibleCitations(user, bot, stored);
+        if (user.hasRole("ROLE_ADMIN")) {
+            return stored;
+        }
+        return stored.stream().map(c -> new RagCitationDto(c.source(), c.location(), c.snippet(), c.documentId()))
+                .toList();
     }
 
     /** Enforce current privileges for every transport, including previously saved answers. */

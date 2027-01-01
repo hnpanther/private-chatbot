@@ -2221,6 +2221,15 @@ body.workspace-body { height: 100dvh; }
 .picker-item strong { font-weight: 600; overflow-wrap: anywhere; }
 .picker-item span { color: var(--text-muted); font-size: 0.76rem; }
 .picker-item:hover, .picker-item:focus-visible { background: var(--brand-soft); color: var(--brand); }
+.picker-item-picked { opacity: 0.55; cursor: default; }
+.picker-item-picked:hover { background: none; color: var(--text-primary); }
+.manager-chip { display: inline-flex; align-items: center; gap: 0.3rem; padding-inline-end: 0.25rem; }
+.manager-chip-remove {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 1.25rem; height: 1.25rem; padding: 0; border: 0; border-radius: 50%;
+    background: transparent; color: inherit; cursor: pointer; font-size: 0.9rem; line-height: 1;
+}
+.manager-chip-remove:hover, .manager-chip-remove:focus-visible { background: rgba(0, 0, 0, 0.18); }
 .picker-note { padding: 0.5rem 0.6rem; color: var(--text-muted); font-size: 0.8rem; }
 .picked-documents { display: flex; flex-wrap: wrap; gap: 0.35rem; max-height: 9rem; overflow-y: auto; }
 .picked-documents:not(:empty) { margin-bottom: 0.45rem; }

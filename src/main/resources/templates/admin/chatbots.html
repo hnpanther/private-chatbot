@@ -175,6 +175,7 @@
                                             th:data-regtitle="${b.registrationDisplayTitle ?: ''}"
                                             th:data-further="${botDepartments == null or botDepartments[b.id] == null ? '' : #strings.listJoin(botDepartments[b.id], ',')}"
                                             th:data-managers="${botManagers == null or botManagers[b.id] == null ? '' : #strings.listJoin(botManagers[b.id], ',')}"
+                                            th:data-manageritems="${botManagerItems == null or botManagerItems[b.id] == null ? '[]' : botManagerItems[b.id]}"
                                             th:data-restricted="${restrictedSettingsBotIds != null and restrictedSettingsBotIds.contains(b.id)}"
                                             data-click="editBot">
                                         <i class="bi bi-pencil-square"></i>
@@ -428,8 +429,16 @@
                         <span class="pcb-hint">کاربران واحدهای بالادستِ هر واحد انتخاب‌شده هم دسترسی می‌گیرند. مدیریت چت‌بات با مدیر «واحد سازمانی» اصلی می‌ماند.</span>
                     </div>
                     <div class="pcb-field">
-                        <label class="pcb-label" for="botManagers">مدیران چت‌بات (نام کاربری یا شماره همراه، هر خط یک نفر)</label>
-                        <textarea class="pcb-input" dir="ltr" rows="3" name="managerNames" id="botManagers"></textarea>
+                        <label class="pcb-label" for="botManagerSearch">مدیران چت‌بات (انتخاب از لیست کاربران با جستجو)</label>
+                        <!-- Hidden newline-separated usernames field kept synced for POST /admin/chatbots/save -->
+                        <input type="hidden" name="managerNames" id="botManagers">
+                        <div id="pickedManagers" class="picked-documents" aria-live="polite"></div>
+                        <div class="manager-picker-wrap">
+                            <input type="search" class="pcb-input" id="botManagerSearch" autocomplete="off"
+                                   th:data-url="@{/admin/chatbots/manager-candidates}"
+                                   placeholder="جستجو بر اساس نام، نام کاربری، شماره همراه یا ایمیل برای افزودن مدیر...">
+                            <div id="managerPickerList" class="picker-list" hidden role="listbox" aria-label="نتایج جستجوی کاربران"></div>
+                        </div>
                         <span class="pcb-hint">مدیر چت‌بات درخواست‌های دسترسی، اعضا و اسناد همین چت‌بات را مدیریت می‌کند. تنظیمات مدل و گفتگوهای کاربران را نمی‌بیند.</span>
                     </div>
                     <label class="pcb-switch-row" for="botRegistrationOpen">

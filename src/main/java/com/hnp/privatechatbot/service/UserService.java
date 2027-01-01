@@ -463,6 +463,19 @@ public class UserService implements UserDetailsService {
         return roles.stream().anyMatch(role -> role.getId().equals(wanted.getId()));
     }
 
+    /** Verifies {@code actorName} is allowed to manage the user identified by {@code targetUsername} (e.g. for unlock). */
+    @Transactional(readOnly = true)
+    public void requireMayManageUsername(String targetUsername, String actorName) {
+        User actor = findByUsername(actorName);
+        if (actor.hasRole("ROLE_ADMIN")) {
+            return;
+        }
+        String clean = targetUsername == null ? "" : targetUsername.trim();
+        User target = userRepository.findByUsernameIgnoreCase(clean)
+                .orElseThrow(() -> new IllegalStateException("فقط مدیر کل می‌تواند قفل شناسه‌های نامشخص را باز کند."));
+        requireMayManage(actor, target.getId());
+    }
+
     /** Every group and data-access assignment of the account must be within the actor's own scope (A06). */
     private User requireMayManage(User actor, Long userId) {
         User target = userRepository.findById(userId)

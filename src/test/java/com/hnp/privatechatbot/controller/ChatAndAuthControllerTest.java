@@ -188,8 +188,10 @@ class ChatAndAuthControllerTest {
         when(chatService.getUserSessions(alice, bot)).thenReturn(List.of(session));
         when(chatService.getSession(42L, alice)).thenReturn(session);
         when(chatService.getSessionMessages(session)).thenReturn(List.of(userMsg, aiMsg));
-        when(chatService.presentCitations(any(), any(), any())).thenAnswer(invocation ->
-                ChatService.visibleCitations(invocation.getArgument(0), RagCitationDto.fromJson(invocation.getArgument(2))));
+        when(chatService.presentCitationsWithResolvedPermission(any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenAnswer(invocation ->
+                Boolean.TRUE.equals(invocation.getArgument(2))
+                        ? ChatService.visibleCitations(invocation.getArgument(0), RagCitationDto.fromJson(invocation.getArgument(1)))
+                        : List.of());
 
         mockMvc.perform(get("/chat/5").param("sessionId", "42"))
                 .andExpect(status().isOk())

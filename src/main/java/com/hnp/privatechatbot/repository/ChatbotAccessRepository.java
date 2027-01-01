@@ -45,6 +45,9 @@ public class ChatbotAccessRepository {
     /** Account in the access dialog. {@code member} tells that saving replaces an existing limit. */
     public record Person(String username, String fullName, boolean member) {}
 
+    /** Enabled account selectable as a chatbot manager in the searchable chatbot settings picker. */
+    public record ManagerCandidate(String username, String fullName, String mobile, String departments) {}
+
     /** One person with own access (or explicit disable override) to a chatbot. */
     public record Member(long id, long chatbotId, String chatbot, long userId, String username, String fullName,
                          String mobile, boolean enabled, boolean accessEnabled, boolean allDocuments, String grantedBy,
@@ -123,6 +126,17 @@ public class ChatbotAccessRepository {
         Map<Long, List<String>> result = new LinkedHashMap<>();
         db.query("SELECT m.chatbot_id, u.username FROM chatbot_managers m JOIN users u ON u.id = m.user_id ORDER BY 1, 2", rs -> {
             result.computeIfAbsent(rs.getLong(1), key -> new ArrayList<>()).add(rs.getString(2));
+        });
+        return result;
+    }
+
+    /** Manager summaries (username + full name + mobile) keyed by chatbot ID for the searchable manager picker. */
+    public Map<Long, List<ManagerCandidate>> managerSummariesByChatbot() {
+        Map<Long, List<ManagerCandidate>> result = new LinkedHashMap<>();
+        db.query("SELECT m.chatbot_id, u.username, u.full_name, u.mobile"
+                + " FROM chatbot_managers m JOIN users u ON u.id = m.user_id ORDER BY 1, u.full_name, u.username", rs -> {
+            result.computeIfAbsent(rs.getLong(1), key -> new ArrayList<>())
+                    .add(new ManagerCandidate(rs.getString(2), rs.getString(3), rs.getString(4), ""));
         });
         return result;
     }
@@ -614,6 +628,41 @@ public class ChatbotAccessRepository {
         return db.query("SELECT u.username, u.full_name, EXISTS (SELECT 1 FROM chatbot_members m WHERE m.user_id = u.id AND m.chatbot_id = ?)"
                 + " FROM users u WHERE u.enabled" + where + " ORDER BY u.full_name, u.username LIMIT ?",
                 (rs, i) -> new Person(rs.getString(1), rs.getString(2), rs.getBoolean(3)), values.toArray());
+    }
+
+    /**
+     * Enabled user accounts matching a search query (full name, username, mobile, or email)
+     * for the searchable chatbot-manager picker on {@code /admin/chatbots}.
+     */
+    public List<ManagerCandidate> findManagerCandidates(String search, int limit) {
+        List<Object> values = new ArrayList<>();
+        String where = containing(
+                TextSearch.sql("concat(coalesce(u.full_name, ''), ' ', u.username, ' ', coalesce(u.mobile, ''), ' ', coalesce(u.email, ''))"),
+                search, values);
+        values.add(Math.max(1, Math.min(limit, 50)));
+        List<Object[]> rawRows = db.query(
+                "SELECT u.id, u.username, u.full_name, u.mobile FROM users u WHERE u.enabled = TRUE"
+                        + where + " ORDER BY u.full_name, u.username LIMIT ?",
+                (rs, i) -> new Object[]{rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4)},
+                values.toArray());
+        if (rawRows.isEmpty()) {
+            return List.of();
+        }
+        List<Long> userIds = rawRows.stream().map(r -> (Long) r[0]).toList();
+        Map<Long, List<String>> deptsByUser = new LinkedHashMap<>();
+        db.query("SELECT ud.user_id, d.name FROM user_departments ud JOIN departments d ON d.id = ud.department_id"
+                        + " WHERE ud.user_id IN (" + marks(userIds.size()) + ") ORDER BY ud.user_id, d.name",
+                rs -> {
+                    deptsByUser.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>()).add(rs.getString(2));
+                },
+                userIds.toArray());
+        return rawRows.stream()
+                .map(r -> {
+                    Long uid = (Long) r[0];
+                    String deptText = String.join("، ", deptsByUser.getOrDefault(uid, List.of()));
+                    return new ManagerCandidate((String) r[1], (String) r[2], (String) r[3], deptText);
+                })
+                .toList();
     }
 
     // ── Categories ────────────────────────────────────────────────────────────
