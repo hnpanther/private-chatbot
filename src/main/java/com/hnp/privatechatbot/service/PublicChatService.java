@@ -63,6 +63,9 @@ public class PublicChatService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ChatbotAccessService chatbotAccessService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GuardrailService guardrailService;
+
     /** Dedicated in-flight counter isolating public concurrency from internal staff capacity. */
     private final AtomicInteger publicInFlight = new AtomicInteger(0);
 
@@ -91,14 +94,24 @@ public class PublicChatService {
             long sessionTokenLimit,
             int maxOutputTokens,
             PublicSlot slot,
-            long historyGeneration
+            long historyGeneration,
+            GuardrailService.Evaluation questionGuardrail
     ) {
+        public PreparedPublicTurn(ChatBot chatBot, String sessionKey, String clientIp, String userMessage,
+                                  List<ChatMessage> history, LlmService.RagRetrievalResult rag,
+                                  List<RagCitationDto> publicCitations, long estimatedPromptTokens,
+                                  long sessionTokenLimit, int maxOutputTokens, PublicSlot slot,
+                                  long historyGeneration) {
+            this(chatBot, sessionKey, clientIp, userMessage, history, rag, publicCitations,
+                    estimatedPromptTokens, sessionTokenLimit, maxOutputTokens, slot, historyGeneration, null);
+        }
+
         public PreparedPublicTurn(ChatBot chatBot, String sessionKey, String clientIp, String userMessage,
                                   List<ChatMessage> history, LlmService.RagRetrievalResult rag,
                                   List<RagCitationDto> publicCitations, long estimatedPromptTokens,
                                   long sessionTokenLimit, int maxOutputTokens, PublicSlot slot) {
             this(chatBot, sessionKey, clientIp, userMessage, history, rag, publicCitations,
-                    estimatedPromptTokens, sessionTokenLimit, maxOutputTokens, slot, 0L);
+                    estimatedPromptTokens, sessionTokenLimit, maxOutputTokens, slot, 0L, null);
         }
     }
 
@@ -304,24 +317,44 @@ public class PublicChatService {
         }
 
         try {
-            LlmService.RagRetrievalResult rag = DocumentsOnlyPolicy.smallTalk(bot, message);
+            // Phase 15 Policy Guardrails also apply to unauthenticated public chatbots (Sec #1).
+            GuardrailService.Evaluation qEval = guardrailService != null
+                    ? guardrailService.evaluateQuestion(null, bot, message)
+                    : null;
+            String effectiveMessage = (qEval != null && qEval.redacted()) ? qEval.transformedText() : message;
+            if (qEval != null && qEval.blocked()) {
+                return new PreparedPublicTurn(
+                        bot, key, sanitizeIp(clientIp), effectiveMessage, historySnapshot,
+                        LlmService.RagRetrievalResult.empty(), List.of(),
+                        1L, sessionLimit, settings.maxOutputTokens(), slot, historyGeneration, qEval
+                );
+            }
+            LlmService.RagRetrievalResult rag = DocumentsOnlyPolicy.smallTalk(bot, effectiveMessage);
             if (rag == null) {
                 java.util.Set<Long> open = chatbotAccessService == null ? null : chatbotAccessService.publicDocuments(bot);
-                rag = DocumentsOnlyPolicy.enforce(bot, open == null ? llmService.retrieveRag(bot, historySnapshot, message)
-                        : llmService.retrieveRag(bot, historySnapshot, message, open), false);
+                rag = DocumentsOnlyPolicy.enforce(bot, open == null ? llmService.retrieveRag(bot, historySnapshot, effectiveMessage)
+                        : llmService.retrieveRag(bot, historySnapshot, effectiveMessage, open), false);
+            }
+            if (qEval != null && qEval.forceSourceOnly() && !bot.isDocumentsOnly()) {
+                boolean hasEv = rag != null && (rag.directAnswer() != null || rag.appendix() != null
+                        || (rag.contextText() != null && !rag.contextText().isBlank()));
+                if (!hasEv) {
+                    rag = new LlmService.RagRetrievalResult("", List.of(),
+                            "در اسناد این دستیار اطلاعاتی برای پاسخ به این سؤال پیدا نشد.");
+                }
             }
             List<RagCitationDto> publicCitations = sanitizePublicCitations(bot, rag);
             if (!bot.isPublicShowSources() && rag != null) {
                 rag = rag.withoutSources();
             }
-            long promptTokens = estimateTokens(historySnapshot, message, rag);
+            long promptTokens = estimateTokens(historySnapshot, effectiveMessage, rag);
             if (sessionLimit > 0 && (sessionTokensUsed + promptTokens) > sessionLimit) {
                 slot.close();
                 throw new PublicChatException(429, "سقف مصرف توکن این نشست برای پردازش این پیام کافی نیست.");
             }
             return new PreparedPublicTurn(
-                    bot, key, sanitizeIp(clientIp), message, historySnapshot, rag, publicCitations,
-                    promptTokens, sessionLimit, settings.maxOutputTokens(), slot, historyGeneration
+                    bot, key, sanitizeIp(clientIp), effectiveMessage, historySnapshot, rag, publicCitations,
+                    promptTokens, sessionLimit, settings.maxOutputTokens(), slot, historyGeneration, qEval
             );
         } catch (RuntimeException ex) {
             slot.close();
@@ -338,8 +371,19 @@ public class PublicChatService {
     public SyncReply sendSync(String slug, Supplier<String> httpSessionId, String clientIp, String rawMessage) {
         PreparedPublicTurn turn = prepareTurn(slug, httpSessionId, clientIp, rawMessage);
         try (PublicSlot ignored = turn.slot()) {
+            if (turn.questionGuardrail() != null && turn.questionGuardrail().blocked()) {
+                String refusal = turn.questionGuardrail().responseMessage();
+                SessionUsageView usage = recordCompletedTurn(turn, refusal);
+                return new SyncReply(refusal, List.of(), usage);
+            }
             String answer = llmService.publicChat(
                     turn.chatBot(), turn.history(), turn.userMessage(), turn.rag(), turn.maxOutputTokens());
+            if (guardrailService != null && answer != null && !answer.isBlank()) {
+                GuardrailService.Evaluation aEval = guardrailService.evaluateAnswer(null, turn.chatBot(), answer);
+                if (aEval.blocked() || aEval.redacted()) {
+                    answer = aEval.transformedText();
+                }
+            }
             SessionUsageView usage = recordCompletedTurn(turn, answer);
             return new SyncReply(answer, turn.publicCitations(), usage);
         }

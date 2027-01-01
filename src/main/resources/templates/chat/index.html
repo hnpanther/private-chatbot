@@ -106,6 +106,12 @@
                        style="padding-top:0.34rem;padding-bottom:0.34rem;font-size:0.79rem;background:var(--bg-surface);"
                        placeholder="جستجو در عنوان یا متن پیام‌ها...">
             </div>
+            <!-- Personal Folder Filter Pills (Phase 12) -->
+            <div id="folderFilterBar" class="folder-filter-bar" th:if="${sessionFolders != null and !sessionFolders.isEmpty()}">
+                <button type="button" class="folder-pill active" data-folder="" data-click="filterSessionsByFolder">همه</button>
+                <button th:each="f : ${sessionFolders}" type="button" class="folder-pill"
+                        th:data-folder="${f}" data-click="filterSessionsByFolder" th:text="${f}"></button>
+            </div>
         </div>
 
         <div class="ws-panel-scroll" id="sessionListContainer">
@@ -118,7 +124,8 @@
             <div th:each="s : ${sessions}"
                  class="session-row"
                  th:classappend="${(activeSession != null and activeSession.id == s.id ? 'active ' : '') + (s.pinned ? 'pinned' : '')}"
-                 th:data-session-row="${s.id}">
+                 th:data-session-row="${s.id}"
+                 th:data-folder="${s.folderName ?: ''}">
                 <a th:href="@{/chat/{botId}(botId=${selectedBot.id}, sessionId=${s.id})}" class="session-link">
                     <i th:class="${s.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-chat-text'}"
                        style="margin-top:3px;font-size:0.78rem;flex-shrink:0;"
@@ -130,7 +137,11 @@
                                class="bi bi-paperclip session-file-mark"
                                title="این گفتگو فایل پیوست دارد"></i>
                         </div>
-                        <div class="session-date-text" th:text="${@shamsi.format(s.updatedAt)}"></div>
+                        <div class="session-date-text">
+                            <span th:text="${@shamsi.format(s.updatedAt)}"></span>
+                            <span th:if="${s.folderName != null and !s.folderName.isBlank()}"
+                                  class="session-folder-tag" th:text="${s.folderName}"></span>
+                        </div>
                     </div>
                 </a>
                 <div class="session-actions">
@@ -140,6 +151,13 @@
                             data-click="togglePinSession"
                             title="سنجاق کردن مکالمه">
                         <i th:class="${s.pinned ? 'bi bi-pin-angle-fill' : 'bi bi-pin-angle'}"></i>
+                    </button>
+                    <button type="button" class="session-act-btn"
+                            th:data-sessionid="${s.id}"
+                            th:data-folder="${s.folderName ?: ''}"
+                            data-click="openFolderSessionDialog"
+                            title="پوشه‌بندی مکالمه">
+                        <i class="bi bi-folder2"></i>
                     </button>
                     <button th:if="${canUseAdvancedTools}" type="button" class="session-act-btn"
                             th:data-sessionid="${s.id}"
@@ -183,7 +201,7 @@
                     <div style="display:flex;align-items:center;gap:0.45rem;">
                         <strong style="font-size:0.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
                                 th:text="${selectedBot.name}"></strong>
-                        <span class="pcb-badge pcb-badge-info" th:if="${canViewCitations and selectedBot.ragEnabled}" style="font-size:0.68rem;">
+                        <span class="pcb-badge pcb-badge-info" sec:authorize="hasRole('ADMIN')" th:if="${selectedBot.ragEnabled}" style="font-size:0.68rem;">
                             <i class="bi bi-database-check"></i> RAG
                         </span>
                     </div>
@@ -196,6 +214,20 @@
             </div>
 
             <div style="display:flex;align-items:center;gap:0.4rem;flex-shrink:0;">
+                <!-- Phase 12: Temporary Chat Mode toggle (never persisted in database) -->
+                <button type="button" id="tempChatToggleBtn" class="pcb-btn pcb-btn-sm"
+                        data-click="toggleTemporaryChat"
+                        title="گفتگوی موقت: پیام‌ها در تاریخچه ذخیره نمی‌شوند">
+                    <i class="bi bi-incognito"></i>
+                    <span class="desktop-only">چت موقت</span>
+                </button>
+                <!-- Phase 12: Personal Custom Instructions -->
+                <button type="button" id="customInstructionsBtn" class="pcb-btn pcb-btn-sm"
+                        data-click="openCustomInstructionsDialog"
+                        title="ترجیحات شخصی سبک پاسخ‌گویی من">
+                    <i class="bi bi-sliders2"></i>
+                    <span class="desktop-only">ترجیحات من</span>
+                </button>
                 <!-- Export & Print Actions (shown only to roles with CHAT_ADVANCED_TOOLS) -->
                 <a th:if="${canUseAdvancedTools}" id="exportSessionBtn"
                    th:href="${activeSession != null ? '/api/chat/session/' + activeSession.id + '/export' : '#'}"
@@ -310,7 +342,13 @@
         <!-- Composer Footer -->
         <footer class="ws-composer-wrap">
             <div class="ws-composer-inner">
-                <div class="composer-card">
+                <div id="tempChatBanner" class="temp-chat-banner" hidden>
+                    <i class="bi bi-incognito"></i>
+                    <span>حالت <strong>چت موقت</strong> فعال است — این گفتگو در تاریخچه و دیتابیس ذخیره نمی‌شود.</span>
+                </div>
+                <div class="composer-card" style="position:relative;">
+                    <!-- Phase 12: Slash-Command Prompt Autocomplete Popup -->
+                    <div id="slashPromptPopup" class="slash-prompt-popup" hidden role="listbox" aria-label="پرامپت‌های آماده"></div>
                     <div id="attachmentChips" class="attachment-chips" hidden></div>
                     <div class="composer-row">
                         <button th:if="${canAttachFile}" type="button" id="attachFileBtn" class="pcb-btn pcb-btn-icon sm"
@@ -319,7 +357,7 @@
                         </button>
                         <input th:if="${canAttachFile}" type="file" id="attachFileInput" hidden>
                         <textarea class="composer-input" id="userInput" aria-label="متن پیام" rows="1" dir="rtl"
-                                  placeholder="پیام خود را بنویسید…"></textarea>
+                                  placeholder="پیام خود را بنویسید یا با / از پرامپت‌های آماده انتخاب کنید…"></textarea>
                         <button class="send-stop-btn" id="sendStopBtn" type="button" title="ارسال پیام">
                             <i class="bi bi-send-fill" id="sendStopIcon"></i>
                         </button>
@@ -377,6 +415,55 @@
             <div class="pcb-dialog-footer">
                 <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
                 <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره عنوان</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Phase 12: Personal Conversation Folder Dialog -->
+<div class="pcb-dialog-backdrop" id="folderSessionModal">
+    <div class="pcb-dialog" style="max-width:420px;">
+        <form data-submit="submitFolderSession">
+            <input type="hidden" id="folderSessionId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">پوشه‌بندی مکالمه</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-field" style="margin-bottom:0;">
+                    <label class="pcb-label" for="folderSessionInput">نام پوشه (خالی = بدون پوشه)</label>
+                    <input type="text" id="folderSessionInput" class="pcb-input" maxlength="80"
+                           placeholder="مثلاً: مناقصات، گزارش‌های ماهانه، مهم">
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره پوشه</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Phase 12: Personal Custom Instructions Dialog -->
+<div class="pcb-dialog-backdrop" id="customInstructionsModal">
+    <div class="pcb-dialog" style="max-width:520px;">
+        <form data-submit="submitCustomInstructions">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">ترجیحات شخصی پاسخ‌گویی من</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-field" style="margin-bottom:0;">
+                    <label class="pcb-label" for="customInstructionsInput">سبک و قالب دلخواه پاسخ (حداکثر ۱۰۰۰ کاراکتر)</label>
+                    <textarea id="customInstructionsInput" class="pcb-textarea" rows="4" maxlength="1000"
+                              th:text="${currentUser != null ? currentUser.customInstructions : ''}"
+                              placeholder="مثلاً: پاسخ‌ها کوتاه، رسمی و در قالب بولت‌پوینت باشد؛ در پایان یک جمع‌بندی دو خطی بنویس."></textarea>
+                    <span class="pcb-hint">این ترجیحات فقط بر لحن و قالب پاسخ شما اثر می‌گذارد و هرگز قوانین سازمانی، محدودیت اسناد یا گاردریل‌ها را تغییر نمی‌دهد.</span>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره ترجیحات</button>
             </div>
         </form>
     </div>

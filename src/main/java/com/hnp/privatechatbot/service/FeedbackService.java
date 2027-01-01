@@ -38,6 +38,9 @@ public class FeedbackService {
     private final ChatMessageRepository messageRepository;
     private final ChatAttachmentService attachments;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatService chatService;
+
     /** One review card. Everything is resolved here because the view runs without a database session. */
     public record Item(Long id, Long sessionId, String username, String fullName, String chatbotName,
                        boolean helpful, String reason, String comment, String question, String answer,
@@ -124,12 +127,19 @@ public class FeedbackService {
     }
 
     private ChatMessage ownedReply(User user, Long messageId) {
-        if (!user.hasPermission(Permission.CHAT_FEEDBACK)) {
+        ChatMessage message = messageRepository.findOwnedByUser(messageId, user)
+                .filter(m -> m.getRole() == ChatMessage.Role.ASSISTANT)
+                .orElseThrow(() -> new IllegalArgumentException("پاسخ پیدا نشد"));
+        var bot = message.getSession() != null ? message.getSession().getChatBot() : null;
+        if (chatService != null && bot != null) {
+            chatService.verifyAccess(user, bot);
+            if (!chatService.hasPermissionForChatBot(user, bot, Permission.CHAT_FEEDBACK)) {
+                throw new SecurityException("گروه شما اجازهٔ ثبت بازخورد ندارد");
+            }
+        } else if (!user.hasPermission(Permission.CHAT_FEEDBACK)) {
             throw new SecurityException("گروه شما اجازهٔ ثبت بازخورد ندارد");
         }
-        return messageRepository.findOwnedByUser(messageId, user)
-                .filter(message -> message.getRole() == ChatMessage.Role.ASSISTANT)
-                .orElseThrow(() -> new IllegalArgumentException("پاسخ پیدا نشد"));
+        return message;
     }
 
     /** The last user turn before the reply. */

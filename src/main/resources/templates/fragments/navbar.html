@@ -112,7 +112,7 @@
                         <span>تیکت و پشتیبانی</span>
                     </a>
                     <a class="pcb-dropdown-item" th:href="@{/admin}"
-                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_DEPT_MANAGE_ACCESS','PERM_DEPT_MANAGE_TICKETS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_IMPORT_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','PERM_ADMIN_MANAGE_ACCESS','PERM_ADMIN_MANAGE_CATEGORIES','PERM_ADMIN_MANAGE_TICKETS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS','BOT_MANAGER')">
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','ROLE_DEPT_ADMIN','PERM_DEPT_MANAGE_CHATBOTS','PERM_DEPT_MANAGE_DOCUMENTS','PERM_DEPT_MANAGE_ACCESS','PERM_DEPT_MANAGE_TICKETS','PERM_ADMIN_MANAGE_USERS','PERM_ADMIN_IMPORT_USERS','PERM_ADMIN_MANAGE_DEPARTMENTS','PERM_ADMIN_MANAGE_API_KEYS','PERM_ADMIN_MANAGE_SETTINGS','PERM_ADMIN_AUDIT_CHATS','PERM_ADMIN_MANAGE_ATTACHMENTS','PERM_ADMIN_REVIEW_FEEDBACK','PERM_ADMIN_MANAGE_ACCESS','PERM_ADMIN_MANAGE_CATEGORIES','PERM_ADMIN_MANAGE_TICKETS','PERM_ADMIN_MANAGE_TESTS','PERM_ADMIN_MANAGE_GUARDRAILS','PERM_ADMIN_MANAGE_PROMPTS','BOT_GRANT_MANAGE_RAG','BOT_GRANT_EDIT_SETTINGS','BOT_GRANT_AUDIT_CHATS','BOT_MANAGER')">
                         <i class="bi bi-grid-1x2"></i>
                         <span>پنل مدیریت</span>
                     </a>
@@ -270,6 +270,30 @@
        class="admin-nav-item">
         <i class="bi bi-hand-thumbs-up"></i>
         <span>بازخورد کاربران</span>
+    </a>
+
+    <a th:href="@{/admin/tests}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_TESTS')"
+       th:classappend="${activeTab == 'tests'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-clipboard2-check"></i>
+        <span>آزمون کیفیت پاسخ</span>
+    </a>
+
+    <a th:href="@{/admin/guardrails}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_GUARDRAILS')"
+       th:classappend="${activeTab == 'guardrails'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-shield-exclamation"></i>
+        <span>قوانین گاردریل</span>
+    </a>
+
+    <a th:href="@{/admin/prompts}"
+       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_PROMPTS')"
+       th:classappend="${activeTab == 'prompts'} ? 'active' : ''"
+       class="admin-nav-item">
+        <i class="bi bi-terminal"></i>
+        <span>کتابخانه پرامپت‌ها</span>
     </a>
 
     <a th:href="@{/admin/attachments}"

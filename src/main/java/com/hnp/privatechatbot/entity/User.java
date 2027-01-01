@@ -125,6 +125,13 @@ public class User {
     @Column(name = "monthly_token_limit")
     private Long monthlyTokenLimit;
 
+    /**
+     * Optional personal response style preference configured by the user (Phase 12).
+     * Applied as a low-priority formatting preference; never overrides system prompts or guardrails.
+     */
+    @Column(name = "custom_instructions", length = 1000)
+    private String customInstructions;
+
     /** Eagerly loaded so Spring Security has authority data without extra queries. */
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(

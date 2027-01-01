@@ -599,7 +599,10 @@ public class LlmService {
      */
     public void evictCache(Long chatBotId) {
         if (chatBotId != null) {
-            clientCache.remove(chatBotId);
+            CachedClient removed = clientCache.remove(chatBotId);
+            if (removed != null) {
+                removed.closeQuietly();
+            }
             withoutThinkingOption.remove(chatBotId);
             log.debug("LLM client cache evicted for chatbot id={}", chatBotId);
         }
@@ -607,8 +610,23 @@ public class LlmService {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    /** A client with the settings it was built from. */
-    private record CachedClient(List<Object> settings, ChatClient client) {}
+    /** A client with the settings it was built from and any closeable HTTP pool to release on eviction. */
+    private record CachedClient(List<Object> settings, ChatClient client, AutoCloseable httpResource) {
+        void closeQuietly() {
+            if (httpResource != null) {
+                try {
+                    httpResource.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeCachedClients() {
+        clientCache.values().forEach(CachedClient::closeQuietly);
+        clientCache.clear();
+    }
 
     private ChatClient resolveChatClient(ChatBot chatBot) {
         if (chatBot.getLlmProvider() == null
@@ -621,17 +639,32 @@ public class LlmService {
         List<Object> settings = java.util.Arrays.asList(chatBot.getLlmProvider(), chatBot.getLlmBaseUrl(), chatBot.getLlmApiKey(),
                 chatBot.getLlmModel(), chatBot.getLlmTemperature(), chatBot.getLlmTopP(), chatBot.getLlmFrequencyPenalty(),
                 chatBot.getLlmPresencePenalty(), chatBot.getLlmMaxTokens(), chatBot.getLlmContextTokens());
-        return clientCache.compute(chatBot.getId(), (id, cached) -> cached != null && cached.settings().equals(settings)
-                ? cached : new CachedClient(settings, buildChatClient(chatBot))).client();
+        // Lock-free fast path prevents 100+ concurrent turns on the same chatbot from contending on the CHM bin lock.
+        CachedClient fastHit = clientCache.get(chatBot.getId());
+        if (fastHit != null && fastHit.settings().equals(settings)) {
+            return fastHit.client();
+        }
+        CachedClient[] replaced = new CachedClient[1];
+        CachedClient current = clientCache.compute(chatBot.getId(), (id, cached) -> {
+            if (cached != null && cached.settings().equals(settings)) {
+                return cached;
+            }
+            replaced[0] = cached;
+            return buildChatClientEntry(chatBot, settings);
+        });
+        if (replaced[0] != null) {
+            replaced[0].closeQuietly();
+        }
+        return current.client();
     }
 
-    private ChatClient buildChatClient(ChatBot chatBot) {
+    private CachedClient buildChatClientEntry(ChatBot chatBot, List<Object> settings) {
         log.info("Building dedicated LLM client: chatbotId={}, provider={}",
                 chatBot.getId(), chatBot.getLlmProvider());
         return switch (chatBot.getLlmProvider()) {
-            case OPENAI_COMPATIBLE -> buildOpenAiClient(chatBot);
-            case OLLAMA            -> buildOllamaClient(chatBot);
-            default                -> defaultChatClient;
+            case OPENAI_COMPATIBLE -> buildOpenAiClientEntry(chatBot, settings);
+            case OLLAMA            -> new CachedClient(settings, buildOllamaClient(chatBot), null);
+            default                -> new CachedClient(settings, defaultChatClient, null);
         };
     }
 
@@ -650,7 +683,12 @@ public class LlmService {
      * Constructs a per-chatbot OpenAI-compatible client preserving custom {@code Authorization}
      * header schemes ({@code Bearer <key>} and {@code apikey <key>}).
      */
+    /** Convenience wrapper building a per-chatbot OpenAI-compatible {@link ChatClient}. */
     private ChatClient buildOpenAiClient(ChatBot chatBot) {
+        return buildOpenAiClientEntry(chatBot, List.of()).client();
+    }
+
+    private CachedClient buildOpenAiClientEntry(ChatBot chatBot, List<Object> settings) {
         String baseUrl   = nonBlank(chatBot.getLlmBaseUrl(), globalBaseUrl);
         // An unreadable key fails here. Sending the global key to the address of this chatbot would leak it.
         String ownKey    = modelKeys == null ? chatBot.getLlmApiKey() : modelKeys.decrypt(chatBot.getLlmApiKey());
@@ -669,13 +707,23 @@ public class LlmService {
 
         SpringAiOpenAiHttpClient springHttpClient = SpringAiOpenAiHttpClient.builder()
                 .timeout(AppConfig.openAiTimeout(connectTimeoutSeconds, readTimeoutSeconds))
+                .maxIdleConnections(128)
+                .keepAliveDuration(Duration.ofMinutes(5))
+                .proxy(java.net.Proxy.NO_PROXY)
+                .dispatcherExecutorService(AppConfig.sharedOpenAiDispatcher())
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
                             .header("Authorization", auth.header())
                             .build();
-                    return chain.proceed(req);
+                    okhttp3.Response response = chain.proceed(req);
+                    if (response.priorResponse() != null) {
+                        response.close();
+                        throw new java.io.IOException("Redirect rejected for custom model server");
+                    }
+                    return response;
                 })
                 .build();
+        AppConfig.tuneOpenAiDispatcher(springHttpClient);
 
         ClientOptions clientOptions = ClientOptions.builder()
                 .httpClient(springHttpClient)
@@ -697,12 +745,13 @@ public class LlmService {
                 .options(optionsBuilder.build())
                 .build();
 
-        return ChatClient.builder(chatModel).build();
+        return new CachedClient(settings, ChatClient.builder(chatModel).build(), springHttpClient);
     }
 
     /**
-     * Constructs a per-chatbot Ollama client using {@link JdkClientHttpRequestFactory} so both
-     * synchronous calls and streaming connections honor the configured timeouts.
+     * Constructs a per-chatbot Ollama client using {@link JdkClientHttpRequestFactory} and a matching
+     * {@link org.springframework.http.client.reactive.JdkClientHttpConnector} so both synchronous calls
+     * and reactive streaming connections honor configured timeouts and bypass redirects/proxies.
      */
     private ChatClient buildOllamaClient(ChatBot chatBot) {
         OutboundAddress.requireModelServer(chatBot.getLlmBaseUrl(), allowedModelHosts);
@@ -714,6 +763,8 @@ public class LlmService {
 
         HttpClient jdkHttpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(connectTimeoutSeconds))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .proxy(java.net.ProxySelector.of(null))
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(jdkHttpClient);
         requestFactory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
@@ -721,9 +772,15 @@ public class LlmService {
         RestClient.Builder restClientBuilder = RestClient.builder()
                 .requestFactory(requestFactory);
 
+        var reactiveConnector = new org.springframework.http.client.reactive.JdkClientHttpConnector(jdkHttpClient);
+        reactiveConnector.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
+        var webClientBuilder = org.springframework.web.reactive.function.client.WebClient.builder()
+                .clientConnector(reactiveConnector);
+
         OllamaApi ollamaApi = OllamaApi.builder()
                 .baseUrl(baseUrl)
                 .restClientBuilder(restClientBuilder)
+                .webClientBuilder(webClientBuilder)
                 .build();
 
         OllamaChatOptions.Builder ollamaOptions = OllamaChatOptions.builder()

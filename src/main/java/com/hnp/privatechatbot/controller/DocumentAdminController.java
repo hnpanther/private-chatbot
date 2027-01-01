@@ -44,6 +44,9 @@ public class DocumentAdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.hnp.privatechatbot.repository.RoleRepository roleRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.AppSettingService appSettingService;
+
     /** Shown to the browser, so an oversized file is refused before it is sent. */
     @org.springframework.beans.factory.annotation.Value("${spring.servlet.multipart.max-file-size:50MB}")
     private org.springframework.util.unit.DataSize maxFileSize = org.springframework.util.unit.DataSize.ofMegabytes(50);
@@ -100,7 +103,11 @@ public class DocumentAdminController {
         }
         model.addAttribute("chatbots", bots);
         model.addAttribute("isFullAdmin", fullAdmin);
-        model.addAttribute("counts", documentService.countDocuments(actor, fullAdmin));
+        var counts = documentService.countDocuments(actor, fullAdmin);
+        model.addAttribute("counts", counts);
+        if (fullAdmin && appSettingService != null) {
+            model.addAttribute("embeddingStatus", appSettingService.checkEmbeddingFingerprint(counts.indexed() > 0));
+        }
         model.addAttribute("botId", botId);
         model.addAttribute("state", state.name());
         return "admin/documents";
@@ -472,6 +479,9 @@ public class DocumentAdminController {
         boolean fullAdmin = isFullAdmin(authentication);
         User actor = resolveActor(authentication);
         int count = documentService.triggerReindexAll(actor, fullAdmin);
+        if (fullAdmin && appSettingService != null) {
+            appSettingService.recordCurrentEmbeddingFingerprint(actor != null ? actor.getUsername() : "admin");
+        }
         ra.addFlashAttribute("success", "تعداد " + count + " سند با اولویت پس‌زمینه برای چانک‌بندی ساختاریافته و امبدینگ مجدد در صف قرار گرفت.");
         return "redirect:/admin/documents";
     }
@@ -498,8 +508,7 @@ public class DocumentAdminController {
 
     private boolean isFullAdmin(Authentication auth) {
         return auth != null && auth.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority())
-                        || "PERM_ADMIN_ALL_DEPARTMENTS".equals(a.getAuthority()));
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 
     private User resolveActor(Authentication auth) {

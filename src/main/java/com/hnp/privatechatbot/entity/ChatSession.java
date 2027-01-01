@@ -45,6 +45,10 @@ public class ChatSession {
     @Column(name = "archived_by", length = 150)
     private String archivedBy;
 
+    /** Optional personal folder name assigned by the owner to organize conversations in the sidebar (Phase 12). */
+    @Column(name = "folder_name", length = 80)
+    private String folderName;
+
     /** Returns true when this conversation was deleted by its owner and resides in the admin-only archive. */
     public boolean isArchived() {
         return archivedAt != null;

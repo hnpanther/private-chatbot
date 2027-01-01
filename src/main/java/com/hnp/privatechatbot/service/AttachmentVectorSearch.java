@@ -56,10 +56,20 @@ public class AttachmentVectorSearch {
                     log.warn("Private embedding batch was incomplete; lexical search remains available");
                     return;
                 }
-                for (int i = 0; i < batch.size(); i++) {
-                    jdbc.update("UPDATE attachment_chunks SET embedding = ?::vector WHERE id = ?",
-                            Arrays.toString(vectors.get(i)), batch.get(i).id());
-                }
+                jdbc.batchUpdate(
+                        "UPDATE attachment_chunks SET embedding = ?::vector WHERE id = ?",
+                        new org.springframework.jdbc.core.BatchPreparedStatementSetter() {
+                            @Override
+                            public void setValues(java.sql.PreparedStatement ps, int i) throws java.sql.SQLException {
+                                ps.setString(1, Arrays.toString(vectors.get(i)));
+                                ps.setString(2, batch.get(i).id());
+                            }
+
+                            @Override
+                            public int getBatchSize() {
+                                return batch.size();
+                            }
+                        });
             }
         } catch (RuntimeException ex) {
             log.warn("Private embeddings were not stored ({})", ex.getClass().getSimpleName());

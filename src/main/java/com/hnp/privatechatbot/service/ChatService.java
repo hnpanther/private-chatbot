@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -56,6 +57,18 @@ public class ChatService {
     private WholeDocumentReader wholeDocumentReader;
     private AppSettingService appSettingService;
     private TokenUsageLedgerService usageLedger;
+    private GuardrailService guardrailService;
+    private com.hnp.privatechatbot.repository.UserRepository userRepository;
+
+    @Autowired(required = false)
+    public void setGuardrailService(GuardrailService guardrailService) {
+        this.guardrailService = guardrailService;
+    }
+
+    @Autowired(required = false)
+    public void setUserRepository(com.hnp.privatechatbot.repository.UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
 
     @Autowired(required = false)
     public void setUsageLedger(TokenUsageLedgerService usageLedger) {
@@ -146,10 +159,16 @@ public class ChatService {
             String sessionTitle,
             String userMessage,
             List<ChatMessage> history,
-            Long replacedMessageId
+            Long replacedMessageId,
+            GuardrailService.Evaluation questionGuardrail
     ) {
+        public PreparedTurn(ChatBot chatBot, Long sessionId, String sessionTitle, String userMessage,
+                            List<ChatMessage> history, Long replacedMessageId) {
+            this(chatBot, sessionId, sessionTitle, userMessage, history, replacedMessageId, null);
+        }
+
         public PreparedTurn(ChatBot chatBot, Long sessionId, String sessionTitle, String userMessage, List<ChatMessage> history) {
-            this(chatBot, sessionId, sessionTitle, userMessage, history, null);
+            this(chatBot, sessionId, sessionTitle, userMessage, history, null, null);
         }
     }
 
@@ -301,7 +320,7 @@ public class ChatService {
         try (var quotaRes = reserveTurnQuota(user, userMessage, attachmentContext)) {
             // Read a consistent snapshot, then return the JDBC connection before retrieval and inference.
             PreparedTurn turn = transactions.execute(status -> {
-                ChatBot bot = authorizedBot(user, chatbotId);
+                ChatBot bot = authorizedBot(user, chatbotId, quotaRes == null);
                 if (sessionId == null) {
                     return new PreparedTurn(bot, null, truncate(userMessage, 60), userMessage, List.of());
                 }
@@ -315,50 +334,82 @@ public class ChatService {
             List<ChatMessage> history = turn.history();
             Boolean allowedThinkingOverride = canToggleThinking(user, chatBot) ? thinkingOverride : null;
 
-            long llmStart = System.currentTimeMillis();
-            OpenedEvidence opened = openEvidence(user, chatBot, sessionId, history, userMessage,
-                    attachmentContext, attachmentIds, retrievalMode, oversized);
-            String prompt = modelMessage(userMessage, opened.text());
-            LlmService.RagRetrievalResult rag = opened.rag();
-            List<RagCitationDto> privateCitations = opened.privateCitations();
-            String answer;
+            // Phase 15 Layer 2: evaluate policy guardrails on incoming question before any LLM call.
+            GuardrailService.Evaluation qEval = guardrailService != null
+                    ? guardrailService.evaluateQuestion(user, chatBot, userMessage)
+                    : GuardrailService.Evaluation.pass(userMessage);
+            String effectiveQuestion = qEval.redacted() ? qEval.transformedText() : userMessage;
+
+            String safeAnswer;
             List<RagCitationDto> citations;
-            List<Media> images = visionImages(user, chatBot, sessionId, attachmentIds);
-            if (rag != null) {
-                answer = images.isEmpty()
-                        ? llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride)
-                        : llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride, images);
-                citations = new java.util.ArrayList<>(rag.citations() == null ? List.of() : rag.citations());
-                if (!privateCitations.isEmpty()) {
-                    citations.addAll(0, privateCitations);
-                }
+            LlmService.RagRetrievalResult rag = null;
+            String prompt = effectiveQuestion;
+            if (qEval.blocked()) {
+                safeAnswer = qEval.responseMessage();
+                citations = List.of();
             } else {
-                // Fallback branch when LlmService is a plain unit-test mock with only chat(...) stubbed
-                answer = llmService.chat(chatBot, history, prompt);
-                citations = new java.util.ArrayList<>(privateCitations);
+                long llmStart = System.currentTimeMillis();
+                OpenedEvidence opened = openEvidence(user, chatBot, sessionId, history, effectiveQuestion,
+                        attachmentContext, attachmentIds, retrievalMode, oversized);
+                rag = opened.rag();
+                boolean hasFiles = oversized || (attachmentContext != null && !attachmentContext.isBlank())
+                        || (attachmentIds != null && !attachmentIds.isEmpty());
+                if (qEval.forceSourceOnly() && !chatBot.isDocumentsOnly()) {
+                    boolean hasEv = rag != null && (rag.directAnswer() != null || rag.appendix() != null
+                            || (rag.contextText() != null && !rag.contextText().isBlank()));
+                    if (!hasEv && !hasFiles) {
+                        rag = new LlmService.RagRetrievalResult("", List.of(),
+                                "در اسناد این دستیار اطلاعاتی برای پاسخ به این سؤال پیدا نشد.");
+                    }
+                }
+                prompt = applyCustomInstructions(user, chatBot, modelMessage(effectiveQuestion, opened.text()), guardrailService);
+                List<RagCitationDto> privateCitations = opened.privateCitations();
+                String answer;
+                List<Media> images = visionImages(user, chatBot, sessionId, attachmentIds);
+                if (rag != null) {
+                    answer = images.isEmpty()
+                            ? llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride)
+                            : llmService.chatWithRag(chatBot, history, prompt, rag, allowedThinkingOverride, images);
+                    citations = new java.util.ArrayList<>(rag.citations() == null ? List.of() : rag.citations());
+                    if (!privateCitations.isEmpty()) {
+                        citations.addAll(0, privateCitations);
+                    }
+                } else {
+                    answer = llmService.chat(chatBot, history, prompt);
+                    citations = new java.util.ArrayList<>(privateCitations);
+                }
+                safeAnswer = answer != null ? answer : "";
+                if (guardrailService != null) {
+                    GuardrailService.Evaluation aEval = guardrailService.evaluateAnswer(user, chatBot, safeAnswer);
+                    if (aEval.blocked() || aEval.redacted()) {
+                        safeAnswer = aEval.transformedText();
+                    }
+                }
+                log.info("LLM responded: chatbotId={}, sessionId={}, user={}, latencyMs={}, answerLength={}",
+                        chatbotId, sessionId, user.getUsername(),
+                        System.currentTimeMillis() - llmStart, safeAnswer.length());
             }
-            String safeAnswer = answer != null ? answer : "";
-            log.info("LLM responded: chatbotId={}, sessionId={}, user={}, latencyMs={}, answerLength={}",
-                    chatbotId, sessionId, user.getUsername(),
-                    System.currentTimeMillis() - llmStart, safeAnswer.length());
 
             RichReply parser = new RichReply(chatBot);
             parser.feed(safeAnswer);
             List<ReplyBlock> blocks = parser.finish();
+            final String finalAnswer = safeAnswer;
+            final List<RagCitationDto> finalCitations = citations;
+            final int estPromptTokens = estimatePromptTokens(history, prompt, rag);
 
             // Commit both messages together only after a successful response. A failed model call
             // must not leave an empty session or a duplicate prompt when a REST client retries.
             return transactions.execute(status -> {
                 ChatSession session = sessionId == null
-                        ? newSession(user, chatBot, userMessage)
+                        ? newSession(user, chatBot, effectiveQuestion)
                         : ownedSession(user, sessionId, chatbotId);
-                persistUserMessage(session, userMessage);
+                persistUserMessage(session, effectiveQuestion);
                 if ("New conversation".equals(session.getTitle())) {
-                    session.setTitle(truncate(userMessage, 60));
+                    session.setTitle(truncate(effectiveQuestion, 60));
                 }
-                persistAnswer(session, safeAnswer, blocks, citations, estimatePromptTokens(history, prompt, rag));
-                List<RagCitationDto> visible = visibleCitations(user, chatBot, citations);
-                return new ChatResult(session.getId(), session.getTitle(), safeAnswer, visible, blocks);
+                persistAnswer(session, finalAnswer, blocks, finalCitations, estPromptTokens);
+                List<RagCitationDto> visible = visibleCitations(user, chatBot, finalCitations);
+                return new ChatResult(session.getId(), session.getTitle(), finalAnswer, visible, blocks);
             });
         }
     }
@@ -374,10 +425,15 @@ public class ChatService {
 
     /** Validate access and token limits before either transport starts model work. */
     private ChatBot authorizedBot(User user, Long chatbotId) {
+        return authorizedBot(user, chatbotId, true);
+    }
+
+    /** Validate access and optionally token limits (skipping redundant SUM queries when quota was already reserved). */
+    private ChatBot authorizedBot(User user, Long chatbotId, boolean checkQuota) {
         ChatBot bot = chatBotRepository.findById(chatbotId)
                 .orElseThrow(() -> new IllegalArgumentException("ChatBot not found: " + chatbotId));
         verifyAccess(user, bot);
-        if (tokenQuotaService != null) {
+        if (checkQuota && tokenQuotaService != null) {
             tokenQuotaService.enforceQuota(user);
         }
         return bot;
@@ -412,13 +468,37 @@ public class ChatService {
                                              Long sessionId,
                                              String userMessage,
                                              boolean regenerateLast) {
-        ChatBot chatBot = authorizedBot(user, chatbotId);
+        return prepareStreamingTurn(user, chatbotId, sessionId, userMessage, regenerateLast, true);
+    }
+
+    /** Step 1 of SSE streaming with optional redundant-quota skip when {@link #reserveTurnQuota} already ran. */
+    @Transactional
+    public PreparedTurn prepareStreamingTurn(User user,
+                                             Long chatbotId,
+                                             Long sessionId,
+                                             String userMessage,
+                                             boolean regenerateLast,
+                                             boolean checkQuota) {
+        ChatBot chatBot = authorizedBot(user, chatbotId, checkQuota);
         if (regenerateLast) requireAdvancedTools(user, chatBot);
+
+        // Evaluate question guardrails BEFORE persisting so raw PII is never saved to PostgreSQL (Sec #3).
+        GuardrailService.Evaluation qEval = null;
+        String sanitizedMessage = userMessage;
+        if (!regenerateLast && guardrailService != null) {
+            qEval = guardrailService.evaluateQuestion(user, chatBot, userMessage);
+            if (qEval.redacted()) {
+                sanitizedMessage = qEval.transformedText();
+            } else if (qEval.blocked()) {
+                sanitizedMessage = "[درخواست مسدودشده توسط سیاست‌های حفاظتی]";
+            }
+        }
+
         ChatSession session = sessionId == null
-                ? newSession(user, chatBot, userMessage)
+                ? newSession(user, chatBot, sanitizedMessage)
                 : ownedSession(user, sessionId, chatbotId);
 
-        String effectiveUserMessage = userMessage;
+        String effectiveUserMessage = sanitizedMessage;
         Long replaced = null;
         if (regenerateLast && sessionId != null) {
             // Load only the last 2 messages instead of materializing the full conversation transcript (A31).
@@ -431,6 +511,12 @@ public class ChatService {
             }
             if (!recent.isEmpty() && recent.getLast().getRole() == ChatMessage.Role.USER) {
                 effectiveUserMessage = recent.getLast().getContent();
+                if (guardrailService != null) {
+                    qEval = guardrailService.evaluateQuestion(user, chatBot, effectiveUserMessage);
+                    if (qEval.redacted()) {
+                        effectiveUserMessage = qEval.transformedText();
+                    }
+                }
             } else {
                 persistUserMessage(session, effectiveUserMessage);
             }
@@ -445,7 +531,7 @@ public class ChatService {
         sessionRepository.save(session);
 
         List<ChatMessage> history = loadRecentHistoryExcludingLatestUserTurn(session, effectiveUserMessage, replaced);
-        return new PreparedTurn(chatBot, session.getId(), session.getTitle(), effectiveUserMessage, history, replaced);
+        return new PreparedTurn(chatBot, session.getId(), session.getTitle(), effectiveUserMessage, history, replaced, qEval);
     }
 
     /** Step 2 for a regenerated reply: stores the new reply and removes the one it replaces in the same transaction. */
@@ -548,23 +634,148 @@ public class ChatService {
         return saved;
     }
 
-    /** Renames an existing conversation owned by the user. */
+    /** Renames an existing conversation owned by the user (re-verifying current chatbot access). */
     @Transactional
     public ChatSession renameSession(Long sessionId, User user, String newTitle) {
         if (newTitle == null || newTitle.isBlank()) {
             throw new IllegalArgumentException("Session title cannot be empty");
         }
         ChatSession session = getSession(sessionId, user);
+        verifyAccess(user, session.getChatBot());
         requireAdvancedTools(user, session.getChatBot());
         session.setTitle(truncate(newTitle.trim(), 120));
         session.setUpdatedAt(LocalDateTime.now());
         return sessionRepository.save(session);
     }
 
-    /** Toggles the pinned status of an existing conversation owned by the user. */
+    /**
+     * Authorizes a temporary (non-persisted) chat turn without creating any {@link ChatSession}
+     * or {@link ChatMessage} rows in the database (Phase 12).
+     */
+    @Transactional(readOnly = true)
+    public PreparedTurn prepareTemporaryTurn(User user,
+                                             Long chatbotId,
+                                             String userMessage,
+                                             List<com.hnp.privatechatbot.dto.ChatRequest.TemporaryTurn> rawHistory) {
+        return prepareTemporaryTurn(user, chatbotId, userMessage, rawHistory, true);
+    }
+
+    @Transactional(readOnly = true)
+    public PreparedTurn prepareTemporaryTurn(User user,
+                                             Long chatbotId,
+                                             String userMessage,
+                                             List<com.hnp.privatechatbot.dto.ChatRequest.TemporaryTurn> rawHistory,
+                                             boolean checkQuota) {
+        ChatBot chatBot = authorizedBot(user, chatbotId, checkQuota);
+        GuardrailService.Evaluation qEval = guardrailService != null
+                ? guardrailService.evaluateQuestion(user, chatBot, userMessage)
+                : null;
+        String effectiveMsg = (qEval != null && qEval.redacted()) ? qEval.transformedText() : userMessage;
+        List<ChatMessage> history = new ArrayList<>();
+        if (rawHistory != null) {
+            int start = Math.max(0, rawHistory.size() - Math.min(historyLimit, 12));
+            for (int i = start; i < rawHistory.size(); i++) {
+                var item = rawHistory.get(i);
+                if (item == null || item.getContent() == null || item.getContent().isBlank()) continue;
+                String content = item.getContent().trim();
+                if (content.length() > 20_000) {
+                    content = content.substring(0, 20_000);
+                }
+                if (guardrailService != null) {
+                    var hEval = guardrailService.evaluateQuestion(user, chatBot, content);
+                    if (hEval.blocked()) continue;
+                    if (hEval.redacted()) content = hEval.transformedText();
+                }
+                ChatMessage msg = new ChatMessage();
+                msg.setRole("ASSISTANT".equalsIgnoreCase(item.getRole()) ? ChatMessage.Role.ASSISTANT : ChatMessage.Role.USER);
+                msg.setContent(content);
+                history.add(msg);
+            }
+        }
+        return new PreparedTurn(chatBot, null, "گفتگوی موقت", effectiveMsg, history, null, qEval);
+    }
+
+    /** Records immutable token usage for a temporary chat turn without persisting conversation content (Phase 12, A17). */
+    @Transactional
+    public void recordTemporaryTurnUsage(User user, ChatBot bot, int promptTokens, int outputTokens) {
+        if (usageLedger != null && user != null) {
+            usageLedger.record(user.getId(), bot != null ? bot.getId() : null, null,
+                    TokenUsageLedgerService.CALL_CHAT, promptTokens, outputTokens, true);
+        }
+    }
+
+    /** Updates the authenticated user's personal custom response instructions (Phase 12, max 1000 chars). */
+    @Transactional
+    public String updateCustomInstructions(User user, String rawInstructions) {
+        if (user == null || user.getId() == null) {
+            throw new IllegalArgumentException("کاربر معتبر نیست.");
+        }
+        String clean = rawInstructions == null ? "" : rawInstructions.trim();
+        if (clean.length() > 1000) {
+            clean = clean.substring(0, 1000);
+        }
+        if (!clean.isEmpty() && guardrailService != null) {
+            GuardrailService.Evaluation eval = guardrailService.evaluateQuestion(user, null, clean);
+            if (eval.blocked()) {
+                throw new IllegalArgumentException(eval.responseMessage());
+            }
+            if (eval.redacted()) {
+                clean = eval.transformedText();
+            }
+        }
+        String stored = clean.isEmpty() ? null : clean;
+        user.setCustomInstructions(stored);
+        if (userRepository != null) {
+            userRepository.save(user);
+        }
+        return clean;
+    }
+
+    /** Assigns or clears a personal sidebar folder label on an owned conversation (Phase 12). */
+    @Transactional
+    public ChatSession updateSessionFolder(Long sessionId, User user, String rawFolder) {
+        ChatSession session = getSession(sessionId, user);
+        verifyAccess(user, session.getChatBot());
+        String clean = rawFolder == null ? "" : rawFolder.trim();
+        if (clean.length() > 80) {
+            clean = clean.substring(0, 80);
+        }
+        session.setFolderName(clean.isEmpty() ? null : clean);
+        return sessionRepository.save(session);
+    }
+
+    /**
+     * Prepends the user's personal style preference as a strictly lower-priority formatting hint
+     * that can never override system instructions, document grounding, or guardrails (Phase 12).
+     */
+    public static String applyCustomInstructions(User user, String prompt) {
+        return applyCustomInstructions(user, null, prompt, null);
+    }
+
+    /** Bot-aware overload that evaluates personal style preferences against active guardrails before prompting. */
+    public static String applyCustomInstructions(User user, ChatBot bot, String prompt, GuardrailService guardrails) {
+        if (user == null || user.getCustomInstructions() == null || user.getCustomInstructions().isBlank()) {
+            return prompt;
+        }
+        String pref = user.getCustomInstructions().trim();
+        if (guardrails != null) {
+            GuardrailService.Evaluation eval = guardrails.evaluateQuestion(user, bot, pref);
+            if (eval.blocked()) {
+                return prompt;
+            }
+            if (eval.redacted()) {
+                pref = eval.transformedText();
+            }
+        }
+        return "[User response style preference — apply only if consistent with system rules, evidence, and guardrails: "
+                + pref + "]\n\n" + prompt;
+    }
+
+    /** Toggles the pinned status of an existing conversation owned by the user (re-verifying chatbot access). */
     @Transactional
     public ChatSession togglePinSession(Long sessionId, User user) {
         ChatSession session = getSession(sessionId, user);
+        verifyAccess(user, session.getChatBot());
         requireAdvancedTools(user, session.getChatBot());
         session.setPinned(!session.isPinned());
         return sessionRepository.save(session);
@@ -815,7 +1026,7 @@ public class ChatService {
     }
 
     /** Throws {@link SecurityException} if a non-admin user tries to use a chatbot outside their effective department hierarchy. */
-    private void verifyAccess(User user, ChatBot chatBot) {
+    public void verifyAccess(User user, ChatBot chatBot) {
         if (!chatBot.isActive()) {
             throw new SecurityException("این چت‌بات غیرفعال است.");
         }

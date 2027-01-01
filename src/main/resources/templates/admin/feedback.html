@@ -126,6 +126,11 @@
                     <button th:if="${item.reviewed}" type="submit" name="reviewed" value="false" class="pcb-btn pcb-btn-sm">برگرداندن به صف</button>
                     <a th:href="@{/admin/chats(sessionId=${item.sessionId})}" class="pcb-btn pcb-btn-sm"
                        sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_AUDIT_CHATS')">مشاهدهٔ گفتگو</a>
+                    <a th:href="@{/admin/tests(fromFeedbackId=${item.id})}" class="pcb-btn pcb-btn-sm"
+                       sec:authorize="hasAnyAuthority('ROLE_ADMIN','PERM_ADMIN_MANAGE_TESTS')"
+                       title="افزودن این سؤال و منابع آن به مجموعه سوالات آزمون چت‌بات">
+                        <i class="bi bi-clipboard2-plus"></i> افزودن به آزمون
+                    </a>
                     <span th:if="${item.reviewed}" class="feedback-meta">
                         <bdi th:text="${item.reviewedBy}"></bdi> · <span th:text="${@shamsi.format(item.reviewedAt)}"></span>
                     </span>

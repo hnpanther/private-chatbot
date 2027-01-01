@@ -312,7 +312,7 @@ public class ChatbotAccessService {
                     .stream().map(Department::getId).filter(Objects::nonNull).collect(Collectors.toSet());
             boolean inOwningDept = bot.getDepartment() != null && effectiveDeptIds.contains(bot.getDepartment().getId());
             boolean owningDeptHasExplicitRow = inOwningDept
-                    && access.departmentsByChatbot().getOrDefault(bot.getId(), List.of()).contains(bot.getDepartment().getId());
+                    && access.hasDepartmentRow(bot.getId(), bot.getDepartment().getId());
             if (!inOwningDept || owningDeptHasExplicitRow) {
                 deptAllowed = access.allowedDocumentsForDepartments(bot.getId(), effectiveDeptIds);
             }

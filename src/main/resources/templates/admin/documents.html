@@ -66,6 +66,21 @@
             </div>
         </div>
 
+        <!-- Embedding model / dimension mismatch warning (records current fingerprint after Re-index All) -->
+        <div th:if="${embeddingStatus != null and embeddingStatus.mismatch}" class="pcb-alert pcb-alert-warning" style="margin-bottom:0.85rem;">
+            <div class="pcb-alert-content">
+                <i class="bi bi-exclamation-triangle-fill"></i>
+                <div>
+                    <strong>تغییر مدل یا ابعاد امبدینگ شناسایی شد!</strong>
+                    <span>
+                        مدل ثبت‌شده قبلی: <code class="mono" dir="ltr" th:text="${embeddingStatus.recordedFingerprint}"></code>
+                        — مدل فعال فعلی: <code class="mono" dir="ltr" th:text="${embeddingStatus.activeFingerprint}"></code>.
+                        برای حفظ دقت جستجوی معنایی (RAG)، پس از اطمینان از هم‌خوانی ابعاد ستون برداری، دکمهٔ <strong>«بازسازی همه اسناد (Re-index All)»</strong> را اجرا کنید.
+                    </span>
+                </div>
+            </div>
+        </div>
+
         <!-- Status Summary Tiles -->
         <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));">
             <div class="stat-tile">

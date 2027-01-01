@@ -1,5 +1,6 @@
 package com.hnp.privatechatbot.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -39,4 +40,23 @@ public class ChatRequest {
      * Blank keeps the automatic mode.
      */
     private String retrievalMode;
+
+    /**
+     * When true (Phase 12 Temporary Chat), runs full authorized RAG/LLM/Guardrails without
+     * persisting any session or message rows in PostgreSQL.
+     */
+    private Boolean temporary;
+
+    /** In-memory prior turns sent only during temporary chats (never stored in the database). */
+    @Valid
+    @Size(max = 20)
+    private List<TemporaryTurn> temporaryHistory;
+
+    /** Single prior message supplied by the browser during a temporary chat session. */
+    @Data
+    public static class TemporaryTurn {
+        private String role;
+        @Size(max = 20_000)
+        private String content;
+    }
 }

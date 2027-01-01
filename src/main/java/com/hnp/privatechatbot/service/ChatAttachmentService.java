@@ -920,6 +920,9 @@ public class ChatAttachmentService {
         if (!ACTIVE.contains(row.getState())) {
             throw new IllegalArgumentException("این فایل دیگر در دسترس نیست");
         }
+        if (row.getChatBot() != null) {
+            chatService.verifyAccess(user, row.getChatBot());
+        }
         return row;
     }
 

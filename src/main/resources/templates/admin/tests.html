@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<!--
+  Admin Per-Chatbot Answer-Quality Test Questions & Run Comparison View (Phase 16).
+  100% offline Persian RTL UI, strict CSP compliant.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>آزمون کیفیت پاسخ چت‌بات‌ها | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('tests')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-clipboard2-check" style="color:var(--brand);"></i>
+                    <span>سوالات آزمون و سنجش کیفیت پاسخ</span>
+                </h1>
+                <p class="page-subtitle">نگهداری سوالات واقعی به ازای هر چت‌بات، اجرای خودکار در پس‌زمینه (بدون ثبت در تاریخچه یا کسر سهمیه توکن) و مقایسهٔ نتایج دو اجرا</p>
+            </div>
+            <div th:if="${selectedBotId != null}" style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+                <button type="button" class="pcb-btn pcb-btn-primary" data-click="openNewTestQuestionModal">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>سؤال آزمون جدید</span>
+                </button>
+                <a class="pcb-btn" th:href="@{/admin/tests/questions/export(botId=${selectedBotId})}">
+                    <i class="bi bi-download"></i>
+                    <span>خروجی JSON</span>
+                </a>
+                <button type="button" class="pcb-btn" data-click="openImportQuestionsModal">
+                    <i class="bi bi-upload"></i>
+                    <span>ورود JSON</span>
+                </button>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <!-- Chatbot Selector & Run Launcher -->
+        <div class="pcb-card" style="margin-bottom:1rem;">
+            <div class="pcb-card-header" style="gap:0.75rem;flex-wrap:wrap;">
+                <form method="get" th:action="@{/admin/tests}" style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+                    <label for="botSelect" style="font-size:0.84rem;font-weight:700;">چت‌بات:</label>
+                    <select id="botSelect" name="botId" class="pcb-select" style="min-width:220px;">
+                        <option th:each="b : ${chatbots}" th:value="${b.id}" th:text="${b.name}"
+                                th:selected="${selectedBotId != null and selectedBotId == b.id}"></option>
+                    </select>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">نمایش</button>
+                </form>
+
+                <div th:if="${selectedBotId != null and !#lists.isEmpty(questions)}" style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+                    <form th:action="@{/admin/tests/runs/start}" method="post" style="margin:0;">
+                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                        <input type="hidden" name="botId" th:value="${selectedBotId}">
+                        <input type="hidden" name="mode" value="SOURCES_ONLY">
+                        <button type="submit" class="pcb-btn pcb-btn-sm" title="فقط بررسی بازیابی منابع بدون فراخوانی مدل چت">
+                            <i class="bi bi-search"></i> اجرای آزمون (فقط منابع)
+                        </button>
+                    </form>
+                    <form th:action="@{/admin/tests/runs/start}" method="post" style="margin:0;">
+                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                        <input type="hidden" name="botId" th:value="${selectedBotId}">
+                        <input type="hidden" name="mode" value="SOURCES_AND_ANSWERS">
+                        <button type="submit" class="pcb-btn pcb-btn-primary pcb-btn-sm" title="اجرای کامل RAG و بررسی حقایق کلیدی در پاسخ مدل">
+                            <i class="bi bi-play-fill"></i> اجرای آزمون (منابع و پاسخ)
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Test Questions Table -->
+        <div class="pcb-card" style="margin-bottom:1.1rem;">
+            <div class="pcb-card-header">
+                <span style="font-weight:700;">سوالات آزمون چت‌بات (<span th:text="${#lists.size(questions)}">0</span>)</span>
+                <span style="font-size:0.78rem;color:var(--text-muted);">اعداد با تطبیق عدد کامل سنجیده می‌شوند (مثلاً ۲۶ با ۱۲۶ منطبق نمی‌شود).</span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>سؤال</th>
+                            <th>منابع مورد انتظار</th>
+                            <th>حقایق کلیدی / حالت</th>
+                            <th>وضعیت</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="q : ${questions}">
+                            <td style="max-width:340px;">
+                                <div style="font-weight:600;" th:text="${q.question}"></div>
+                                <div style="font-size:0.74rem;color:var(--text-muted);margin-top:0.2rem;">
+                                    <span th:if="${q.category != null and !q.category.isBlank()}" class="pcb-badge pcb-badge-neutral" th:text="${q.category}"></span>
+                                    <span th:if="${q.needsReview}" class="pcb-badge pcb-badge-warning">نیازمند بازبینی</span>
+                                    <span th:if="${q.note != null and !q.note.isBlank()}" th:text="' · ' + ${q.note}"></span>
+                                </div>
+                            </td>
+                            <td style="font-size:0.8rem;white-space:pre-line;" th:text="${expectedSourcesMap[q.id] != null and !expectedSourcesMap[q.id].isBlank() ? expectedSourcesMap[q.id] : '-'}"></td>
+                            <td style="font-size:0.8rem;">
+                                <span th:if="${q.expectNoAnswer}" class="pcb-badge pcb-badge-info">انتظار «پاسخی یافت نشد»</span>
+                                <div th:unless="${q.expectNoAnswer}" style="white-space:pre-line;"
+                                     th:text="${requiredFactsMap[q.id] != null and !requiredFactsMap[q.id].isBlank() ? requiredFactsMap[q.id] : 'بررسی دستی / فقط منبع'}"></div>
+                            </td>
+                            <td>
+                                <span th:if="${q.enabled}" class="pcb-badge pcb-badge-success">فعال</span>
+                                <span th:unless="${q.enabled}" class="pcb-badge pcb-badge-neutral">غیرفعال</span>
+                            </td>
+                            <td>
+                                <div style="display:flex;gap:0.3rem;align-items:center;">
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm" title="ویرایش"
+                                            th:data-id="${q.id}"
+                                            th:data-question="${q.question}"
+                                            th:data-sources="${expectedSourcesMap[q.id]}"
+                                            th:data-facts="${requiredFactsMap[q.id]}"
+                                            th:data-noanswer="${q.expectNoAnswer}"
+                                            th:data-category="${q.category ?: ''}"
+                                            th:data-note="${q.note ?: ''}"
+                                            th:data-enabled="${q.enabled}"
+                                            data-click="editTestQuestion">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+                                    <form th:action="@{/admin/tests/questions/{id}/toggle(id=${q.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <input type="hidden" name="botId" th:value="${selectedBotId}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm" th:title="${q.enabled} ? 'غیرفعال کردن' : 'فعال کردن'">
+                                            <i th:class="${q.enabled} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
+                                        </button>
+                                    </form>
+                                    <form th:action="@{/admin/tests/questions/{id}/delete(id=${q.id})}" method="post" style="margin:0;"
+                                          data-confirm-submit="آیا از حذف این سؤال آزمون اطمینان دارید؟">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <input type="hidden" name="botId" th:value="${selectedBotId}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف">
+                                            <i class="bi bi-trash3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(questions)}">
+                            <td colspan="5" style="text-align:center;padding:2.2rem;color:var(--text-muted);">
+                                هنوز سؤالی برای این چت‌بات ثبت نشده است. می‌توانید سؤال جدید بسازید یا از صفحهٔ بازخورد کاربران اضافه کنید.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Run History & Side-by-Side Comparison -->
+        <div class="pcb-card" style="margin-bottom:1.1rem;">
+            <div class="pcb-card-header" style="gap:0.75rem;flex-wrap:wrap;">
+                <span style="font-weight:700;">تاریخچه اجراهای آزمون (<span th:text="${#lists.size(runs)}">0</span>)</span>
+                <form th:if="${#lists.size(runs) >= 2}" method="get" th:action="@{/admin/tests}"
+                      style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+                    <input type="hidden" name="botId" th:value="${selectedBotId}">
+                    <span style="font-size:0.78rem;color:var(--text-muted);">مقایسه:</span>
+                    <select name="baseRunId" class="pcb-select" style="width:auto;font-size:0.8rem;">
+                        <option th:each="r : ${runs}" th:value="${r.id}" th:selected="${r.id == baseRunId}" th:text="'اجرا #' + ${r.id} + ' (' + ${r.mode.name()} + ')'"></option>
+                    </select>
+                    <span style="font-size:0.78rem;">با</span>
+                    <select name="targetRunId" class="pcb-select" style="width:auto;font-size:0.8rem;">
+                        <option th:each="r : ${runs}" th:value="${r.id}" th:selected="${r.id == targetRunId}" th:text="'اجرا #' + ${r.id} + ' (' + ${r.mode.name()} + ')'"></option>
+                    </select>
+                    <button type="submit" class="pcb-btn pcb-btn-sm">مقایسه کنار هم</button>
+                </form>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>شناسه</th>
+                            <th>زمان</th>
+                            <th>حالت</th>
+                            <th>وضعیت / پیشرفت</th>
+                            <th>یافتن منبع</th>
+                            <th>پاسخ درست</th>
+                            <th>توکن</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="r : ${runs}">
+                            <td class="mono" th:text="'#' + ${r.id}"></td>
+                            <td class="mono" style="font-size:0.78rem;" th:text="${@shamsi.format(r.startedAt)}"></td>
+                            <td style="font-size:0.8rem;" th:text="${r.mode.labelFa}"></td>
+                            <td>
+                                <span class="pcb-badge"
+                                      th:classappend="${r.status.name() == 'COMPLETED' ? 'pcb-badge-success' : (r.status.name() == 'RUNNING' or r.status.name() == 'QUEUED' ? 'pcb-badge-info' : 'pcb-badge-warning')}"
+                                      th:text="${r.status.labelFa}"></span>
+                                <span class="mono" style="font-size:0.76rem;" th:text="${r.completedQuestions + '/' + r.totalQuestions}"></span>
+                            </td>
+                            <td class="mono" th:text="${r.sourcesFoundCount + ' / ' + r.totalQuestions}"></td>
+                            <td class="mono" th:text="${r.mode.name() == 'SOURCES_AND_ANSWERS' ? (r.answersCorrectCount + ' / ' + r.totalQuestions) : '-'}"></td>
+                            <td class="mono" th:text="${r.estimatedTokens}"></td>
+                            <td>
+                                <div style="display:flex;gap:0.35rem;">
+                                    <a class="pcb-btn pcb-btn-sm" th:href="@{/admin/tests(botId=${selectedBotId}, runId=${r.id})}">جزئیات</a>
+                                    <form th:if="${r.status.name() == 'RUNNING' or r.status.name() == 'QUEUED'}"
+                                          th:action="@{/admin/tests/runs/{runId}/cancel(runId=${r.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <input type="hidden" name="botId" th:value="${selectedBotId}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-sm">لغو</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(runs)}">
+                            <td colspan="8" style="text-align:center;padding:1.8rem;color:var(--text-muted);">هنوز اجرایی ثبت نشده است.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Side-by-Side Comparison Results -->
+        <div th:if="${comparison != null}" class="pcb-card" style="margin-bottom:1.1rem;">
+            <div class="pcb-card-header">
+                <span style="font-weight:700;">
+                    مقایسهٔ اجرا #<span th:text="${comparison.baseRun.id}"></span> با اجرا #<span th:text="${comparison.targetRun.id}"></span>
+                </span>
+                <div style="display:flex;gap:0.4rem;">
+                    <span class="pcb-badge pcb-badge-success" th:text="'بهترشده: ' + ${comparison.improvedCount}"></span>
+                    <span class="pcb-badge pcb-badge-danger" th:text="'ضعیف‌ترشده: ' + ${comparison.regressedCount}"></span>
+                    <span class="pcb-badge pcb-badge-neutral" th:text="'بدون تغییر: ' + ${comparison.unchangedCount}"></span>
+                </div>
+            </div>
+            <div th:if="${comparison.differentQuestionSets}" class="pcb-alert pcb-alert-warning" style="margin:0.75rem;">
+                <div class="pcb-alert-content"><i class="bi bi-info-circle"></i><span>مجموعه سوالات این دو اجرا یکسان نیست؛ فقط سوالات مشترک مقایسه شده‌اند.</span></div>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>سؤال</th>
+                            <th>نتیجه مبنا</th>
+                            <th>نتیجه جدید</th>
+                            <th>تغییر</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="row : ${comparison.rows}">
+                            <td th:text="${row.question}"></td>
+                            <td><span class="pcb-badge pcb-badge-neutral" th:text="${row.baseStatus.labelFa}"></span></td>
+                            <td><span class="pcb-badge pcb-badge-neutral" th:text="${row.targetStatus.labelFa}"></span></td>
+                            <td>
+                                <span class="pcb-badge"
+                                      th:classappend="${row.change == 'IMPROVED' ? 'pcb-badge-success' : (row.change == 'REGRESSED' ? 'pcb-badge-danger' : 'pcb-badge-neutral')}"
+                                      th:text="${row.change == 'IMPROVED' ? 'بهتر شد' : (row.change == 'REGRESSED' ? 'بدتر شد' : 'یکسان')}"></span>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Detailed Results for Selected Run -->
+        <div th:if="${selectedRun != null}" class="pcb-card">
+            <div class="pcb-card-header">
+                <span style="font-weight:700;">جزئیات نتایج اجرا #<span th:text="${selectedRun.id}"></span> (<span th:text="${selectedRun.status.labelFa}"></span>)</span>
+                <span style="font-size:0.76rem;color:var(--text-muted);" th:text="'شروع‌کننده: ' + ${selectedRun.startedBy}"></span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>سؤال</th>
+                            <th>منابع بازیابی‌شده</th>
+                            <th>پاسخ مدل</th>
+                            <th>نتیجه</th>
+                            <th>بازبینی دستی</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="res : ${runResults}">
+                            <td style="max-width:260px;font-weight:600;" th:text="${res.questionSnapshot}"></td>
+                            <td style="font-size:0.78rem;max-width:200px;" th:text="${res.actualSourcesJson ?: '[]'}"></td>
+                            <td style="font-size:0.8rem;max-width:320px;white-space:pre-wrap;" th:text="${res.actualAnswer ?: '-'}"></td>
+                            <td>
+                                <span class="pcb-badge"
+                                      th:classappend="${res.effectiveStatus.name() == 'PASS' ? 'pcb-badge-success' : (res.effectiveStatus.name() == 'FAIL' ? 'pcb-badge-danger' : 'pcb-badge-warning')}"
+                                      th:text="${res.effectiveStatus.labelFa}"></span>
+                                <div th:if="${res.firstSourceRank != null}" style="font-size:0.72rem;color:var(--text-muted);"
+                                     th:text="'رتبه منبع: ' + ${res.firstSourceRank}"></div>
+                            </td>
+                            <td>
+                                <form th:action="@{/admin/tests/results/{id}/override(id=${res.id})}" method="post" style="display:flex;gap:0.3rem;align-items:center;flex-wrap:wrap;">
+                                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                    <input type="hidden" name="botId" th:value="${selectedBotId}">
+                                    <input type="hidden" name="runId" th:value="${selectedRun.id}">
+                                    <select name="overrideStatus" class="pcb-select" style="width:auto;font-size:0.76rem;padding:0.2rem 0.4rem;">
+                                        <option value="" th:selected="${res.manualOverride == null}">خودکار</option>
+                                        <option value="PASS" th:selected="${res.manualOverride == 'PASS'}">تأیید (موفق)</option>
+                                        <option value="FAIL" th:selected="${res.manualOverride == 'FAIL'}">رد (ناموفق)</option>
+                                    </select>
+                                    <input type="text" name="note" class="pcb-input" th:value="${res.manualNote}"
+                                           placeholder="یادداشت بازبینی..." maxlength="400"
+                                           style="width:140px;font-size:0.75rem;padding:0.2rem 0.45rem;">
+                                    <button type="submit" class="pcb-btn pcb-btn-sm">ثبت</button>
+                                </form>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Create / Edit Test Question Dialog -->
+<div class="pcb-dialog-backdrop" id="testQuestionModal"
+     th:data-prefill-question="${prefillQuestion ?: ''}"
+     th:data-prefill-sources="${prefillSources ?: ''}">
+    <div class="pcb-dialog lg">
+        <form th:action="@{/admin/tests/questions/save}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" id="tqId">
+            <input type="hidden" name="chatbotId" th:value="${selectedBotId}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="tqModalTitle">سؤال آزمون جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-alert pcb-alert-info" style="margin-bottom:0.75rem;font-size:0.78rem;">
+                    <div class="pcb-alert-content">
+                        <i class="bi bi-shield-check"></i>
+                        <span>پیش از ذخیره، نام افراد، شماره تلفن یا اطلاعات شخصی را از متن سؤال حذف کنید. سوالات آزمون جدا از تاریخچه گفتگو ذخیره می‌شوند.</span>
+                    </div>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="tqQuestion">متن سؤال *</label>
+                    <textarea class="pcb-textarea" name="question" id="tqQuestion" rows="2" required
+                              placeholder="مثلاً: سقف مرخصی استحقاقی سالانه کارمندان چند روز است؟"></textarea>
+                </div>
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="tqSources">نام منابع درست (هر خط یک نام فایل/گزارش)</label>
+                        <textarea class="pcb-textarea" name="expectedSources" id="tqSources" rows="3"
+                                  placeholder="آیین‌نامه مرخصی.pdf"></textarea>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="tqFacts">حقایق و اعداد کلیدی مورد انتظار (هر خط یک مورد)</label>
+                        <textarea class="pcb-textarea" name="requiredFacts" id="tqFacts" rows="3"
+                                  placeholder="26 روز"></textarea>
+                    </div>
+                </div>
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="tqCategory">دسته (اختیاری)</label>
+                        <input type="text" class="pcb-input" name="category" id="tqCategory" maxlength="60"
+                               placeholder="مثلاً: عدد/قانون، مقایسه، بدون پاسخ">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="tqNote">یادداشت (اختیاری)</label>
+                        <input type="text" class="pcb-input" name="note" id="tqNote" maxlength="500">
+                    </div>
+                </div>
+                <label class="pcb-switch-row" for="tqNoAnswer">
+                    <input type="checkbox" name="expectNoAnswer" value="true" id="tqNoAnswer">
+                    <input type="hidden" name="_expectNoAnswer" value="on">
+                    <span>این سؤال نباید پاسخی در اسناد داشته باشد (سنجش عدم توهم مدل)</span>
+                </label>
+                <label class="pcb-switch-row" for="tqEnabled">
+                    <input type="checkbox" name="enabled" value="true" id="tqEnabled" checked>
+                    <input type="hidden" name="_enabled" value="on">
+                    <span>در اجراهای آزمون لحاظ شود</span>
+                </label>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره سؤال</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- JSON Import Dialog -->
+<div class="pcb-dialog-backdrop" id="importQuestionsModal">
+    <div class="pcb-dialog" style="max-width:460px;">
+        <form th:action="@{/admin/tests/questions/import}" method="post" enctype="multipart/form-data">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="botId" th:value="${selectedBotId}">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title">ورود سوالات آزمون از فایل JSON</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="pcb-field" style="margin-bottom:0;">
+                    <label class="pcb-label" for="tqImportFile">فایل JSON (سازگار با خروجی و golden-questions.json)</label>
+                    <input type="file" id="tqImportFile" name="file" accept=".json,application/json" class="pcb-input" required>
+                </div>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ورود سوالات</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/pages/tests.js}"></script>
+</body>
+</html>

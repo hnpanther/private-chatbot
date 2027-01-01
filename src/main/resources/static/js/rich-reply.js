@@ -62,15 +62,139 @@
             legend: {type: 'scroll', bottom: 0, textStyle: {color: ink}},
             aria: {enabled: false}
         };
+
+        if (kind === 'gauge') {
+            const val = Number(data.value) || 0;
+            const target = data.target != null ? Number(data.target) : null;
+            const min = data.min != null ? Number(data.min) : 0;
+            const max = data.max != null ? Number(data.max) : Math.max(100, target || 0, val);
+            const unit = data.unit ? ' ' + data.unit : '';
+            const mutedInk = isDark ? '#9fb3ac' : '#5b6c66';
+            options.legend = {show: false};
+            options.series = [{
+                type: 'gauge',
+                center: ['50%', '46%'],
+                radius: '80%',
+                startAngle: 205,
+                endAngle: -25,
+                min, max,
+                progress: {show: true, width: 15},
+                axisLine: {lineStyle: {width: 15, color: [[1, gridColor]]}},
+                axisTick: {show: false},
+                splitLine: {length: 7, lineStyle: {color: ink}},
+                axisLabel: {distance: 18, color: ink, fontSize: 11, formatter: v => number.format(v)},
+                pointer: {width: 5, length: '55%'},
+                title: {offsetCenter: [0, target != null ? '88%' : '76%'], color: ink, fontSize: 12},
+                detail: {
+                    valueAnimation: false,
+                    offsetCenter: [0, target != null ? '58%' : '54%'],
+                    formatter: v => {
+                        const mainText = '\u200F' + number.format(v) + unit;
+                        if (target == null) return '{val|' + mainText + '}';
+                        const targetText = '\u200Fهدف: ' + number.format(target) + unit;
+                        return '{val|' + mainText + '}\n{tgt|' + targetText + '}';
+                    },
+                    rich: {
+                        val: {
+                            color: ink,
+                            fontSize: 18,
+                            fontWeight: 700,
+                            lineHeight: 24,
+                            fontFamily: 'Vazirmatn, Tahoma'
+                        },
+                        tgt: {
+                            color: mutedInk,
+                            fontSize: 12,
+                            fontWeight: 500,
+                            lineHeight: 20,
+                            fontFamily: 'Vazirmatn, Tahoma'
+                        }
+                    }
+                },
+                data: [{value: val, name: data.label || data.title || ''}]
+            }];
+            return options;
+        }
+
         const items = data.series;
         if (kind === 'pie') {
             options.series = [{type: 'pie', radius: ['32%', '62%'], center: ['50%', '45%'],
                 label: {color: ink, formatter: '{d}%'}, data: data.categories.map((name, i) =>
                     ({name, value: items[0].data[i]}))}];
+        } else if (kind === 'funnel') {
+            options.series = [{
+                type: 'funnel',
+                left: '12%', right: '12%', top: 20, bottom: 44,
+                sort: 'none',
+                gap: 3,
+                label: {show: true, position: 'inside', color: '#ffffff',
+                    formatter: p => p.name + ': ' + number.format(p.value)},
+                data: data.categories.map((name, i) => ({name, value: items[0].data[i]}))
+            }];
         } else if (kind === 'radar') {
             options.radar = {indicator: data.categories.map(name => ({name})), radius: '60%',
                 axisName: {color: ink}, splitArea: {show: false}};
             options.series = [{type: 'radar', data: items.map(s => ({name: s.name, value: s.data}))}];
+        } else if (kind === 'waterfall') {
+            // Application-computed total bar appended at the end (Phase 9.4 P4).
+            const deltas = items[0].data;
+            const cats = [...data.categories, 'مجموع کل'];
+            const base = [];
+            const positive = [];
+            const negative = [];
+            const totalBar = [];
+            let running = 0;
+            deltas.forEach((raw) => {
+                const d = Number(raw) || 0;
+                if (d >= 0) {
+                    base.push(running);
+                    positive.push(d);
+                    negative.push('-');
+                } else {
+                    base.push(running + d);
+                    positive.push('-');
+                    negative.push(Math.abs(d));
+                }
+                totalBar.push('-');
+                running += d;
+            });
+            const finalTotal = data.computedTotal != null ? Number(data.computedTotal) : running;
+            base.push(0);
+            positive.push('-');
+            negative.push('-');
+            totalBar.push(finalTotal);
+            options.grid = {left: 12, right: 12, top: 24, bottom: 50, containLabel: true};
+            options.tooltip = {trigger: 'axis', axisPointer: {type: 'shadow'}, renderMode: 'richText', confine: true};
+            options.xAxis = {type: 'category', data: cats, inverse: true,
+                axisLabel: {color: ink, hideOverlap: true, width: 110, overflow: 'truncate'}};
+            options.yAxis = {type: 'value', position: 'right', axisLabel: {color: ink, formatter: v => number.format(v)},
+                splitLine: {lineStyle: {color: gridColor}}};
+            options.series = [
+                {name: 'پایه', type: 'bar', stack: 'wf', silent: true,
+                    itemStyle: {borderColor: 'transparent', color: 'transparent'},
+                    emphasis: {itemStyle: {borderColor: 'transparent', color: 'transparent'}},
+                    tooltip: {show: false}, data: base},
+                {name: 'افزایش', type: 'bar', stack: 'wf', barMaxWidth: 46,
+                    itemStyle: {color: '#14a88a'}, data: positive},
+                {name: 'کاهش', type: 'bar', stack: 'wf', barMaxWidth: 46,
+                    itemStyle: {color: '#e76970'}, data: negative},
+                {name: 'مجموع کل', type: 'bar', stack: 'wf', barMaxWidth: 46,
+                    itemStyle: {color: '#528bea'}, data: totalBar}
+            ];
+        } else if (kind === 'horizontal_bar') {
+            options.grid = {left: 16, right: 16, top: 20, bottom: 48, containLabel: true};
+            options.xAxis = {type: 'value', inverse: true, axisLabel: {color: ink, formatter: v => number.format(v)},
+                splitLine: {lineStyle: {color: gridColor}}};
+            options.yAxis = {type: 'category', position: 'right', inverse: true, data: data.categories,
+                axisLabel: {color: ink, width: 130, overflow: 'truncate'}};
+            options.series = items.map(s => ({name: s.name, data: s.data, type: 'bar', barMaxWidth: 32}));
+        } else if (kind === 'stacked_bar') {
+            options.grid = {left: 12, right: 12, top: 24, bottom: 50, containLabel: true};
+            options.xAxis = {type: 'category', data: data.categories, inverse: true,
+                axisLabel: {color: ink, hideOverlap: true, width: 110, overflow: 'truncate'}};
+            options.yAxis = {type: 'value', position: 'right', axisLabel: {color: ink, formatter: v => number.format(v)},
+                splitLine: {lineStyle: {color: gridColor}}};
+            options.series = items.map(s => ({name: s.name, data: s.data, type: 'bar', stack: 'total', barMaxWidth: 48}));
         } else {
             options.grid = {left: 12, right: 12, top: 24, bottom: 50, containLabel: true};
             options.xAxis = {type: 'category', data: data.categories, inverse: true,
@@ -90,13 +214,41 @@
         if (!host.isConnected) return;
         const select = element('select', 'rich-select');
         select.setAttribute('aria-label', 'نوع نمودار');
-        const types = {bar:'ستونی', line:'خطی', pie:'دایره‌ای', radar:'راداری', mixed:'ترکیبی'};
-        if (data.series.length !== 1 || data.series[0].data.some(n => n < 0)) delete types.pie;
-        if (data.categories.length < 3 || data.categories.length > 24) delete types.radar;
-        if (data.chartType !== 'mixed') delete types.mixed;
+
+        // Offer only chart types compatible with this payload's shape (Phase 9.4 P4).
+        let types;
+        if (data.chartType === 'gauge') {
+            types = {gauge: 'شاخص (عقربه‌ای)'};
+        } else {
+            types = {
+                bar: 'ستونی',
+                horizontal_bar: 'ستونی افقی',
+                stacked_bar: 'ستونی انباشته',
+                line: 'خطی',
+                pie: 'دایره‌ای',
+                funnel: 'قیفی',
+                waterfall: 'آبشاری',
+                radar: 'راداری',
+                mixed: 'ترکیبی'
+            };
+            const singleSeries = Array.isArray(data.series) && data.series.length === 1;
+            const hasNegative = singleSeries && data.series[0].data.some(n => n < 0);
+            if (!singleSeries || hasNegative) {
+                delete types.pie;
+                delete types.funnel;
+            }
+            if (!singleSeries) delete types.waterfall;
+            if (singleSeries) delete types.stacked_bar;
+            if (!Array.isArray(data.categories) || data.categories.length < 3 || data.categories.length > 24) {
+                delete types.radar;
+            }
+            if (data.chartType !== 'mixed') delete types.mixed;
+        }
         for (const [value, text] of Object.entries(types)) select.add(new Option(text, value));
-        select.value = data.chartType;
-        bar.prepend(select);
+        select.value = types[data.chartType] ? data.chartType : Object.keys(types)[0];
+        if (Object.keys(types).length > 1) {
+            bar.prepend(select);
+        }
         const instance = window.echarts.init(host);
         const draw = () => instance.setOption(chartOptions(data, select.value, false), true);
         select.onchange = draw;

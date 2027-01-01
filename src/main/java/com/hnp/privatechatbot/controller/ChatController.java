@@ -123,6 +123,13 @@ public class ChatController {
         model.addAttribute("chatBots", chatBots);
         model.addAttribute("selectedBot", selectedBot);
         model.addAttribute("sessions", sessions);
+        List<String> sessionFolders = sessions.stream()
+                .map(ChatSession::getFolderName)
+                .filter(f -> f != null && !f.isBlank())
+                .distinct()
+                .sorted()
+                .toList();
+        model.addAttribute("sessionFolders", sessionFolders);
         model.addAttribute("sessionsWithFiles", attachments.sessionIdsWithFiles(user, selectedBot));
         model.addAttribute("activeSession", activeSession);
         model.addAttribute("currentUser", user);

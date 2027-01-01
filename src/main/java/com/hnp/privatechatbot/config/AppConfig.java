@@ -109,13 +109,49 @@ public class AppConfig {
                 .read(generation).write(generation).request(generation).build();
     }
 
-    /** Apply the same timeouts and Authorization scheme to Spring AI's auto-configured global chat client. */
+    /** Shared virtual-thread executor for OkHttp async streaming callbacks without non-daemon thread leaks. */
+    private static final java.util.concurrent.ExecutorService SHARED_OPENAI_DISPATCHER =
+            java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+
+    /** Returns the shared virtual-thread executor for OpenAI-compatible HTTP dispatchers. */
+    public static java.util.concurrent.ExecutorService sharedOpenAiDispatcher() {
+        return SHARED_OPENAI_DISPATCHER;
+    }
+
+    /** Raises OkHttp concurrency ceilings on a built {@link SpringAiOpenAiHttpClient} for 100+ parallel users. */
+    public static void tuneOpenAiDispatcher(SpringAiOpenAiHttpClient client) {
+        if (client != null && client.getOkHttpClient() != null) {
+            okhttp3.Dispatcher dispatcher = client.getOkHttpClient().dispatcher();
+            dispatcher.setMaxRequests(256);
+            dispatcher.setMaxRequestsPerHost(256);
+        }
+    }
+
+    /** Apply timeouts, high-concurrency pool limits, proxy bypass, and Authorization scheme to global chat client. */
     @Bean
     public OpenAiHttpClientBuilderCustomizer openAiHttpClient() {
         String header = LlmEndpoint.authorization(globalApiKey).header();
         return builder -> builder.timeout(openAiTimeout(llmConnectTimeoutSeconds, llmReadTimeoutSeconds))
+                .maxIdleConnections(128)
+                .keepAliveDuration(Duration.ofMinutes(5))
+                .proxy(java.net.Proxy.NO_PROXY)
+                .dispatcherExecutorService(SHARED_OPENAI_DISPATCHER)
                 // The SDK always adds "Bearer", also in front of a key that already has a scheme.
                 .interceptor(chain -> chain.proceed(chain.request().newBuilder().header("Authorization", header).build()));
+    }
+
+    /** Raises the auto-configured global OkHttp Dispatcher ceiling above OkHttp's default 64 concurrent calls. */
+    @Bean
+    public static org.springframework.beans.factory.config.BeanPostProcessor openAiDispatcherTuner() {
+        return new org.springframework.beans.factory.config.BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean instanceof SpringAiOpenAiHttpClient httpClient) {
+                    tuneOpenAiDispatcher(httpClient);
+                }
+                return bean;
+            }
+        };
     }
 
     @PostConstruct
@@ -213,6 +249,10 @@ public class AppConfig {
 
         SpringAiOpenAiHttpClient httpClient = SpringAiOpenAiHttpClient.builder()
                 .timeout(openAiTimeout(llmConnectTimeoutSeconds, llmReadTimeoutSeconds))
+                .maxIdleConnections(128)
+                .keepAliveDuration(Duration.ofMinutes(5))
+                .proxy(java.net.Proxy.NO_PROXY)
+                .dispatcherExecutorService(SHARED_OPENAI_DISPATCHER)
                 .interceptor(chain -> {
                     okhttp3.Request req = chain.request().newBuilder()
                             .header("Authorization", auth.header())
@@ -220,6 +260,7 @@ public class AppConfig {
                     return chain.proceed(req);
                 })
                 .build();
+        tuneOpenAiDispatcher(httpClient);
 
         ClientOptions clientOptions = ClientOptions.builder()
                 .httpClient(httpClient)

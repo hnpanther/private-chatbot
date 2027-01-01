@@ -47,7 +47,8 @@ public class RecordUsage {
                 new Check("کاربر عضو", "SELECT count(*) FROM chatbot_members WHERE chatbot_id = ?", id),
                 new Check("محدودیت گروهی اسناد", "SELECT count(*) FROM chatbot_role_limits WHERE chatbot_id = ?", id),
                 new Check("درخواست دسترسی", "SELECT count(*) FROM access_requests WHERE chatbot_id = ?", id),
-                new Check("تیکت پشتیبانی", "SELECT count(*) FROM support_tickets WHERE chatbot_id = ?", id)));
+                new Check("تیکت پشتیبانی", "SELECT count(*) FROM support_tickets WHERE chatbot_id = ?", id),
+                new Check("سؤال آزمون کیفیت", "SELECT count(*) FROM test_questions WHERE chatbot_id = ?", id)));
     }
 
     public void requireUnusedDepartment(Long id, String name) {

@@ -121,6 +121,14 @@ public class ChatbotAccessRepository {
         return grouped("SELECT chatbot_id, department_id FROM chatbot_departments ORDER BY 1, 2");
     }
 
+    /** Lightweight existence check avoiding a full-table scan of {@code chatbot_departments} during RAG retrieval. */
+    public boolean hasDepartmentRow(long chatbotId, long departmentId) {
+        Long count = db.queryForObject(
+                "SELECT count(*) FROM chatbot_departments WHERE chatbot_id = ? AND department_id = ?",
+                Long.class, chatbotId, departmentId);
+        return count != null && count > 0;
+    }
+
     /** Usernames for the chatbot form. */
     public Map<Long, List<String>> managersByChatbot() {
         Map<Long, List<String>> result = new LinkedHashMap<>();
@@ -201,29 +209,41 @@ public class ChatbotAccessRepository {
         db.update("DELETE FROM chatbot_departments WHERE chatbot_id = ? AND department_id = ?", chatbotId, departmentId);
     }
 
+    /** Batched category lookup for department access rows (avoids N+1 queries on /admin/access?view=departments). */
     public Map<String, List<Long>> categoriesByDepartmentAccess(Collection<DepartmentAccess> rows) {
         Map<String, List<Long>> result = new LinkedHashMap<>();
-        for (DepartmentAccess row : rows) {
-            List<Long> cats = db.queryForList(
-                    "SELECT category_id FROM chatbot_department_categories WHERE chatbot_id = ? AND department_id = ? ORDER BY 1",
-                    Long.class, row.chatbotId(), row.departmentId());
-            if (!cats.isEmpty()) result.put(row.chatbotId() + ":" + row.departmentId(), cats);
-        }
+        if (rows == null || rows.isEmpty()) return result;
+        Set<Long> botIds = rows.stream().map(DepartmentAccess::chatbotId).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Set<String> wantedKeys = rows.stream().map(DepartmentAccess::key).collect(java.util.stream.Collectors.toSet());
+        db.query("SELECT chatbot_id, department_id, category_id FROM chatbot_department_categories"
+                        + " WHERE chatbot_id IN (" + marks(botIds.size()) + ") ORDER BY 1, 2, 3",
+                rs -> {
+                    String key = rs.getLong(1) + ":" + rs.getLong(2);
+                    if (wantedKeys.contains(key)) {
+                        result.computeIfAbsent(key, k -> new ArrayList<>()).add(rs.getLong(3));
+                    }
+                }, botIds.toArray());
         return result;
     }
 
+    /** Batched document lookup for department access rows (avoids N+1 queries on /admin/access?view=departments). */
     public Map<String, List<DocumentItem>> documentsByDepartmentAccess(Collection<DepartmentAccess> rows) {
         Map<String, List<DocumentItem>> result = new LinkedHashMap<>();
-        for (DepartmentAccess row : rows) {
-            List<DocumentItem> docs = db.query(
-                    "SELECT d.id, d.original_filename, d.global_scope FROM chatbot_department_documents l"
-                            + " JOIN knowledge_documents d ON d.id = l.document_id"
-                            + " WHERE l.chatbot_id = ? AND l.department_id = ? AND " + IN_CHATBOT.formatted("?")
-                            + " ORDER BY d.original_filename, d.id",
-                    (rs, i) -> new DocumentItem(rs.getLong(1), rs.getString(2), rs.getBoolean(3), List.of()),
-                    row.chatbotId(), row.departmentId(), row.chatbotId());
-            if (!docs.isEmpty()) result.put(row.chatbotId() + ":" + row.departmentId(), docs);
-        }
+        if (rows == null || rows.isEmpty()) return result;
+        Set<Long> botIds = rows.stream().map(DepartmentAccess::chatbotId).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Set<String> wantedKeys = rows.stream().map(DepartmentAccess::key).collect(java.util.stream.Collectors.toSet());
+        db.query("SELECT l.chatbot_id, l.department_id, d.id, d.original_filename, d.global_scope"
+                        + " FROM chatbot_department_documents l"
+                        + " JOIN knowledge_documents d ON d.id = l.document_id"
+                        + " WHERE l.chatbot_id IN (" + marks(botIds.size()) + ") AND " + IN_CHATBOT.formatted("l.chatbot_id")
+                        + " ORDER BY l.chatbot_id, l.department_id, d.original_filename, d.id",
+                rs -> {
+                    String key = rs.getLong(1) + ":" + rs.getLong(2);
+                    if (wantedKeys.contains(key)) {
+                        result.computeIfAbsent(key, k -> new ArrayList<>())
+                                .add(new DocumentItem(rs.getLong(3), rs.getString(4), rs.getBoolean(5), List.of()));
+                    }
+                }, botIds.toArray());
         return result;
     }
 

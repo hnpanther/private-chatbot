@@ -27,7 +27,9 @@ public final class RichReply {
     private static final int MAX_POINTS = 200;
     private static final int MAX_ROWS = 500;
     private static final int MAX_COLUMNS = 20;
-    private static final Set<String> CHARTS = Set.of("bar", "line", "pie", "radar", "mixed");
+    private static final Set<String> CHARTS = Set.of(
+            "bar", "horizontal_bar", "stacked_bar", "line", "pie", "radar", "mixed",
+            "waterfall", "funnel", "gauge");
     /**
      * Diagram kinds compiled into {@code /js/vendor/mermaid/mermaid.min.js}.
      * Types absent from that file, such as ZenUML, stay plain text so the page never
@@ -423,72 +425,151 @@ public final class RichReply {
      */
     static JsonNode normalizeChart(JsonNode data) {
         if (data == null || !data.isObject()) return data;
-        JsonNode existingCategories = data.get("categories");
-        if (existingCategories != null && (!existingCategories.isArray() || !existingCategories.isEmpty())) {
-            return data;
+        ObjectNode working = ((ObjectNode) data).deepCopy();
+
+        // Normalize common chartType aliases (Phase 9.4 P4) and strip any untrusted computedTotal.
+        working.remove("computedTotal");
+        if (!working.has("chartType") && working.has("type") && working.get("type").isTextual()) {
+            working.set("chartType", working.remove("type"));
         }
-        JsonNode series = data.get("series");
-        if (series == null || !series.isArray() || series.isEmpty() || series.size() > 8) {
-            return data;
+        if (!working.has("categories") && working.has("labels") && working.get("labels").isArray()) {
+            working.set("categories", working.remove("labels"));
         }
-        List<String> sharedCategories = null;
-        ArrayNode normalizedSeries = JSON.createArrayNode();
-        for (JsonNode item : series) {
-            if (!item.isObject() || !fields(item, "name", "type", "data")) return data;
-            JsonNode points = item.get("data");
-            if (points == null || !points.isArray() || points.isEmpty() || points.size() > MAX_POINTS) {
-                return data;
-            }
-            List<String> itemLabels = new ArrayList<>(points.size());
-            ArrayNode numericData = JSON.createArrayNode();
-            for (JsonNode point : points) {
-                JsonNode labelNode;
-                JsonNode valueNode;
-                if (point.isArray() && point.size() == 2) {
-                    labelNode = point.get(0);
-                    valueNode = point.get(1);
-                } else if (point.isObject() && fields(point, "name", "label", "value")
-                        && point.has("value")
-                        && (point.has("name") ^ point.has("label"))) {
-                    labelNode = point.has("name") ? point.get("name") : point.get("label");
-                    valueNode = point.get("value");
-                } else {
-                    return data;
+        JsonNode rawSeries = working.get("series");
+        if (rawSeries != null && rawSeries.isArray()) {
+            for (JsonNode s : rawSeries) {
+                if (s instanceof ObjectNode so && !so.has("data") && so.has("values") && so.get("values").isArray()) {
+                    so.set("data", so.remove("values"));
                 }
-                if (!label(labelNode) || valueNode == null || !valueNode.isNumber()
-                        || !Double.isFinite(valueNode.doubleValue())) {
-                    return data;
-                }
-                itemLabels.add(labelNode.asText());
-                numericData.add(valueNode);
             }
-            if (sharedCategories == null) {
-                sharedCategories = itemLabels;
-            } else if (!sharedCategories.equals(itemLabels)) {
-                // Mismatched labels across series are ambiguous; refuse normalization.
-                return data;
-            }
-            ObjectNode copyItem = ((ObjectNode) item).deepCopy();
-            copyItem.set("data", numericData);
-            normalizedSeries.add(copyItem);
         }
-        if (sharedCategories == null || sharedCategories.isEmpty()) return data;
-        ObjectNode normalized = ((ObjectNode) data).deepCopy();
-        ArrayNode categoriesNode = JSON.createArrayNode();
-        sharedCategories.forEach(categoriesNode::add);
-        normalized.set("categories", categoriesNode);
-        normalized.set("series", normalizedSeries);
-        return normalized;
+        String rawType = working.path("chartType").asText("").trim().toLowerCase(Locale.ROOT);
+        String canonicalType = switch (rawType) {
+            case "horizontal-bar", "horizontalbar", "hbar" -> "horizontal_bar";
+            case "stacked-bar", "stackedbar", "stacked" -> "stacked_bar";
+            default -> rawType;
+        };
+        if (!canonicalType.isEmpty() && !canonicalType.equals(working.path("chartType").asText(""))) {
+            working.put("chartType", canonicalType);
+        }
+
+        // Gauge charts carry scalar value/target instead of categories/series.
+        if ("gauge".equals(canonicalType)) {
+            return working;
+        }
+
+        JsonNode existingCategories = working.get("categories");
+        if (existingCategories == null || (existingCategories.isArray() && existingCategories.isEmpty())) {
+            JsonNode series = working.get("series");
+            if (series != null && series.isArray() && !series.isEmpty() && series.size() <= 8) {
+                List<String> sharedCategories = null;
+                ArrayNode normalizedSeries = JSON.createArrayNode();
+                boolean allConverted = true;
+                for (JsonNode item : series) {
+                    if (!item.isObject() || !fields(item, "name", "type", "data")) {
+                        allConverted = false;
+                        break;
+                    }
+                    JsonNode points = item.get("data");
+                    if (points == null || !points.isArray() || points.isEmpty() || points.size() > MAX_POINTS) {
+                        allConverted = false;
+                        break;
+                    }
+                    List<String> itemLabels = new ArrayList<>(points.size());
+                    ArrayNode numericData = JSON.createArrayNode();
+                    for (JsonNode point : points) {
+                        JsonNode labelNode;
+                        JsonNode valueNode;
+                        if (point.isArray() && point.size() == 2) {
+                            labelNode = point.get(0);
+                            valueNode = point.get(1);
+                        } else if (point.isObject() && fields(point, "name", "label", "value")
+                                && point.has("value")
+                                && (point.has("name") ^ point.has("label"))) {
+                            labelNode = point.has("name") ? point.get("name") : point.get("label");
+                            valueNode = point.get("value");
+                        } else {
+                            allConverted = false;
+                            break;
+                        }
+                        if (!label(labelNode) || valueNode == null || !valueNode.isNumber()
+                                || !Double.isFinite(valueNode.doubleValue())) {
+                            allConverted = false;
+                            break;
+                        }
+                        itemLabels.add(labelNode.asText());
+                        numericData.add(valueNode);
+                    }
+                    if (!allConverted) break;
+                    if (sharedCategories == null) {
+                        sharedCategories = itemLabels;
+                    } else if (!sharedCategories.equals(itemLabels)) {
+                        allConverted = false;
+                        break;
+                    }
+                    ObjectNode copyItem = ((ObjectNode) item).deepCopy();
+                    copyItem.set("data", numericData);
+                    normalizedSeries.add(copyItem);
+                }
+                if (allConverted && sharedCategories != null && !sharedCategories.isEmpty()) {
+                    ArrayNode categoriesNode = JSON.createArrayNode();
+                    sharedCategories.forEach(categoriesNode::add);
+                    working.set("categories", categoriesNode);
+                    working.set("series", normalizedSeries);
+                }
+            }
+        }
+
+        // Waterfall total is always calculated by the application using BigDecimal — never trusted from the model (Phase 9.4 P4).
+        if ("waterfall".equals(canonicalType)) {
+            JsonNode series = working.path("series");
+            if (series.isArray() && series.size() == 1 && series.get(0).path("data").isArray()) {
+                java.math.BigDecimal sum = java.math.BigDecimal.ZERO;
+                boolean ok = true;
+                for (JsonNode n : series.get(0).path("data")) {
+                    if (n == null || !n.isNumber() || !Double.isFinite(n.doubleValue())) {
+                        ok = false;
+                        break;
+                    }
+                    sum = sum.add(n.decimalValue());
+                }
+                if (ok) {
+                    working.put("computedTotal", sum.stripTrailingZeros());
+                }
+            }
+        }
+        return working;
     }
 
-    /** Constrain the chart to rectangular finite series. Mixed charts select bar or line per series. */
+    /** Constrain the chart to rectangular finite series (or scalar value/target for gauge). */
     private static boolean validChart(JsonNode data) {
         String kind = data.path("chartType").asText();
+        if (!CHARTS.contains(kind)) return false;
+
+        if ("gauge".equals(kind)) {
+            if (!fields(data, "title", "chartType", "unit", "value", "target", "min", "max", "label")) return false;
+            if (data.has("unit") && !label(data.get("unit"))) return false;
+            if (data.has("label") && !label(data.get("label"))) return false;
+            JsonNode val = data.get("value");
+            if (val == null || !val.isNumber() || !Double.isFinite(val.doubleValue())) return false;
+            for (String opt : List.of("target", "min", "max")) {
+                if (data.has(opt) && (!data.get(opt).isNumber() || !Double.isFinite(data.get(opt).doubleValue()))) {
+                    return false;
+                }
+            }
+            if (data.has("min") && data.has("max") && data.get("min").doubleValue() >= data.get("max").doubleValue()) {
+                return false;
+            }
+            return true;
+        }
+
         JsonNode categories = data.path("categories");
         JsonNode series = data.path("series");
-        if (!fields(data, "title", "chartType", "unit", "categories", "series") || !CHARTS.contains(kind)
+        boolean singleSeries = kind.equals("pie") || kind.equals("waterfall") || kind.equals("funnel");
+        boolean nonNegative = kind.equals("pie") || kind.equals("funnel");
+        if (!fields(data, "title", "chartType", "unit", "categories", "series", "computedTotal")
                 || (data.has("unit") && !label(data.get("unit")))
-                || !array(categories, MAX_POINTS) || !array(series, kind.equals("pie") ? 1 : 8)) return false;
+                || !array(categories, MAX_POINTS) || !array(series, singleSeries ? 1 : 8)) return false;
         if (kind.equals("radar") && (categories.size() < 3 || categories.size() > 24)) return false;
         for (JsonNode category : categories) if (!label(category)) return false;
         for (JsonNode item : series) {
@@ -498,7 +579,7 @@ public final class RichReply {
                     && !Set.of("bar", "line").contains(item.path("type").asText())) return false;
             for (JsonNode number : item.get("data")) {
                 if (!number.isNumber() || !Double.isFinite(number.doubleValue())
-                        || (kind.equals("pie") && number.doubleValue() < 0)) return false;
+                        || (nonNegative && number.doubleValue() < 0)) return false;
             }
         }
         return true;
@@ -536,17 +617,27 @@ public final class RichReply {
         if (!VISUAL_REQUEST.matcher(request).find()) return "";
         List<String> formats = new ArrayList<>();
         if (bot.isChartsEnabled()) {
-            String pieExample = PIE_REQUEST.matcher(request).find()
-                    ? "\nPie example (categories is required): ```chart\n"
-                      + "{\"title\":\"Share\",\"chartType\":\"pie\",\"categories\":[\"A\",\"B\"],\"series\":[{\"name\":\"Share\",\"data\":[60,40]}]}\n"
-                      + "```"
-                    : "";
+            // Keep instructions concise: one type list line + at most one example tailored to what the user requested (Phase 9.4 P4).
+            String tailoredExample = "";
+            if (GAUGE_REQUEST.matcher(request).find()) {
+                tailoredExample = "\nGauge example: ```chart\n{\"title\":\"KPI\",\"chartType\":\"gauge\",\"value\":78,\"target\":100,\"unit\":\"%\"}\n```";
+            } else if (WATERFALL_REQUEST.matcher(request).find()) {
+                tailoredExample = "\nWaterfall example (omit total; server calculates it): ```chart\n{\"title\":\"Budget\",\"chartType\":\"waterfall\",\"categories\":[\"Start\",\"Income\",\"Cost\"],\"series\":[{\"name\":\"Delta\",\"data\":[100,40,-25]}]}\n```";
+            } else if (FUNNEL_REQUEST.matcher(request).find()) {
+                tailoredExample = "\nFunnel example: ```chart\n{\"title\":\"Pipeline\",\"chartType\":\"funnel\",\"categories\":[\"Leads\",\"Qualified\",\"Won\"],\"series\":[{\"name\":\"Count\",\"data\":[120,45,12]}]}\n```";
+            } else if (STACKED_REQUEST.matcher(request).find()) {
+                tailoredExample = "\nStacked bar example: ```chart\n{\"title\":\"Sales\",\"chartType\":\"stacked_bar\",\"categories\":[\"Q1\",\"Q2\"],\"series\":[{\"name\":\"A\",\"data\":[10,20]},{\"name\":\"B\",\"data\":[15,25]}]}\n```";
+            } else if (HBAR_REQUEST.matcher(request).find()) {
+                tailoredExample = "\nHorizontal bar example: ```chart\n{\"title\":\"Units\",\"chartType\":\"horizontal_bar\",\"categories\":[\"Unit A\",\"Unit B\"],\"series\":[{\"name\":\"Count\",\"data\":[30,18]}]}\n```";
+            } else if (PIE_REQUEST.matcher(request).find()) {
+                tailoredExample = "\nPie example (categories is required): ```chart\n{\"title\":\"Share\",\"chartType\":\"pie\",\"categories\":[\"A\",\"B\"],\"series\":[{\"name\":\"Share\",\"data\":[60,40]}]}\n```";
+            }
             formats.add("""
                 ```chart
                 {"title":"Sales","chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
                 ```
                 Same-line form: chart: {"title":"Sales","chartType":"bar","categories":["A","B"],"series":[{"name":"Sales","data":[1,2]}]}
-                Required: categories (string array) and numeric series[].data with the same length. Types: bar, line, pie (one series), radar (3+ categories), mixed (add type bar or line per series). Optional unit.""" + pieExample);
+                Types: bar, horizontal_bar, stacked_bar, line, pie (1 series), funnel (1 series), waterfall (1 series of deltas; app computes total), radar (3+ categories), mixed (series[].type bar|line), gauge (value, optional target/min/max/unit).""" + tailoredExample);
         }
         if (bot.isTablesEnabled()) formats.add("""
                 ```table
@@ -570,7 +661,12 @@ public final class RichReply {
     }
 
     private static final Pattern VISUAL_REQUEST = Pattern.compile(
-            "نمودار|چارت|جدول|دیاگرام|فلوچارت|گراف|گانت|نقشه|ترسیم|بکش|رسم|تصویری|chart|plot|table|diagram|graph|mermaid|gantt|mindmap");
+            "نمودار|چارت|جدول|دیاگرام|فلوچارت|گراف|گانت|نقشه|ترسیم|بکش|رسم|تصویری|آبشاری|قیفی|عقربه|شاخص|انباشته|افقی|chart|plot|table|diagram|graph|mermaid|gantt|mindmap|waterfall|funnel|gauge|stacked|horizontal");
     private static final Pattern PIE_REQUEST = Pattern.compile(
             "دایره|پای|سهم|درصد|pie|donut|doughnut");
+    private static final Pattern GAUGE_REQUEST = Pattern.compile("عقربه|گیج|شاخص تحقق|gauge|kpi");
+    private static final Pattern WATERFALL_REQUEST = Pattern.compile("آبشاری|ابشاری|waterfall");
+    private static final Pattern FUNNEL_REQUEST = Pattern.compile("قیفی|قیف|funnel");
+    private static final Pattern STACKED_REQUEST = Pattern.compile("انباشته|پشته|stacked");
+    private static final Pattern HBAR_REQUEST = Pattern.compile("افقی|horizontal");
 }

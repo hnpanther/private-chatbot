@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<!--
+  Admin Slash-Command Prompt Library Management View (Phase 12).
+  100% offline Persian RTL UI, strict CSP compliant.
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>کتابخانه پرامپت‌های آماده | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('prompts')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-terminal" style="color:var(--brand);"></i>
+                    <span>کتابخانه پرامپت‌های آماده (دستورات <code dir="ltr">/</code>)</span>
+                </h1>
+                <p class="page-subtitle">الگوهای آماده که کاربران با تایپ <code dir="ltr">/</code> در کادر پیام چت می‌توانند سریعاً انتخاب و استفاده کنند</p>
+            </div>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                <form th:action="@{/admin/prompts/presets}" method="post" style="margin:0;">
+                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                    <button type="submit" class="pcb-btn">
+                        <i class="bi bi-magic"></i>
+                        <span>نصب الگوهای پیش‌فرض</span>
+                    </button>
+                </form>
+                <button type="button" class="pcb-btn pcb-btn-primary" data-click="openNewPromptModal">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>پرامپت جدید</span>
+                </button>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <span style="font-weight:700;">فهرست دستورات آماده (<span th:text="${#lists.size(prompts)}">0</span>)</span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>دستور</th>
+                            <th>عنوان و توضیح</th>
+                            <th>محدوده</th>
+                            <th>وضعیت</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="p : ${prompts}">
+                            <td><span class="pcb-badge pcb-badge-brand mono" dir="auto" th:text="'/' + ${p.slashKey}"></span></td>
+                            <td>
+                                <div style="font-weight:700;" th:text="${p.title}"></div>
+                                <div th:if="${p.description != null}" style="font-size:0.76rem;color:var(--text-muted);" th:text="${p.description}"></div>
+                            </td>
+                            <td style="font-size:0.8rem;">
+                                <span class="pcb-badge pcb-badge-neutral"
+                                      th:text="${p.chatbotId != null ? (botNames[p.chatbotId] ?: ('بات #' + p.chatbotId)) : 'همه چت‌بات‌ها'}"></span>
+                                <span th:if="${p.departmentId != null}" class="pcb-badge pcb-badge-info"
+                                      th:text="${deptNames[p.departmentId] ?: ('واحد #' + p.departmentId)}"></span>
+                            </td>
+                            <td>
+                                <span th:if="${p.enabled}" class="pcb-badge pcb-badge-success">فعال</span>
+                                <span th:unless="${p.enabled}" class="pcb-badge pcb-badge-neutral">غیرفعال</span>
+                            </td>
+                            <td>
+                                <div style="display:flex;gap:0.3rem;align-items:center;">
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm" title="ویرایش"
+                                            th:data-id="${p.id}"
+                                            th:data-slashkey="${p.slashKey}"
+                                            th:data-title="${p.title}"
+                                            th:data-description="${p.description ?: ''}"
+                                            th:data-body="${p.body}"
+                                            th:data-chatbotid="${p.chatbotId ?: ''}"
+                                            th:data-departmentid="${p.departmentId ?: ''}"
+                                            th:data-enabled="${p.enabled}"
+                                            data-click="editPromptTemplate">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+                                    <form th:action="@{/admin/prompts/{id}/toggle(id=${p.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm" th:title="${p.enabled} ? 'غیرفعال کردن' : 'فعال کردن'">
+                                            <i th:class="${p.enabled} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
+                                        </button>
+                                    </form>
+                                    <form th:action="@{/admin/prompts/{id}/delete(id=${p.id})}" method="post" style="margin:0;"
+                                          data-confirm-submit="آیا از حذف این الگوی پرامپت اطمینان دارید؟">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف">
+                                            <i class="bi bi-trash3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(prompts)}">
+                            <td colspan="5" style="text-align:center;padding:2.2rem;color:var(--text-muted);">
+                                هنوز الگوی پرامپتی ثبت نشده است.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Create / Edit Prompt Template Dialog -->
+<div class="pcb-dialog-backdrop" id="promptModal">
+    <div class="pcb-dialog">
+        <form th:action="@{/admin/prompts/save}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" id="promptId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="promptModalTitle">پرامپت آماده جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="promptSlashKey">کلید دستور (بدون /) *</label>
+                        <input type="text" class="pcb-input" name="slashKey" id="promptSlashKey" required maxlength="60"
+                               placeholder="مثال: خلاصه یا summary">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="promptTitle">عنوان نمایشی *</label>
+                        <input type="text" class="pcb-input" name="title" id="promptTitle" required maxlength="150"
+                               placeholder="مثال: خلاصه‌سازی مدیریتی">
+                    </div>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="promptDesc">توضیح کوتاه</label>
+                    <input type="text" class="pcb-input" name="description" id="promptDesc" maxlength="300">
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="promptBody">متن پرامپت *</label>
+                    <textarea class="pcb-textarea" name="body" id="promptBody" rows="4" required
+                              placeholder="متن کاملی که پس از انتخاب دستور در کادر پیام کاربر قرار می‌گیرد..."></textarea>
+                </div>
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="promptChatbotId">محدود به چت‌بات خاص (اختیاری)</label>
+                        <select class="pcb-select" name="chatbotId" id="promptChatbotId">
+                            <option value="">همه چت‌بات‌ها</option>
+                            <option th:each="b : ${chatbots}" th:value="${b.id}" th:text="${b.name}"></option>
+                        </select>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="promptDeptId">محدود به واحد سازمانی (اختیاری)</label>
+                        <select class="pcb-select" name="departmentId" id="promptDeptId">
+                            <option value="">همه واحدها</option>
+                            <option th:each="d : ${departments}" th:value="${d.id}" th:text="${d.fullHierarchyName}"></option>
+                        </select>
+                    </div>
+                </div>
+                <label class="pcb-switch-row" for="promptEnabled">
+                    <input type="checkbox" name="enabled" value="true" id="promptEnabled" checked>
+                    <input type="hidden" name="_enabled" value="on">
+                    <span>فعال باشد</span>
+                </label>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره پرامپت</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/pages/prompts.js}"></script>
+</body>
+</html>

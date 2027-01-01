@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<!--
+  Admin Policy Guardrails & Live Simulator View (Phase 15, Layer 2 & 3).
+  100% offline Persian RTL UI, strict CSP compliant (no inline scripts or on* handlers).
+-->
+<html lang="fa" dir="rtl" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="_csrf" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:content="${_csrf.headerName}">
+    <title>قوانین گاردریل و فیلتر محتوا | پنل مدیریت</title>
+    <script th:replace="~{fragments/navbar :: themeInit}"></script>
+    <th:block th:replace="~{fragments/navbar :: styles}"></th:block>
+</head>
+<body>
+
+<div th:replace="~{fragments/navbar :: navbar}"></div>
+
+<div class="admin-shell">
+    <div th:replace="~{fragments/navbar :: adminSidebar('guardrails')}"></div>
+
+    <main>
+        <div class="page-header">
+            <div>
+                <h1 class="page-title">
+                    <i class="bi bi-shield-exclamation" style="color:var(--brand);"></i>
+                    <span>قوانین گاردریل و حفاظت محتوا</span>
+                </h1>
+                <p class="page-subtitle">تعریف قوانین سانسور اطلاعات حساس (کد ملی، شماره کارت، شبا)، ارجاع، رد درخواست و شبیه‌ساز آزمایشی بدون ثبت متن حساس در لاگ</p>
+            </div>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                <form th:action="@{/admin/guardrails/presets}" method="post" style="margin:0;">
+                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                    <button type="submit" class="pcb-btn" title="نصب قوانین آماده سازمانی در حالت آزمایشی (مشاهده)">
+                        <i class="bi bi-magic"></i>
+                        <span>نصب قوانین پیش‌فرض</span>
+                    </button>
+                </form>
+                <button type="button" class="pcb-btn pcb-btn-primary" data-click="openNewRuleModal">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>قانون جدید</span>
+                </button>
+            </div>
+        </div>
+
+        <div th:if="${success}" class="pcb-alert pcb-alert-success">
+            <div class="pcb-alert-content"><i class="bi bi-check-circle-fill"></i><span th:text="${success}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div th:if="${error}" class="pcb-alert pcb-alert-danger">
+            <div class="pcb-alert-content"><i class="bi bi-exclamation-triangle-fill"></i><span th:text="${error}"></span></div>
+            <button type="button" class="pcb-alert-close" data-dismiss-alert><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        <!-- Live Policy Test Simulator -->
+        <div class="pcb-card" style="margin-bottom:1.1rem;">
+            <div class="pcb-card-header">
+                <span style="font-weight:700;font-size:0.9rem;">
+                    <i class="bi bi-play-circle" style="color:var(--brand);"></i>
+                    <span>شبیه‌ساز تست قوانین گاردریل (بدون تغییر در چت و بدون ثبت لاگ)</span>
+                </span>
+            </div>
+            <div class="pcb-card-body" style="padding:1rem;">
+                <div class="form-grid-3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0.75rem;margin-bottom:0.75rem;">
+                    <div class="pcb-field" style="margin:0;">
+                        <label class="pcb-label" for="simBotId">چت‌بات</label>
+                        <select id="simBotId" class="pcb-select">
+                            <option value="">همه چت‌بات‌ها (سراسری)</option>
+                            <option th:each="b : ${chatbots}" th:value="${b.id}" th:text="${b.name}"></option>
+                        </select>
+                    </div>
+                    <div class="pcb-field" style="margin:0;">
+                        <label class="pcb-label" for="simRoleId">گروه کاربری</label>
+                        <select id="simRoleId" class="pcb-select">
+                            <option value="">همه گروه‌ها</option>
+                            <option th:each="r : ${roles}" th:value="${r.id}" th:text="${r.label}"></option>
+                        </select>
+                    </div>
+                    <div class="pcb-field" style="margin:0;">
+                        <label class="pcb-label" for="simDirection">جهت بررسی</label>
+                        <select id="simDirection" class="pcb-select">
+                            <option value="QUESTION">پرسش کاربر (ورودی)</option>
+                            <option value="ANSWER">پاسخ مدل (خروجی)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="pcb-field" style="margin-bottom:0.65rem;">
+                    <label class="pcb-label" for="simSampleText">متن آزمایشی</label>
+                    <textarea id="simSampleText" class="pcb-textarea" rows="2"
+                              placeholder="مثلاً: کد ملی من 0010532125 است یا شماره کارت 6037-9971-1234-5678 را بررسی کن..."></textarea>
+                </div>
+                <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+                    <button type="button" class="pcb-btn pcb-btn-primary pcb-btn-sm"
+                            id="runSimBtn"
+                            th:data-url="@{/admin/guardrails/simulate}"
+                            data-click="runGuardrailSimulation">
+                        <i class="bi bi-shield-check"></i>
+                        <span>اجرای شبیه‌سازی</span>
+                    </button>
+                    <span style="font-size:0.78rem;color:var(--text-muted);">قوانین فعال در حالت «اعمال فعال» روی خروجی اثر می‌گذارند و قوانین «مشاهده» فقط در فهرست تطبیق نمایش داده می‌شوند.</span>
+                </div>
+                <div id="simResultBox" hidden style="margin-top:0.85rem;padding:0.85rem;border-radius:var(--radius-md);background:var(--bg-subtle);border:1px solid var(--border-default);"></div>
+            </div>
+        </div>
+
+        <!-- Rules Table -->
+        <div class="pcb-card" style="margin-bottom:1.1rem;">
+            <div class="pcb-card-header">
+                <span style="font-weight:700;">فهرست قوانین گاردریل (<span th:text="${#lists.size(rules)}">0</span>)</span>
+                <span style="font-size:0.78rem;color:var(--text-muted);">اولویت تداخل: رد درخواست &gt; ارجاع &gt; سانسور &gt; فقط از اسناد &gt; مجاز</span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>اولویت</th>
+                            <th>نام قانون</th>
+                            <th>اقدام</th>
+                            <th>حالت</th>
+                            <th>شناساگر / دامنه</th>
+                            <th>وضعیت</th>
+                            <th>عملیات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="r : ${rules}">
+                            <td class="mono" th:text="${r.priority}"></td>
+                            <td>
+                                <div style="font-weight:700;" th:text="${r.name}"></div>
+                                <div th:if="${r.description != null and !r.description.isBlank()}"
+                                     style="font-size:0.76rem;color:var(--text-muted);" th:text="${r.description}"></div>
+                            </td>
+                            <td>
+                                <span class="pcb-badge"
+                                      th:classappend="${r.action.name() == 'REFUSE' ? 'pcb-badge-danger' : (r.action.name() == 'REFER' or r.action.name() == 'REDACT' ? 'pcb-badge-warning' : 'pcb-badge-info')}"
+                                      th:text="${r.action.labelFa}"></span>
+                                <div style="font-size:0.73rem;color:var(--text-muted);margin-top:0.2rem;" th:text="${r.scopeTarget.labelFa}"></div>
+                            </td>
+                            <td>
+                                <form th:action="@{/admin/guardrails/{id}/toggle-mode(id=${r.id})}" method="post" style="margin:0;">
+                                    <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                    <button type="submit" class="pcb-badge" style="cursor:pointer;border:none;"
+                                            th:classappend="${r.mode.name() == 'ENFORCE' ? 'pcb-badge-success' : 'pcb-badge-neutral'}"
+                                            title="برای جابه‌جایی بین حالت مشاهده و اعمال فعال کلیک کنید"
+                                            th:text="${r.mode.labelFa}"></button>
+                                </form>
+                            </td>
+                            <td style="font-size:0.8rem;">
+                                <div th:if="${r.builtinDetector.name() != 'NONE'}" th:text="${r.builtinDetector.labelFa}"></div>
+                                <div th:if="${r.keywordsText != null}" style="color:var(--text-muted);">کلیدواژه دارد</div>
+                                <div th:if="${r.regexPattern != null}" class="mono" dir="ltr" style="font-size:0.74rem;color:var(--text-muted);" th:text="${r.regexPattern}"></div>
+                                <div style="margin-top:0.2rem;">
+                                    <span class="pcb-badge pcb-badge-neutral"
+                                          th:text="${r.chatbotId != null ? (botNames[r.chatbotId] ?: ('بات #' + r.chatbotId)) : 'همه چت‌بات‌ها'}"></span>
+                                </div>
+                            </td>
+                            <td>
+                                <span th:if="${r.enabled}" class="pcb-badge pcb-badge-success">فعال</span>
+                                <span th:unless="${r.enabled}" class="pcb-badge pcb-badge-neutral">غیرفعال</span>
+                            </td>
+                            <td>
+                                <div style="display:flex;gap:0.3rem;align-items:center;">
+                                    <button type="button" class="pcb-btn pcb-btn-icon sm" title="ویرایش قانون"
+                                            th:data-id="${r.id}"
+                                            th:data-name="${r.name}"
+                                            th:data-description="${r.description ?: ''}"
+                                            th:data-action="${r.action.name()}"
+                                            th:data-mode="${r.mode.name()}"
+                                            th:data-target="${r.scopeTarget.name()}"
+                                            th:data-detector="${r.builtinDetector.name()}"
+                                            th:data-keywords="${r.keywordsText ?: ''}"
+                                            th:data-regex="${r.regexPattern ?: ''}"
+                                            th:data-chatbotid="${r.chatbotId ?: ''}"
+                                            th:data-departmentid="${r.departmentId ?: ''}"
+                                            th:data-roleid="${r.roleId ?: ''}"
+                                            th:data-message="${r.responseMessage ?: ''}"
+                                            th:data-priority="${r.priority}"
+                                            th:data-enabled="${r.enabled}"
+                                            data-click="editGuardrailRule">
+                                        <i class="bi bi-pencil-square"></i>
+                                    </button>
+                                    <form th:action="@{/admin/guardrails/{id}/toggle-enabled(id=${r.id})}" method="post" style="margin:0;">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-icon sm" th:title="${r.enabled} ? 'غیرفعال کردن' : 'فعال کردن'">
+                                            <i th:class="${r.enabled} ? 'bi bi-toggle-on' : 'bi bi-toggle-off'"></i>
+                                        </button>
+                                    </form>
+                                    <form th:action="@{/admin/guardrails/{id}/delete(id=${r.id})}" method="post" style="margin:0;"
+                                          data-confirm-submit="آیا از حذف این قانون گاردریل اطمینان دارید؟">
+                                        <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                        <button type="submit" class="pcb-btn pcb-btn-danger pcb-btn-icon sm" title="حذف قانون">
+                                            <i class="bi bi-trash3"></i>
+                                        </button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(rules)}">
+                            <td colspan="7" style="text-align:center;padding:2.2rem;color:var(--text-muted);">
+                                هنوز قانونی ثبت نشده است. می‌توانید «نصب قوانین پیش‌فرض» را بزنید یا قانون اختصاصی بسازید.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Content-Free Audit Log -->
+        <div class="pcb-card">
+            <div class="pcb-card-header">
+                <span style="font-weight:700;">گزارش رخدادهای گاردریل (بدون ذخیره متن حساس)</span>
+                <span style="font-size:0.78rem;color:var(--text-muted);">۱۰۰ رخداد اخیر</span>
+            </div>
+            <div class="pcb-table-wrap">
+                <table class="pcb-table">
+                    <thead>
+                        <tr>
+                            <th>زمان</th>
+                            <th>قانون</th>
+                            <th>اقدام / حالت</th>
+                            <th>جهت</th>
+                            <th>شناساگر</th>
+                            <th>چت‌بات</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="ev : ${events}">
+                            <td class="mono" style="font-size:0.78rem;" th:text="${@shamsi.format(ev.createdAt)}"></td>
+                            <td style="font-weight:600;" th:text="${ev.ruleName}"></td>
+                            <td>
+                                <span class="pcb-badge pcb-badge-neutral" th:text="${ev.action}"></span>
+                                <span class="pcb-badge" th:classappend="${ev.mode == 'ENFORCE' ? 'pcb-badge-warning' : 'pcb-badge-info'}" th:text="${ev.mode}"></span>
+                            </td>
+                            <td th:text="${ev.direction == 'QUESTION' ? 'پرسش' : 'پاسخ'}"></td>
+                            <td class="mono" style="font-size:0.78rem;" th:text="${ev.matchedDetector}"></td>
+                            <td th:text="${ev.chatbotId != null ? (botNames[ev.chatbotId] ?: ('#' + ev.chatbotId)) : '-'}"></td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(events)}">
+                            <td colspan="6" style="text-align:center;padding:1.8rem;color:var(--text-muted);">هنوز رخدادی ثبت نشده است.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Create / Edit Guardrail Rule Dialog -->
+<div class="pcb-dialog-backdrop" id="ruleModal">
+    <div class="pcb-dialog lg">
+        <form th:action="@{/admin/guardrails/save}" method="post">
+            <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+            <input type="hidden" name="id" id="ruleId">
+            <div class="pcb-dialog-header">
+                <h2 class="pcb-dialog-title" id="ruleModalTitle">قانون گاردریل جدید</h2>
+                <button type="button" class="pcb-btn pcb-btn-icon sm pcb-btn-ghost" data-close-dialog><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="pcb-dialog-body">
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="ruleName">نام قانون *</label>
+                        <input type="text" class="pcb-input" name="name" id="ruleName" required maxlength="150">
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="rulePriority">اولویت (عدد کمتر = بررسی زودتر)</label>
+                        <input type="number" class="pcb-input mono" dir="ltr" name="priority" id="rulePriority" value="100" min="1" max="1000">
+                    </div>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="ruleDesc">توضیح کوتاه</label>
+                    <input type="text" class="pcb-input" name="description" id="ruleDesc" maxlength="400">
+                </div>
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="ruleAction">اقدام سیاستی *</label>
+                        <select class="pcb-select" name="action" id="ruleAction">
+                            <option th:each="a : ${actions}" th:value="${a.name()}" th:text="${a.labelFa}"></option>
+                        </select>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="ruleMode">حالت اجرا *</label>
+                        <select class="pcb-select" name="mode" id="ruleMode">
+                            <option th:each="m : ${modes}" th:value="${m.name()}" th:text="${m.labelFa}"></option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="ruleTarget">جهت بررسی</label>
+                        <select class="pcb-select" name="scopeTarget" id="ruleTarget">
+                            <option th:each="t : ${targets}" th:value="${t.name()}" th:text="${t.labelFa}"></option>
+                        </select>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="ruleDetector">شناساگر آماده (با اعتبارسنجی رقم کنترلی)</label>
+                        <select class="pcb-select" name="builtinDetector" id="ruleDetector">
+                            <option th:each="d : ${detectors}" th:value="${d.name()}" th:text="${d.labelFa}"></option>
+                        </select>
+                    </div>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="ruleKeywords">کلیدواژه‌ها یا عبارت‌ها (جداشده با ویرگول یا خط جدید، اختیاری)</label>
+                    <textarea class="pcb-textarea" name="keywordsText" id="ruleKeywords" rows="2"
+                              placeholder="مثلاً: رمز عبور مدیر، فیش حقوقی همکار"></textarea>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="ruleRegex">الگوی عبارت منظم Regex (اختیاری)</label>
+                    <input type="text" class="pcb-input mono" dir="ltr" name="regexPattern" id="ruleRegex" maxlength="500"
+                           placeholder="مثال: \bSECRET-[0-9]{4}\b">
+                </div>
+                <div class="form-grid-2">
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="ruleChatbotId">محدود به چت‌بات خاص (اختیاری)</label>
+                        <select class="pcb-select" name="chatbotId" id="ruleChatbotId">
+                            <option value="">همه چت‌بات‌ها</option>
+                            <option th:each="b : ${chatbots}" th:value="${b.id}" th:text="${b.name}"></option>
+                        </select>
+                    </div>
+                    <div class="pcb-field">
+                        <label class="pcb-label" for="ruleRoleId">محدود به گروه کاربری خاص (اختیاری)</label>
+                        <select class="pcb-select" name="roleId" id="ruleRoleId">
+                            <option value="">همه گروه‌ها</option>
+                            <option th:each="r : ${roles}" th:value="${r.id}" th:text="${r.label}"></option>
+                        </select>
+                    </div>
+                </div>
+                <div class="pcb-field">
+                    <label class="pcb-label" for="ruleMessage">پیام فارسی نمایش‌داده‌شده (یا برچسب جایگزین در حالت سانسور)</label>
+                    <textarea class="pcb-textarea" name="responseMessage" id="ruleMessage" rows="2" maxlength="600"
+                              placeholder="برای سانسور مثلاً [محرمانه-سانسورشد] و برای رد/ارجاع پیام راهنمای فارسی بنویسید"></textarea>
+                </div>
+                <label class="pcb-switch-row" for="ruleEnabled">
+                    <input type="checkbox" name="enabled" value="true" id="ruleEnabled" checked>
+                    <input type="hidden" name="_enabled" value="on">
+                    <span>این قانون فعال باشد</span>
+                </label>
+            </div>
+            <div class="pcb-dialog-footer">
+                <button type="button" class="pcb-btn" data-close-dialog>انصراف</button>
+                <button type="submit" class="pcb-btn pcb-btn-primary">ذخیره قانون</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script th:src="@{/js/pages/guardrails.js}"></script>
+</body>
+</html>

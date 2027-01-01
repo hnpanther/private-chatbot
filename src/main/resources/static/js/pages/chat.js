@@ -36,6 +36,10 @@ let currentSessionId     = activeSessionId;
 let thinkingEnabledState = defaultThinking;
 let activeAbortCtrl      = null;
 let lastUserPromptText   = '';
+let temporaryChatMode    = false;
+let temporaryTurns       = [];
+let activeFolderFilter   = '';
+let cachedSlashPrompts   = null;
 
 function scrollToBottom(force) {
     const area = document.getElementById('messagesArea');
@@ -255,6 +259,7 @@ function insertNewSessionInSidebar(sessionId, title) {
     const row = document.createElement('div');
     row.className = 'session-row active';
     row.setAttribute('data-session-row', sessionId);
+    row.setAttribute('data-folder', '');
     row.innerHTML = `
         <a href="/chat/${selectedBotId}?sessionId=${sessionId}" class="session-link">
             <i class="bi bi-chat-text" style="margin-top:3px;font-size:0.78rem;flex-shrink:0;"></i>
@@ -273,6 +278,9 @@ function insertNewSessionInSidebar(sessionId, title) {
             <button type="button" class="session-act-btn" data-sessionid="${sessionId}" data-title="${window.PcbUI.escapeHtml(title || '')}" data-click="openRenameSessionDialog" title="تغییر نام">
                 <i class="bi bi-pencil"></i>
             </button>` : ''}
+            <button type="button" class="session-act-btn" data-sessionid="${sessionId}" data-folder="" data-click="openFolderSessionDialog" title="دسته‌بندی پوشه">
+                <i class="bi bi-folder"></i>
+            </button>
             <button type="button" class="session-act-btn danger" data-sessionid="${sessionId}" data-botid="${selectedBotId}" data-isactive="true" data-click="deleteSession" title="حذف">
                 <i class="bi bi-trash3"></i>
             </button>
@@ -342,11 +350,13 @@ async function startStreamRequest(messageText, isRegenerate) {
             },
             body: JSON.stringify({
                 chatbotId: selectedBotId,
-                sessionId: currentSessionId,
+                sessionId: temporaryChatMode ? null : currentSessionId,
                 message: messageText,
                 thinkingEnabled: canToggleThinking ? thinkingEnabledState : null,
-                attachmentIds: window.PcbAttachments ? window.PcbAttachments.claimIds() : [],
-                retrievalMode: document.getElementById('retrievalMode')?.value || 'AUTO'
+                attachmentIds: (!temporaryChatMode && window.PcbAttachments) ? window.PcbAttachments.claimIds() : [],
+                retrievalMode: document.getElementById('retrievalMode')?.value || 'AUTO',
+                temporary: temporaryChatMode,
+                temporaryHistory: temporaryChatMode ? temporaryTurns.slice(-12) : null
             }),
             signal: activeAbortCtrl.signal
         });
@@ -400,6 +410,9 @@ async function startStreamRequest(messageText, isRegenerate) {
                 }, (errText) => {
                     fullText += `\n\n❌ **خطا:** ${errText}`;
                     scheduleMarkdownRender(false);
+                }, (replacedText) => {
+                    fullText = replacedText;
+                    scheduleMarkdownRender(false);
                 });
             }
         }
@@ -424,6 +437,10 @@ async function startStreamRequest(messageText, isRegenerate) {
         const restored = isRegenerate && previous?.isConnected;
         if (restored) previous.hidden = false;
 
+        if (fullText && temporaryChatMode) {
+            temporaryTurns.push({ role: 'USER', content: messageText });
+            temporaryTurns.push({ role: 'ASSISTANT', content: fullText });
+        }
         if (fullText && assistantUi.copyBtn) {
             assistantUi.copyBtn.style.display = '';
             assistantUi.copyBtn.setAttribute('data-raw-msg', fullText);
@@ -515,7 +532,7 @@ function markSessionHasFile(sessionId) {
     line.append(icon);
 }
 
-function handleSseFrame(frameText, assistantUi, turnHasFile, onDelta, onError) {
+function handleSseFrame(frameText, assistantUi, turnHasFile, onDelta, onError, onReplace) {
     const lines = frameText.split(/\r?\n/);
     let eventName = 'message';
     const dataLines = [];
@@ -537,6 +554,9 @@ function handleSseFrame(frameText, assistantUi, turnHasFile, onDelta, onError) {
     }
 
     if (eventName === 'meta') {
+        if (payload.temporary) {
+            return;
+        }
         if (!currentSessionId && payload.sessionId) {
             currentSessionId = payload.sessionId;
             history.replaceState(null, '', `/chat/${selectedBotId}?sessionId=${payload.sessionId}`);
@@ -582,6 +602,8 @@ function handleSseFrame(frameText, assistantUi, turnHasFile, onDelta, onError) {
             setStreamingUiState(true);
         }
         if (payload.delta) onDelta(payload.delta);
+    } else if (eventName === 'replace' && typeof payload.content === 'string') {
+        if (onReplace) onReplace(payload.content);
     } else if (eventName === 'done' && payload.messageId) {
         // Export stays hidden until the answer is committed. A cancelled stream never reaches here.
         assistantUi.row.dataset.messageId = String(payload.messageId);
@@ -834,10 +856,154 @@ document.addEventListener('DOMContentLoaded', () => {
         input.dir = input.value ? window.PcbUI.textDirection(input.value) : 'rtl';
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 155) + 'px';
+        updateSlashPromptPopup(input.value);
     });
     // Opening a conversation on a phone must not cover it with the keyboard.
     if (!touchOnly) input.focus();
 });
+
+// ── Phase 12: Temporary Chat, Slash Prompts, Folders, Custom Instructions ──
+
+function toggleTemporaryChat() {
+    if (activeAbortCtrl) return;
+    temporaryChatMode = !temporaryChatMode;
+    temporaryTurns = [];
+    const btn = document.getElementById('tempChatToggleBtn');
+    const banner = document.getElementById('tempChatBanner');
+    if (btn) btn.classList.toggle('pcb-btn-primary', temporaryChatMode);
+    if (banner) banner.hidden = !temporaryChatMode;
+    if (temporaryChatMode) {
+        currentSessionId = null;
+        const inner = document.getElementById('messagesInner');
+        if (inner) {
+            inner.querySelectorAll('.turn-row').forEach(r => r.remove());
+        }
+        window.PcbUI.toast('حالت چت موقت فعال شد (بدون ذخیره در تاریخچه).', 'info');
+    } else if (selectedBotId) {
+        window.location.href = `/chat/${selectedBotId}`;
+    }
+}
+
+async function ensureSlashPromptsLoaded() {
+    if (cachedSlashPrompts !== null || !selectedBotId) return cachedSlashPrompts || [];
+    try {
+        const res = await fetch(`/api/chat/prompts?chatbotId=${encodeURIComponent(selectedBotId)}`);
+        cachedSlashPrompts = res.ok ? await res.json() : [];
+    } catch (e) {
+        cachedSlashPrompts = [];
+    }
+    return cachedSlashPrompts;
+}
+
+async function updateSlashPromptPopup(rawValue) {
+    const popup = document.getElementById('slashPromptPopup');
+    const input = document.getElementById('userInput');
+    if (!popup || !input) return;
+    if (!rawValue || !rawValue.startsWith('/') || rawValue.includes('\n')) {
+        popup.hidden = true;
+        popup.replaceChildren();
+        return;
+    }
+    const query = rawValue.substring(1).trim().toLowerCase();
+    const items = await ensureSlashPromptsLoaded();
+    const matched = items.filter(p =>
+        !query
+        || (p.slashKey || '').toLowerCase().includes(query)
+        || (p.title || '').toLowerCase().includes(query)
+    );
+    if (matched.length === 0) {
+        popup.hidden = true;
+        popup.replaceChildren();
+        return;
+    }
+    popup.hidden = false;
+    popup.replaceChildren(...matched.slice(0, 8).map(item => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'slash-prompt-item';
+        const keyEl = document.createElement('strong');
+        keyEl.textContent = '/' + item.slashKey;
+        const titleEl = document.createElement('span');
+        titleEl.textContent = item.title + (item.description ? ' — ' + item.description : '');
+        btn.append(keyEl, titleEl);
+        btn.addEventListener('click', () => {
+            input.value = item.body;
+            input.dispatchEvent(new Event('input'));
+            popup.hidden = true;
+            input.focus();
+        });
+        return btn;
+    }));
+}
+
+function filterSessionsByFolder(btn) {
+    activeFolderFilter = btn.dataset.folder || '';
+    document.querySelectorAll('#folderFilterBar .folder-pill').forEach(p => {
+        p.classList.toggle('active', (p.dataset.folder || '') === activeFolderFilter);
+    });
+    document.querySelectorAll('#sessionListContainer .session-row').forEach(row => {
+        const rowFolder = row.getAttribute('data-folder') || '';
+        row.style.display = (!activeFolderFilter || rowFolder === activeFolderFilter) ? '' : 'none';
+    });
+}
+
+function openFolderSessionDialog(btn) {
+    document.getElementById('folderSessionId').value = btn.dataset.sessionid || '';
+    document.getElementById('folderSessionInput').value = btn.dataset.folder || '';
+    window.PcbUI.openDialog('folderSessionModal');
+}
+
+async function submitFolderSession(e) {
+    e.preventDefault();
+    const sessionId = document.getElementById('folderSessionId').value;
+    const folderName = document.getElementById('folderSessionInput').value.trim();
+    if (!sessionId) return;
+    try {
+        const res = await fetch(`/api/chat/session/${sessionId}/folder`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', [csrfHeader]: csrfToken },
+            body: JSON.stringify({ folderName })
+        });
+        if (res.ok) {
+            window.PcbUI.closeDialog('folderSessionModal');
+            window.PcbUI.toast(folderName ? 'پوشه مکالمه ثبت شد.' : 'مکالمه از پوشه خارج شد.', 'success');
+            window.location.reload();
+        } else {
+            window.PcbUI.toast('ذخیره پوشه با خطا مواجه شد.', 'error');
+        }
+    } catch (err) {
+        window.PcbUI.toast('خطا در ارتباط با سرور.', 'error');
+    }
+}
+
+function openCustomInstructionsDialog() {
+    window.PcbUI.openDialog('customInstructionsModal');
+}
+
+async function submitCustomInstructions(e) {
+    e.preventDefault();
+    const instructions = document.getElementById('customInstructionsInput')?.value || '';
+    try {
+        const res = await fetch('/api/chat/preferences/instructions', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', [csrfHeader]: csrfToken },
+            body: JSON.stringify({ instructions })
+        });
+        if (res.ok) {
+            window.PcbUI.closeDialog('customInstructionsModal');
+            window.PcbUI.toast('ترجیحات شخصی پاسخ‌گویی ذخیره شد.', 'success');
+        } else {
+            let errMsg = 'ذخیره ترجیحات ناموفق بود.';
+            try {
+                const payload = await res.json();
+                if (payload && payload.error) errMsg = payload.error;
+            } catch (_) {}
+            window.PcbUI.toast(errMsg, 'error');
+        }
+    } catch (err) {
+        window.PcbUI.toast('خطا در ارتباط با سرور.', 'error');
+    }
+}
 
 window.PcbUI.actions({
     closeMobileDrawers,
@@ -845,9 +1011,15 @@ window.PcbUI.actions({
     newSession: (button) => newSession(button.dataset.botid),
     togglePinSession,
     openRenameSessionDialog,
+    openFolderSessionDialog,
+    filterSessionsByFolder,
+    toggleTemporaryChat,
+    openCustomInstructionsDialog,
     deleteSession,
     fillStarterPrompt,
     regenerateLastReply,
     toggleThinkingMode,
-    submitRenameSession: (form, event) => submitRenameSession(event)
+    submitRenameSession: (form, event) => submitRenameSession(event),
+    submitFolderSession: (form, event) => submitFolderSession(event),
+    submitCustomInstructions: (form, event) => submitCustomInstructions(event)
 });

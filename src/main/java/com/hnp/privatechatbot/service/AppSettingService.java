@@ -30,6 +30,7 @@ public class AppSettingService {
     public static final String KEY_GLOBAL_MONTHLY_TOKEN_LIMIT = "quota.global.monthly-tokens";
     public static final String KEY_ATTACHMENT_RETENTION_DAYS = "attachments.retention-days";
     public static final String KEY_CHAT_ARCHIVE_RETENTION_DAYS = "chat.archive.retention-days";
+    public static final String KEY_EMBEDDING_FINGERPRINT = "rag.embedding.fingerprint";
     /** Ten years. Larger values are almost certainly a typing mistake. */
     public static final int MAX_RETENTION_DAYS = 3_650;
     public static final String KEY_BRAND_TITLE = "brand.title";
@@ -98,6 +99,55 @@ public class AppSettingService {
      */
     @Value("${app.public-chat.enabled:false}")
     private boolean publicChatFeatureAllowed = false;
+
+    @Value("${app.embedding.provider:OPENAI_COMPATIBLE}")
+    private String configuredEmbeddingProvider = "OPENAI_COMPATIBLE";
+
+    @Value("${spring.ai.openai.embedding.model:text-embedding-ada-002}")
+    private String configuredOpenAiEmbeddingModel = "text-embedding-ada-002";
+
+    @Value("${app.embedding.ollama.model:nomic-embed-text}")
+    private String configuredOllamaEmbeddingModel = "nomic-embed-text";
+
+    @Value("${spring.ai.vectorstore.pgvector.dimensions:1024}")
+    private int configuredEmbeddingDimensions = 1024;
+
+    /** Snapshot comparing the active runtime embedding configuration against the last indexed fingerprint. */
+    public record EmbeddingStatus(String activeFingerprint, String recordedFingerprint, boolean mismatch) {}
+
+    /** Builds the normalized fingerprint of the currently configured embedding provider, model, and width. */
+    public String currentEmbeddingFingerprint() {
+        String provider = configuredEmbeddingProvider == null ? "OPENAI_COMPATIBLE" : configuredEmbeddingProvider.trim().toUpperCase();
+        String model = "OLLAMA".equals(provider) ? configuredOllamaEmbeddingModel : configuredOpenAiEmbeddingModel;
+        String safeModel = model == null ? "" : model.trim();
+        return provider + "|" + safeModel + "|" + configuredEmbeddingDimensions;
+    }
+
+    /**
+     * Checks whether the active embedding configuration differs from the recorded fingerprint.
+     * On first initialization with no recorded fingerprint, seeds the current fingerprint cleanly.
+     */
+    @Transactional
+    public EmbeddingStatus checkEmbeddingFingerprint(boolean hasIndexedDocuments) {
+        String current = currentEmbeddingFingerprint();
+        String recorded = rawSetting(KEY_EMBEDDING_FINGERPRINT, "");
+        if (recorded.isBlank()) {
+            if (!hasIndexedDocuments) {
+                upsert(KEY_EMBEDDING_FINGERPRINT, current, "system");
+                return new EmbeddingStatus(current, current, false);
+            }
+            // Existing indexed corpus prior to fingerprint tracking: seed once without false alarm.
+            upsert(KEY_EMBEDDING_FINGERPRINT, current, "system");
+            return new EmbeddingStatus(current, current, false);
+        }
+        return new EmbeddingStatus(current, recorded, !current.equals(recorded));
+    }
+
+    /** Records the active embedding fingerprint after a full re-index has been triggered by an administrator. */
+    @Transactional
+    public void recordCurrentEmbeddingFingerprint(String updatedBy) {
+        upsert(KEY_EMBEDDING_FINGERPRINT, currentEmbeddingFingerprint(), updatedBy);
+    }
 
     private volatile byte[] cachedOtpKey32;
 

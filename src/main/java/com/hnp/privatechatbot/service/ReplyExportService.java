@@ -328,6 +328,19 @@ public class ReplyExportService {
         }
 
         // Without an authorized PNG, print the chart's validated data as a real bordered table.
+        String kind = data.path("chartType").asText("");
+        if ("gauge".equals(kind)) {
+            List<String> headers = List.of("شاخص", unit.isBlank() ? "مقدار" : "مقدار (" + unit + ")");
+            List<List<String>> rows = new ArrayList<>();
+            rows.add(List.of(data.path("label").asText(title.isBlank() ? "مقدار فعلی" : title),
+                    data.path("value").asText("")));
+            if (data.has("target") && !data.get("target").isNull()) {
+                rows.add(List.of("هدف", data.path("target").asText("")));
+            }
+            canvas.drawTable(caption, headers, rows, defaultRtl);
+            return;
+        }
+
         List<String> categories = stringList(data.path("categories"));
         JsonNode series = data.path("series");
         if (categories.isEmpty() || !series.isArray() || series.isEmpty()) {
@@ -340,7 +353,7 @@ public class ReplyExportService {
             String name = s.path("name").asText("مقدار");
             headers.add(unit.isBlank() ? name : name + " (" + unit + ")");
         }
-        List<List<String>> rows = new ArrayList<>(categories.size());
+        List<List<String>> rows = new ArrayList<>(categories.size() + 1);
         for (int r = 0; r < categories.size(); r++) {
             List<String> row = new ArrayList<>(headers.size());
             row.add(categories.get(r));
@@ -349,6 +362,9 @@ public class ReplyExportService {
                 row.add(val.isMissingNode() || val.isNull() ? "" : val.asText(""));
             }
             rows.add(row);
+        }
+        if ("waterfall".equals(kind) && data.has("computedTotal") && !data.get("computedTotal").isNull()) {
+            rows.add(List.of("مجموع کل", data.path("computedTotal").asText("")));
         }
         canvas.drawTable(caption, headers, rows, defaultRtl);
     }

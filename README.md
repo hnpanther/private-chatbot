@@ -416,7 +416,7 @@ An administrator manages the document types at `/admin/documents/types` and sele
 
 Each document is valid, superseded or a draft. Only valid documents answer ordinary questions.
 
-- **Automatic:** When `IMS-PR-005` revision 3 is indexed, revision 2 becomes superseded. If revision 3 is deleted, disabled or marked as a draft, revision 2 becomes valid again. The rule applies to procedures, work instructions, forms and manuals with a document code and a revision, for example `IMS-PR-005-R3.docx` or `HSE-WI-12 ویرایش ۴.pdf`.
+- **Automatic:** When `IMS-PR-005` revision 3 is indexed, revision 2 becomes superseded. If revision 3 is deleted, disabled or marked as a draft, revision 2 becomes valid again. The rule applies to procedures, work instructions, forms and manuals with a document code and a revision, for example `IMS-PR-005-R3.docx` or `HSE-WI-12 Rev 4.pdf` (including localized revision keywords and digits).
 - **Scope:** The new revision must be assigned to every chatbot that has the old one. Otherwise the old one stays valid, so no chatbot loses the document. Attachments and tender files are never superseded.
 - **Manual:** Select documents on `/admin/documents`, choose a state and save it. A manual choice is kept until "automatic" is selected.
 - **Earlier revisions:** A question about "the previous revision", "revision 2" or the difference between revisions also uses superseded documents. The answer says that the revision is no longer valid. Drafts never answer.
@@ -1249,22 +1249,69 @@ PGVECTOR_DIMENSIONS=1024
 
 #### Changing the embedding model
 
-Vectors of different models cannot be compared, even with the same width. After every change of the model, re-index all documents with **Re-index all** on `/admin/documents`.
+Vectors produced by different embedding models live in incompatible vector spaces and **cannot be compared**, even when both models share the same output width (`PGVECTOR_DIMENSIONS`).
 
-If the width changes too, the two vector columns must be changed by hand, because the migrations that created them do not run again:
+**Built-in Mismatch Detection:** The application records the active embedding fingerprint (`provider|model|dimensions`) in `app_settings` (`rag.embedding.fingerprint`). Whenever the runtime embedding configuration changes, full administrators see a prominent mismatch banner on `/admin/documents`. Running **Re-index all** updates the recorded fingerprint after queueing all native documents for re-embedding.
 
-1. Create a backup and stop the application.
-2. Run this SQL with the new width. It removes all stored passages and vectors. The document files stay.
+##### Case A — Same Vector Width (e.g., `1024 -> 1024`)
+1. Take a full backup (`deploy/backup/`).
+2. Update `AI_EMBEDDING_PROVIDER`, `AI_EMBEDDING_BASE_URL`, `AI_EMBEDDING_API_KEY`, and `AI_EMBEDDING_MODEL` (or increment `RAG_EMBEDDING_REVISION` when replacing weights under the same model name).
+3. To avoid mixing legacy and new vectors while re-indexing runs, optionally clear existing embeddings before startup:
    ```sql
    BEGIN;
    TRUNCATE vector_store;
-   ALTER TABLE vector_store ALTER COLUMN embedding TYPE vector(768);
    UPDATE attachment_chunks SET embedding = NULL;
-   ALTER TABLE attachment_chunks ALTER COLUMN embedding TYPE vector(768);
    COMMIT;
    ```
-3. Set `AI_EMBEDDING_MODEL` and `PGVECTOR_DIMENSIONS`, start the application and re-index all documents. Until this is finished, the chatbots find only the documents that are already done.
-4. Send documents again that another system ingested with its own vectors. Existing private chat files stay searchable by words. Upload them again for semantic search.
+4. Start the application and click **Re-index all** (`POST /admin/documents/reindex-all`) on `/admin/documents`. All native files on disk (`data/` or S3) are re-embedded in the background while preserving categories, chatbot assignments, audience restrictions, and administrator-verified catalog entries.
+
+##### Case B — Different Vector Width (e.g., `1024 -> 768` or `1536`)
+Because Flyway `V2` creates `vector_store.embedding` and `attachment_chunks.embedding` once with the initial width and attaches HNSW indexes, changing dimensions requires resizing both columns and rebuilding the HNSW indexes:
+
+1. Create a full backup (`deploy/backup/`) and stop the application.
+2. Run the following SQL on PostgreSQL with your target width (example: `768`, maximum `2000` for pgvector HNSW):
+   ```sql
+   BEGIN;
+   DROP INDEX IF EXISTS vector_store_embedding_idx;
+   DROP INDEX IF EXISTS attachment_chunks_embedding_idx;
+
+   TRUNCATE TABLE vector_store;
+   UPDATE attachment_chunks SET embedding = NULL;
+
+   ALTER TABLE vector_store ALTER COLUMN embedding TYPE vector(768);
+   ALTER TABLE attachment_chunks ALTER COLUMN embedding TYPE vector(768);
+
+   CREATE INDEX vector_store_embedding_idx
+       ON vector_store USING hnsw (embedding vector_cosine_ops);
+   CREATE INDEX attachment_chunks_embedding_idx
+       ON attachment_chunks USING hnsw (embedding vector_cosine_ops);
+   COMMIT;
+   ```
+   *(If your new model supports Matryoshka dimension truncation and the endpoint accepts the `dimensions` request parameter, you can alternatively keep the existing width by setting `AI_EMBEDDING_SEND_DIMENSIONS=true`, though re-indexing is still mandatory.)*
+3. Update `AI_EMBEDDING_MODEL` and `PGVECTOR_DIMENSIONS`, start the application, and run **Re-index all** on `/admin/documents`. Until indexing finishes, keyword/exact search remains available for completed chunks while semantic search covers re-indexed documents.
+4. **External API pre-embedded documents & private attachments:**
+   - Documents pushed via `/api/v1/external/documents` with **pre-computed vectors** (`external://` paths) are not automatically re-embedded by the app; the upstream pipeline must switch to the same embedding model and re-ingest them.
+   - Existing private chat attachments remain searchable by keywords and exact identifiers; users can re-upload a file if they need semantic search under the new embedding model.
+5. **Recommended Staging Validation:** Before migrating production, restore a backup into a staging instance, switch the embedding model there, and compare retrieval and answer quality using the built-in **Answer-Quality Test Suite** (`/admin/tests`, Phase 16) before cutting over.
+
+---
+
+### Enterprise Quality, Guardrails, Workspace UX & Extended Charts (Phases 9.4 P4, 12, 15, 16)
+
+- **Extended Offline Charts (Phase 9.4 P4):** In addition to `bar`, `line`, `pie`, `radar`, and `mixed`, the bundled ECharts renderer supports `horizontal_bar`, `stacked_bar`, `waterfall` (with exact server-side `BigDecimal` total calculation in `RichReply.normalizeChart`), `funnel`, and `gauge` (`value`, optional `target`/`min`/`max`/`unit`). Prompt instructions stay concise (one type-list line plus at most one example tailored to the user's request), the chart toolbar offers only data-compatible types, and PDF export renders both authorized PNG captures and clean Persian bordered fallback tables.
+- **Chat Workspace Productivity (Phase 12):**
+  - **Slash-Command Prompt Library (`/admin/prompts`, permission `ADMIN_MANAGE_PROMPTS`):** Manage global, department-scoped, or chatbot-scoped reusable prompt templates invoked by typing `/` in the chat composer (`GET /api/chat/prompts`). Includes one-click starter presets.
+  - **Temporary Chat Mode:** Toggle temporary chat in the workspace header to run full authorized RAG, guardrails, and LLM streaming without persisting any `chat_sessions` or `chat_messages` rows in PostgreSQL (token usage is still recorded in the content-free `token_usage_ledger` and enforced against quotas).
+  - **Personal Custom Instructions (`PATCH /api/chat/preferences/instructions`):** Users can store up to 1,000 characters of personal response style preferences applied strictly as lower-priority formatting guidance that never overrides system prompts, `documentsOnly`, or guardrails.
+  - **Personal Conversation Folders (`PATCH /api/chat/session/{id}/folder`):** Assign personal folder tags to conversations and filter the sidebar with folder pills.
+- **Policy Guardrails & Live Simulator (`/admin/guardrails`, permission `ADMIN_MANAGE_GUARDRAILS`, Phase 15):**
+  - Define deterministic rules supporting `ALLOW`, `SOURCE_ONLY`, `REDACT`, `REFER`, and `REFUSE` actions in `OBSERVE` (audit-only) or `ENFORCE` mode across incoming questions, outgoing answers, or both.
+  - Built-in offline checksum PII detectors: Iranian 10-digit National ID (mod-11), 16-digit Bank Card (Luhn), Iranian Sheba IBAN (`IR` + 24 digits, ISO-13616 mod-97), and Iranian mobile numbers, plus Persian-normalized keywords and bounded regex patterns.
+  - Strictest-rule resolution (`REFUSE > REFER > REDACT > SOURCE_ONLY > ALLOW`), one-click starter presets (installed in safe `OBSERVE` mode), a live dry-run **Policy Simulator** (`POST /admin/guardrails/simulate`), and a **content-free** audit log (`guardrail_events`) that never stores sensitive matched PII.
+- **Per-Chatbot Answer-Quality Test Suite (`/admin/tests`, permission `ADMIN_MANAGE_TESTS`, Phase 16):**
+  - Maintain isolated golden test questions per chatbot (with expected sources, required facts, or `expectNoAnswer` hallucination checks), import/export JSON compatible with `golden-questions.json`, and promote real user feedback rows directly from `/admin/feedback` via **Add to test questions**.
+  - Execute non-blocking background runs in `SOURCES_ONLY` or `SOURCES_AND_ANSWERS` mode through the exact live `ChatService.openEvidence` + `LlmService` pipeline without creating chat sessions, messages, or charging user token quotas.
+  - Whole-number boundary fact scoring (e.g., `26` never matches `126` after Persian/Arabic digit and separator normalization), manual reviewer PASS/FAIL overrule, and **side-by-side run comparison** highlighting improved, regressed, and unchanged questions.
 
 
 ---
@@ -1811,6 +1858,18 @@ Public unauthenticated chatbots allow publishing selected assistants at `/public
 - **Deployment-level fail-closed kill switch:** Controlled by `PUBLIC_CHAT_ENABLED` (`app.public-chat.enabled`, default **`false`**). When `false`, every `/public/chat/**` and `/api/public/chat/**` route returns `404` and administrators cannot enable public chatbots from the UI.
 - **Strict RAG isolation:** Public chatbots execute RAG searches exclusively over documents explicitly assigned to that chatbot (`SCOPED`). Global/shared internal documents (`GLOBAL`) and documents belonging to other chatbots are never visible to public sessions.
 - **Abuse & cost controls:** Configurable per-bot and combined global daily token budgets (`/admin/settings` and `/admin/chatbots`), non-resettable per-session token caps (clearing chat history does not reset session spend), per-IP hourly request rate limits, and a dedicated public concurrency cap.
+
+### High-Concurrency Tuning (100+ Concurrent Users on High-VRAM GPUs)
+
+When backed by a high-capacity local GPU server (e.g., 100 GB VRAM running vLLM with `--max-num-seqs=128`), the application configures a 256-request OkHttp dispatcher, a 128-connection keep-alive pool, lock-free `LlmService` client cache hits, compiled in-memory guardrail caching with ReDoS step bounds, `hibernate.default_batch_fetch_size=50`, and composite PostgreSQL indexes (`V21`). Recommended environment overrides for 100 concurrent active users:
+
+```env
+LLM_MAX_CONCURRENT_REQUESTS=100
+LLM_MAX_CONCURRENT_PER_USER=3
+DB_POOL_SIZE=64
+```
+
+Ensure PostgreSQL `max_connections` is at least `200` (greater than `DB_POOL_SIZE` multiplied by the number of application replicas plus maintenance overhead).
 
 ## Security Notes
 

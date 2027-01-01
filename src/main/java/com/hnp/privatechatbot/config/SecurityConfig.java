@@ -224,6 +224,12 @@ public class SecurityConfig {
                         "ROLE_ADMIN", "PERM_ADMIN_MANAGE_ATTACHMENTS")
                 .requestMatchers("/admin/feedback/**").hasAnyAuthority(
                         "ROLE_ADMIN", "PERM_ADMIN_REVIEW_FEEDBACK")
+                .requestMatchers("/admin/tests/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_TESTS")
+                .requestMatchers("/admin/guardrails/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_GUARDRAILS")
+                .requestMatchers("/admin/prompts/**").hasAnyAuthority(
+                        "ROLE_ADMIN", "PERM_ADMIN_MANAGE_PROMPTS")
                 // Reports contain SQL text. No permission opens them, only the full administrator.
                 .requestMatchers("/admin/reports/**").hasRole("ADMIN")
                 .requestMatchers("/admin/chatbots/**").hasAnyAuthority(
@@ -257,6 +263,7 @@ public class SecurityConfig {
                         "PERM_ADMIN_MANAGE_API_KEYS", "PERM_ADMIN_MANAGE_SETTINGS",
                         "PERM_ADMIN_AUDIT_CHATS", "PERM_ADMIN_MANAGE_ATTACHMENTS", "PERM_ADMIN_REVIEW_FEEDBACK",
                         "PERM_ADMIN_MANAGE_ACCESS", "PERM_ADMIN_MANAGE_CATEGORIES", "PERM_ADMIN_MANAGE_TICKETS",
+                        "PERM_ADMIN_MANAGE_TESTS", "PERM_ADMIN_MANAGE_GUARDRAILS", "PERM_ADMIN_MANAGE_PROMPTS",
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_MANAGE_RAG,
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_EDIT_SETTINGS,
                         com.hnp.privatechatbot.service.ChatbotDelegationService.AUTHORITY_BOT_AUDIT_CHATS,

@@ -41,6 +41,19 @@ public class OtpWebhookClient {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** Shared HTTP/1.1 client reused across OTP/notification bursts so concurrent logins avoid socket/thread churn. */
+    private final HttpClient sharedClient = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .proxy(ProxySelector.of(null))
+            .build();
+
+    @jakarta.annotation.PreDestroy
+    void closeClient() {
+        sharedClient.close();
+    }
+
     /** Validated webhook delivery payload for OTP codes. */
     public record Payload(
             String requestId,
@@ -152,15 +165,9 @@ public class OtpWebhookClient {
             reqBuilder.header(HEADER_SIGNATURE, "sha256=" + sig);
         }
 
-        // Force HTTP/1.1 so plain-HTTP webhooks (such as n8n / Node.js / Express) never hang on
-        // Java HttpClient's default HTTP/2 cleartext (h2c) Upgrade headers on POST requests.
-        try (HttpClient client = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(Math.min(5, timeoutSeconds)))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .proxy(ProxySelector.of(null))
-                .build()) {
-            HttpResponse<Void> response = client.send(reqBuilder.build(), HttpResponse.BodyHandlers.discarding());
+        // Force HTTP/1.1 via shared client so plain-HTTP webhooks never hang on h2c Upgrade headers or spawn per-call pools.
+        try {
+            HttpResponse<Void> response = sharedClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.discarding());
             int status = response.statusCode();
             boolean ok = status >= 200 && status < 300;
             if (!ok) {

@@ -147,17 +147,24 @@ public class ChatbotDelegationService {
     /** Resolves synthetic Spring Security authority strings for a user's active per-chatbot grants. */
     @Transactional(readOnly = true)
     public Set<String> resolveGrantedAuthorities(User user) {
-        List<ChatbotRoleGrant> grants = loadGrantsForUser(user);
-        if (grants.isEmpty()) {
+        if (user == null || user.getId() == null) {
             return Collections.emptySet();
         }
-        Set<String> out = new LinkedHashSet<>(3);
-        for (ChatbotRoleGrant g : grants) {
+        List<ChatbotRoleGrant> roleGrants = groupGrants(user);
+        List<ChatBot> directManaged = managed(user);
+        if (roleGrants.isEmpty() && directManaged.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> out = new LinkedHashSet<>(4);
+        for (ChatbotRoleGrant g : roleGrants) {
             if (g.isCanManageRag()) out.add(AUTHORITY_BOT_MANAGE_RAG);
             if (g.isCanEditSettings()) out.add(AUTHORITY_BOT_EDIT_SETTINGS);
             if (g.isCanAuditChats()) out.add(AUTHORITY_BOT_AUDIT_CHATS);
         }
-        if (!managed(user).isEmpty()) out.add(AUTHORITY_BOT_MANAGER);
+        if (!directManaged.isEmpty()) {
+            out.add(AUTHORITY_BOT_MANAGE_RAG);
+            out.add(AUTHORITY_BOT_MANAGER);
+        }
         return out;
     }
 

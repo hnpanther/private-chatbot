@@ -47,6 +47,9 @@ public class PublicChatController {
     private final AppSettingService appSettingService;
     private final LlmService llmService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hnp.privatechatbot.service.GuardrailService guardrailService;
+
     private final ExecutorService streamExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     @Value("${app.llm.read-timeout-seconds:300}")
@@ -177,10 +180,19 @@ public class PublicChatController {
 
     private void writePublicStream(SseEmitter emitter, Sinks.Empty<Void> stop,
                                    PublicChatService.PreparedPublicTurn turn) {
+        if (turn.questionGuardrail() != null && turn.questionGuardrail().blocked()) {
+            String refusal = turn.questionGuardrail().responseMessage();
+            sendSseEvent(emitter, "token", Map.of("delta", refusal));
+            PublicChatService.SessionUsageView usage = publicChatService.recordCompletedTurn(turn, refusal);
+            sendSseEvent(emitter, "usage", usage);
+            sendSseEvent(emitter, "done", Map.of("usage", usage));
+            return;
+        }
         if (!turn.publicCitations().isEmpty()
                 && !sendSseEvent(emitter, "citations", Map.of("citations", turn.publicCitations()))) {
             return;
         }
+        boolean bufferForGuardrails = guardrailService != null && guardrailService.hasEnforcedAnswerRules(null, turn.chatBot());
         StringBuilder answer = new StringBuilder();
         boolean failed = false;
         boolean connected = true;
@@ -207,7 +219,7 @@ public class PublicChatController {
                 }
                 String delta = event.text();
                 answer.append(delta);
-                if (!sendSseEvent(emitter, "token", Map.of("delta", delta))) {
+                if (!bufferForGuardrails && !sendSseEvent(emitter, "token", Map.of("delta", delta))) {
                     connected = false;
                     break;
                 }
@@ -217,12 +229,25 @@ public class PublicChatController {
             log.warn("Public stream error: chatbotId={}, error={}", turn.chatBot().getId(), ex.getMessage());
         }
 
-        PublicChatService.SessionUsageView usage = publicChatService.recordCompletedTurn(turn, answer.toString());
+        String finalAnswer = answer.toString();
+        if (!finalAnswer.isEmpty() && guardrailService != null) {
+            var aEval = guardrailService.evaluateAnswer(null, turn.chatBot(), finalAnswer);
+            if (aEval.blocked() || aEval.redacted()) {
+                finalAnswer = aEval.transformedText();
+            }
+            if (bufferForGuardrails && connected) {
+                connected = sendSseEvent(emitter, "token", Map.of("delta", finalAnswer));
+            }
+        } else if (bufferForGuardrails && !finalAnswer.isEmpty() && connected) {
+            connected = sendSseEvent(emitter, "token", Map.of("delta", finalAnswer));
+        }
+
+        PublicChatService.SessionUsageView usage = publicChatService.recordCompletedTurn(turn, finalAnswer);
         if (!connected) {
             return;
         }
         sendSseEvent(emitter, "usage", usage);
-        if (failed || answer.isEmpty()) {
+        if (failed || finalAnswer.isEmpty()) {
             sendSseEvent(emitter, "error", Map.of("errorMessage", "پاسخ کاملی از مدل دریافت نشد. لطفاً دوباره تلاش کنید."));
             return;
         }

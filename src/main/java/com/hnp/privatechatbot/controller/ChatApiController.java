@@ -82,6 +82,10 @@ public class ChatApiController {
     private SpreadsheetAnalysisService spreadsheetAnalysisService;
     @Autowired(required = false)
     private ChatbotAccessService chatbotAccessService;
+    @Autowired(required = false)
+    private com.hnp.privatechatbot.service.GuardrailService guardrailService;
+    @Autowired(required = false)
+    private com.hnp.privatechatbot.service.PromptTemplateService promptTemplateService;
 
     /** Virtual-thread executor driving non-blocking SSE stream orchestration. */
     private final ExecutorService streamExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -193,19 +197,22 @@ public class ChatApiController {
                 principal.getUsername(), request.getChatbotId(), request.getSessionId(), regenerate);
 
         User user = userService.findByUsername(principal.getUsername());
+        boolean temporary = Boolean.TRUE.equals(request.getTemporary());
         // Wait for attachment readiness BEFORE acquiring a model capacity slot or committing the prompt (A13, A34).
         String files = "";
         boolean oversized = false;
         try {
-            if (!regenerate) {
+            if (!regenerate && !temporary) {
                 chatAttachmentService.assertSendable(user, request.getChatbotId(), request.getSessionId(),
                         request.getAttachmentIds());
             }
-            try {
-                files = attachmentContext(user, request.getSessionId(),
-                        regenerate ? List.of() : request.getAttachmentIds(), request.getMessage());
-            } catch (AttachmentTooLargeException ex) {
-                oversized = true;
+            if (!temporary) {
+                try {
+                    files = attachmentContext(user, request.getSessionId(),
+                            regenerate ? List.of() : request.getAttachmentIds(), request.getMessage());
+                } catch (AttachmentTooLargeException ex) {
+                    oversized = true;
+                }
             }
         } catch (QuotaExceededException e) {
             return ResponseEntity.status(429).contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
@@ -215,7 +222,7 @@ public class ChatApiController {
             return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(ChatResponse.error(e.getMessage()));
         }
 
-        var reservation = capacity.tryAcquire(user.getId(), request.getSessionId());
+        var reservation = capacity.tryAcquire(user.getId(), temporary ? null : request.getSessionId());
         if (reservation == null) {
             return busyResponse();
         }
@@ -225,14 +232,22 @@ public class ChatApiController {
         com.hnp.privatechatbot.service.TokenQuotaService.Reservation quotaReservation = null;
         try {
             quotaReservation = chatService.reserveTurnQuota(user, request.getMessage(), files);
-            ChatService.PreparedTurn turn = chatService.prepareStreamingTurn(
-                    user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate);
-            if (!regenerate) {
+            ChatService.PreparedTurn turn;
+            if (temporary) {
+                turn = quotaReservation != null
+                        ? chatService.prepareTemporaryTurn(user, request.getChatbotId(), request.getMessage(), request.getTemporaryHistory(), false)
+                        : chatService.prepareTemporaryTurn(user, request.getChatbotId(), request.getMessage(), request.getTemporaryHistory());
+            } else {
+                turn = quotaReservation != null
+                        ? chatService.prepareStreamingTurn(user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate, false)
+                        : chatService.prepareStreamingTurn(user, request.getChatbotId(), request.getSessionId(), request.getMessage(), regenerate);
+            }
+            if (!regenerate && !temporary) {
                 chatAttachmentService.bindToSession(user, turn.sessionId(), request.getAttachmentIds());
             }
             String streamFiles = files;
             boolean streamOversized = oversized;
-            if (request.getSessionId() == null && !reservation.bind(turn.sessionId())) {
+            if (!temporary && request.getSessionId() == null && !reservation.bind(turn.sessionId())) {
                 return busyResponse();
             }
 
@@ -248,8 +263,8 @@ public class ChatApiController {
             streamExecutor.execute(() -> {
                 try (reservation; streamQuota) {
                     writeStream(emitter, stop, user, turn, thinking, streamFiles,
-                            regenerate ? List.of() : request.getAttachmentIds(),
-                            request.getRetrievalMode(), streamOversized);
+                            (regenerate || temporary) ? List.of() : request.getAttachmentIds(),
+                            request.getRetrievalMode(), streamOversized, temporary);
                 } catch (Exception ex) {
                     log.error("Streaming turn failed for session {}", turn.sessionId(), ex);
                     sendSseEvent(emitter, "error", Map.of("errorMessage", "ذخیره یا دریافت پاسخ با خطا روبه‌رو شد."));
@@ -299,29 +314,68 @@ public class ChatApiController {
      */
     private void writeStream(SseEmitter emitter, Sinks.Empty<Void> stop, User user,
                              ChatService.PreparedTurn turn, Boolean thinking, String attachmentContext,
-                             List<String> attachmentIds, String retrievalMode, boolean oversized) {
-        if (!sendSseEvent(emitter, "meta", Map.of("sessionId", turn.sessionId(),
-                "sessionTitle", turn.sessionTitle() == null ? "" : turn.sessionTitle()))) {
+                             List<String> attachmentIds, String retrievalMode, boolean oversized,
+                             boolean temporary) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("sessionId", turn.sessionId());
+        meta.put("sessionTitle", turn.sessionTitle() == null ? "" : turn.sessionTitle());
+        meta.put("temporary", temporary);
+        if (!sendSseEvent(emitter, "meta", meta)) {
             return;
         }
+
+        // Phase 15 Layer 2: reuse pre-evaluated question guardrails (or evaluate if prepared by a test double).
+        var qEval = turn.questionGuardrail() != null
+                ? turn.questionGuardrail()
+                : (guardrailService != null
+                        ? guardrailService.evaluateQuestion(user, turn.chatBot(), turn.userMessage())
+                        : com.hnp.privatechatbot.service.GuardrailService.Evaluation.pass(turn.userMessage()));
+        if (qEval.blocked()) {
+            String refusal = qEval.responseMessage();
+            sendSseEvent(emitter, "token", Map.of("delta", refusal));
+            ChatMessage saved = null;
+            if (!temporary) {
+                saved = chatService.finalizeStreamingTurn(turn, user, refusal, List.of(), 0, List.of());
+            }
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("sessionId", turn.sessionId());
+            done.put("messageId", saved == null ? null : saved.getId());
+            done.put("temporary", temporary);
+            sendSseEvent(emitter, "done", done);
+            return;
+        }
+        String effectiveQuestion = qEval.redacted() ? qEval.transformedText() : turn.userMessage();
 
         var left = new java.util.concurrent.atomic.AtomicBoolean();
         stop.asMono().subscribe(ignored -> { }, ignored -> { }, () -> left.set(true));
         ChatService.OpenedEvidence opened;
         try {
             opened = chatService.openEvidence(user, turn.chatBot(), turn.sessionId(), turn.history(),
-                    turn.userMessage(), attachmentContext, attachmentIds, retrievalMode, oversized,
+                    effectiveQuestion, attachmentContext, attachmentIds, retrievalMode, oversized,
                     (part, total) -> !left.get() && sendSseEvent(emitter, "status", Map.of("part", part, "total", total)));
         } catch (WholeDocumentReader.Cancelled ex) {
             log.debug("Client left while a document was read: sessionId={}", turn.sessionId());
-            chatService.recordUnansweredReading(turn, user, ex.readChars());
+            if (!temporary) {
+                chatService.recordUnansweredReading(turn, user, ex.readChars());
+            }
             return;
         } catch (IllegalArgumentException ex) {
             sendSseEvent(emitter, "error", Map.of("errorMessage", ex.getMessage()));
             return;
         }
-        String modelMessage = ChatService.modelMessage(turn.userMessage(), opened.text());
+        String modelMessage = ChatService.applyCustomInstructions(user, turn.chatBot(),
+                ChatService.modelMessage(effectiveQuestion, opened.text()), guardrailService);
         var rag = opened.rag();
+        if (qEval.forceSourceOnly() && !turn.chatBot().isDocumentsOnly()) {
+            boolean hasFiles = oversized || (attachmentContext != null && !attachmentContext.isBlank())
+                    || (attachmentIds != null && !attachmentIds.isEmpty());
+            boolean hasEv = rag != null && (rag.directAnswer() != null || rag.appendix() != null
+                    || (rag.contextText() != null && !rag.contextText().isBlank()));
+            if (!hasEv && !hasFiles) {
+                rag = new LlmService.RagRetrievalResult("", List.of(),
+                        "در اسناد این دستیار اطلاعاتی برای پاسخ به این سؤال پیدا نشد.");
+            }
+        }
         List<RagCitationDto> citations = new java.util.ArrayList<>(
                 rag == null || rag.citations() == null ? List.of() : rag.citations());
         if (opened.privateCitations() != null && !opened.privateCitations().isEmpty()) {
@@ -334,21 +388,26 @@ public class ChatApiController {
 
         RichReply parser = new RichReply(turn.chatBot());
         StringBuilder answer = new StringBuilder();
+        final int maxAnswerChars = 256_000;
+        // When an ENFORCE answer guardrail is active (REDACT/REFUSE/REFER), buffer tokens before emitting so
+        // unredacted or prohibited text NEVER crosses the SSE wire (Sec #2).
+        boolean bufferForGuardrails = guardrailService != null && guardrailService.hasEnforcedAnswerRules(user, turn.chatBot());
         ChatStream.Failure failure = null;
         boolean connected = true;
         // Cancellation wraps all attempts and their delays. It cannot trigger an empty-response retry.
         List<Media> images = List.of();
-        if (chatAttachmentService != null) {
+        if (!temporary && chatAttachmentService != null) {
             List<Media> loaded = chatAttachmentService.visionMedia(user, turn.chatBot(), turn.sessionId(), attachmentIds);
             if (loaded != null) {
                 images = loaded;
             }
         }
         List<Media> streamImages = images;
-        try (var tokens = ChatStream.recover(turn.sessionId(),
+        final var finalRag = rag;
+        try (var tokens = ChatStream.recover(turn.sessionId() != null ? turn.sessionId() : -1L,
                         () -> streamImages.isEmpty()
-                                ? llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, rag, thinking)
-                                : llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, rag, thinking, streamImages),
+                                ? llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, finalRag, thinking)
+                                : llmService.streamChat(turn.chatBot(), turn.history(), modelMessage, finalRag, thinking, streamImages),
                         Duration.ofSeconds(readTimeoutSeconds))
                 .takeUntilOther(stop.asMono())
                 // Keep terminal errors behind buffered tokens to preserve partial answers.
@@ -373,13 +432,22 @@ public class ChatApiController {
                     continue;
                 }
                 String delta = event.text();
-                answer.append(delta);
-                // Keep raw tokens for legacy clients and attach ranges once fences close.
-                var closed = parser.feed(delta);
-                if (!sendSseEvent(emitter, "token", Map.of("delta", delta))
-                        || (!closed.isEmpty() && !sendSseEvent(emitter, "blocks", Map.of("blocks", closed)))) {
-                    connected = false;
+                if (answer.length() + delta.length() > maxAnswerChars) {
+                    int remain = maxAnswerChars - answer.length();
+                    if (remain > 0) {
+                        answer.append(delta, 0, remain);
+                    }
                     break;
+                }
+                answer.append(delta);
+                if (!bufferForGuardrails) {
+                    // Keep raw tokens for legacy clients and attach ranges once fences close.
+                    var closed = parser.feed(delta);
+                    if (!sendSseEvent(emitter, "token", Map.of("delta", delta))
+                            || (!closed.isEmpty() && !sendSseEvent(emitter, "blocks", Map.of("blocks", closed)))) {
+                        connected = false;
+                        break;
+                    }
                 }
             }
         } catch (RuntimeException ex) {
@@ -387,33 +455,74 @@ public class ChatApiController {
             log.error("Stream processing failed for session {}: {}", turn.sessionId(), failure);
         }
 
+        // Phase 15 Layer 2/3: evaluate answer guardrails before emitting buffered replies or persisting.
+        String finalAnswer = answer.toString();
+        var blocks = bufferForGuardrails ? List.<com.hnp.privatechatbot.dto.ReplyBlock>of() : parser.finish();
+        if (!finalAnswer.isEmpty() && guardrailService != null) {
+            var aEval = guardrailService.evaluateAnswer(user, turn.chatBot(), finalAnswer);
+            if (aEval.blocked() || aEval.redacted()) {
+                finalAnswer = aEval.transformedText();
+            }
+            if (bufferForGuardrails) {
+                RichReply guardedParser = new RichReply(turn.chatBot());
+                guardedParser.feed(finalAnswer);
+                blocks = guardedParser.finish();
+                if (connected) {
+                    if (!sendSseEvent(emitter, "token", Map.of("delta", finalAnswer))
+                            || (!blocks.isEmpty() && !sendSseEvent(emitter, "blocks", Map.of("blocks", blocks)))) {
+                        connected = false;
+                    }
+                }
+            } else if (aEval.blocked() || aEval.redacted()) {
+                RichReply guardedParser = new RichReply(turn.chatBot());
+                guardedParser.feed(finalAnswer);
+                blocks = guardedParser.finish();
+                if (connected) {
+                    sendSseEvent(emitter, "replace", Map.of("content", finalAnswer));
+                }
+            }
+        } else if (bufferForGuardrails && !finalAnswer.isEmpty() && connected) {
+            RichReply bufferedParser = new RichReply(turn.chatBot());
+            bufferedParser.feed(finalAnswer);
+            blocks = bufferedParser.finish();
+            if (!sendSseEvent(emitter, "token", Map.of("delta", finalAnswer))
+                    || (!blocks.isEmpty() && !sendSseEvent(emitter, "blocks", Map.of("blocks", blocks)))) {
+                connected = false;
+            }
+        }
+
         // Persist exactly the validated snapshot shown by the browser, outside the parsing loop.
         // Never overwrite a complete earlier reply during regeneration when generation failed or aborted (A12).
-        var blocks = parser.finish();
         ChatMessage saved = null;
-        boolean failedRegeneration = turn.replacedMessageId() != null && (failure != null || !connected);
-        if (failedRegeneration) {
-            int promptTokens = ChatService.estimatePromptTokens(turn.history(), modelMessage, rag);
-            chatService.recordFailedRegenerationUsage(turn, user, promptTokens, ChatService.estimateTokens(answer.toString()));
-        } else if (!answer.isEmpty()) {
-            saved = chatService.finalizeStreamingTurn(turn, user, answer.toString(), citations,
-                    ChatService.estimatePromptTokens(turn.history(), modelMessage, rag), blocks);
-        } else if (rag != null) {
-            chatService.recordUnansweredReading(turn, user, rag.readChars());
+        int promptTokens = ChatService.estimatePromptTokens(turn.history(), modelMessage, finalRag);
+        if (temporary) {
+            if (!finalAnswer.isEmpty()) {
+                chatService.recordTemporaryTurnUsage(user, turn.chatBot(), promptTokens, ChatService.estimateTokens(finalAnswer));
+            }
+        } else {
+            boolean failedRegeneration = turn.replacedMessageId() != null && (failure != null || !connected);
+            if (failedRegeneration) {
+                chatService.recordFailedRegenerationUsage(turn, user, promptTokens, ChatService.estimateTokens(finalAnswer));
+            } else if (!finalAnswer.isEmpty()) {
+                saved = chatService.finalizeStreamingTurn(turn, user, finalAnswer, citations, promptTokens, blocks);
+            } else if (finalRag != null) {
+                chatService.recordUnansweredReading(turn, user, finalRag.readChars());
+            }
         }
         if (!connected) {
             return;
         }
         if (!blocks.isEmpty()) sendSseEvent(emitter, "blocks", Map.of("blocks", blocks, "complete", true));
-        if (failure != null || answer.isEmpty()) {
+        if (failure != null || finalAnswer.isEmpty()) {
             if (failure == null) failure = ChatStream.Failure.EMPTY;
             sendSseEvent(emitter, "error", Map.of("code", failure.name(),
-                    "errorMessage", streamError(failure, !answer.isEmpty())));
+                    "errorMessage", streamError(failure, !finalAnswer.isEmpty())));
             return;
         }
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("sessionId", turn.sessionId());
         done.put("messageId", saved == null ? null : saved.getId());
+        done.put("temporary", temporary);
         sendSseEvent(emitter, "done", done);
     }
 
@@ -556,6 +665,62 @@ public class ChatApiController {
                 "sessionId", updated.getId(),
                 "pinned", updated.isPinned()
         ));
+    }
+
+    /** Assigns or clears a personal folder label on an owned conversation session (Phase 12). */
+    @PatchMapping("/session/{sessionId}/folder")
+    public ResponseEntity<Map<String, Object>> updateSessionFolder(@PathVariable Long sessionId,
+                                                                   @RequestBody(required = false) Map<String, String> body,
+                                                                   @AuthenticationPrincipal UserDetails principal) {
+        try {
+            User user = userService.findByUsername(principal.getUsername());
+            String folder = body != null ? body.get("folderName") : null;
+            ChatSession updated = chatService.updateSessionFolder(sessionId, user, folder);
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "sessionId", updated.getId(),
+                    "folderName", updated.getFolderName() != null ? updated.getFolderName() : ""
+            ));
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(403).body(Map.of("success", false, "error", ex.getMessage()));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", ex.getMessage()));
+        }
+    }
+
+    /** Updates the authenticated user's personal custom response instructions (Phase 12). */
+    @PatchMapping("/preferences/instructions")
+    public ResponseEntity<Map<String, Object>> updateCustomInstructions(@RequestBody(required = false) Map<String, String> body,
+                                                                        @AuthenticationPrincipal UserDetails principal) {
+        try {
+            User user = userService.findByUsername(principal.getUsername());
+            String saved = chatService.updateCustomInstructions(user, body != null ? body.get("instructions") : null);
+            return ResponseEntity.ok(Map.of("success", true, "instructions", saved));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", ex.getMessage()));
+        }
+    }
+
+    /** Lists enabled slash-command prompt templates visible for the requested chatbot (Phase 12). */
+    @GetMapping("/prompts")
+    public ResponseEntity<List<com.hnp.privatechatbot.service.PromptTemplateService.PromptItem>> listPrompts(
+            @RequestParam(required = false) Long chatbotId,
+            @AuthenticationPrincipal UserDetails principal) {
+        if (promptTemplateService == null) {
+            return ResponseEntity.ok(List.of());
+        }
+        User user = userService.findByUsername(principal.getUsername());
+        com.hnp.privatechatbot.entity.ChatBot bot = null;
+        if (chatbotId != null) {
+            bot = chatService.getAccessibleChatBots(user).stream()
+                    .filter(b -> b.getId().equals(chatbotId))
+                    .findFirst()
+                    .orElse(null);
+            if (bot == null) {
+                return ResponseEntity.status(403).body(List.of());
+            }
+        }
+        return ResponseEntity.ok(promptTemplateService.listAvailableForChat(user, bot));
     }
 
     /** Searches conversation titles and message history for the authenticated user. */
